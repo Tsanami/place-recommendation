@@ -25,6 +25,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.cfg
+.env
 
 # Виртуальное окружение
 venv/
@@ -57,4 +58,4 @@ outputs_results/*
 
 # === Научные статьи (PDF) ===
 # Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место
-papers/*.pdf
+papers/*.pdf.env
