@@ -1,7 +1,7 @@
 """
 Диагностика v2 — отзывы + галерея с перехватом новых вкладок.
 Запуск:
-    python debug_selectors_v2.py "https://yandex.ru/maps/org/130288837356/"
+    python src/scraping/debug_selectors.py "https://yandex.ru/maps/org/130288837356/"
 """
 import asyncio, sys, re
 from pathlib import Path

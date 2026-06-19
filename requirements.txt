@@ -1,0 +1,23 @@
+# Ядро
+pandas==2.2.2
+numpy==1.26.4
+PyYAML==6.0.3
+tqdm==4.66.4
+
+# Векторизация и поиск
+torch==2.4.0
+transformers==4.44.0
+faiss-gpu-cu12
+einops==0.8.0
+timm
+
+# Полнотекстовый поиск
+rank-bm25
+pymorphy3
+pymorphy3-dicts-ru
+
+# Дообучение реранкера
+FlagEmbedding
+
+# Генерация данных (локальный LLM)
+vllm==0.5.4

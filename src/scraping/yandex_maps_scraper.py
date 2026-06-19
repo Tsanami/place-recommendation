@@ -17,9 +17,9 @@ Yandex Maps scraper v5 — быстрая версия
     playwright install chromium
 
 Использование:
-    python yandex_maps_scraper_v5.py --input data.csv --output results.csv
-    python yandex_maps_scraper_v5.py --input data.csv --output results.csv --workers 3
-    python yandex_maps_scraper_v5.py --input data.csv --output results.csv --resume
+    python src/scraping/yandex_maps_scraper.py --input data/data.csv --output data/raw/results.csv --workers 3
+    python src/scraping/yandex_maps_scraper.py --input data/data.csv --output data/raw/results.csv --resume
+    python src/scraping/yandex_maps_scraper.py --input data/data.csv --output data/raw/results.csv
 """
 
 import asyncio

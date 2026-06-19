@@ -26,6 +26,9 @@ wheels/
 .installed.cfg
 *.cfg
 .env
+cache/
+*.pyc
+
 
 # Виртуальное окружение
 venv/
@@ -44,17 +47,22 @@ vectorized_output.zip
 *.index
 *.npy
 
+
 # === Файлы данных (Datasets) ===
 results.csv
 data/apify_exports/
 data/*.csv
 data/*.json
+*.jsonl
 
 # Исключение: НЕ игнорировать Python-скрипты внутри папки data/
 !data/*.py
 
 # === Результаты экспериментов и логов ===
 outputs_results/*
+bge-reranker-ft/
+CLAUDE.md
+README.md
 
 # === Научные статьи (PDF) ===
 # Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место

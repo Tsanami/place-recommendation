@@ -1,0 +1,33 @@
+# Конфиг пайплайна — все пути и гиперпараметры в одном месте
+
+# ── Артефакты Этапа 1 (выход векторизации) ──
+artifacts_dir: vectorized_output       # тут faiss_*.index, places_metadata.csv
+model_name: jinaai/jina-clip-v2
+
+# ── Реранкеры ──
+reranker_baseline:  BAAI/bge-reranker-v2-m3
+reranker_finetuned: ./bge-reranker-ft
+
+# ── Кодирование ──
+max_text_len: 2048
+truncate_dim: null                     # null = полная размерность (1024)
+
+# ── Ретривер (Этап 2) ──
+rrf_weights:
+  semantic: 1.0
+  fulltext: 1.0
+  photo: 0.4
+pool_size: 100                         # размер пула кандидатов в реранкер
+doc_max_chars: 1500                    # усечение текста места для реранкера (~512 ток.)
+
+# ── Генерация обучающих данных (Этап дообучения) ──
+qwen_model: Qwen/Qwen2.5-72B-Instruct-AWQ
+n_train_places: 5000
+per_place: 1
+n_neg: 7
+neg_pool: 80
+neg_skip_top: 5
+neg_band_end: 60
+
+# ── Eval ──
+eval_path: eval_llm.json
