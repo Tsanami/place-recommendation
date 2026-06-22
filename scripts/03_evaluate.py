@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 def _dcg(rels):
     return sum(r / np.log2(i + 2) for i, r in enumerate(rels))
 
-def _metrics(ranked_lists, rel, ks=(1, 5, 10)):
+def _metrics(ranked_lists, rel, ks=(1, 5, 10, 100)):
     M = {f"recall@{k}": 0.0 for k in ks}; M["mrr@10"] = 0.0; M["ndcg@10"] = 0.0
     Q = len(rel)
     for ranked, r in zip(ranked_lists, rel):

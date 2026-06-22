@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""
+Шаг 5 — переиндексация корпуса дообученным энкодером.
+ОБЯЗАТЕЛЕН после 04_train_encoder.py: FAISS-индекс надо пересобрать,
+иначе поиск идёт по старым эмбеддингам.
+
+Перекодирует text_block всех мест дообученной моделью → новый faiss_text.index.
+Кладёт в отдельную папку (--out-dir), чтобы не затереть оригинал.
+
+Запуск:
+    python scripts/05_reindex.py --model ./jina-clip-ft --out-dir vectorized_output_ft
+
+После: правишь configs/pipeline.yaml (artifacts_dir + model_name на дообученные)
+и гоняешь scripts/03_evaluate.py — сравниваешь recall@100 и финал.
+"""
+import sys, json, argparse, logging
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+import pandas as pd
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+log = logging.getLogger(__name__)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="configs/pipeline.yaml")
+    ap.add_argument("--model", required=True, help="путь к дообученному энкодеру")
+    ap.add_argument("--out-dir", default="vectorized_output_ft")
+    ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--max-len", type=int, default=2048)
+    args = ap.parse_args()
+
+    import yaml, faiss, torch
+    from sentence_transformers import SentenceTransformer
+
+    cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
+    src = Path(cfg["artifacts_dir"])
+    out = Path(args.out_dir); out.mkdir(exist_ok=True)
+
+    # Метаданные и тексты — из исходной папки
+    meta = pd.read_csv(src / "places_metadata.csv")
+    texts = meta["text_block"].fillna("").tolist()
+    pids = meta["place_id"].values.astype(np.int64)
+    log.info("Перекодирую %d мест дообученной моделью %s", len(texts), args.model)
+
+    model = SentenceTransformer(args.model, trust_remote_code=True)
+    model.max_seq_length = args.max_len
+
+    emb = model.encode(texts, batch_size=args.batch, show_progress_bar=True,
+                       normalize_embeddings=True, convert_to_numpy=True).astype(np.float32)
+    log.info("Эмбеддинги: %s", emb.shape)
+
+    # Новый текстовый FAISS-индекс (cosine через IP на нормированных)
+    index = faiss.IndexIDMap(faiss.IndexFlatIP(emb.shape[1]))
+    index.add_with_ids(np.ascontiguousarray(emb), pids)
+    faiss.write_index(index, str(out / "faiss_text.index"))
+
+    # Метаданные копируем; фото-индекс берём старый (текстовая башня менялась,
+    # но фото-эмбеддинги от старой модели — перемерь фото-ветку отдельно)
+    meta.to_csv(out / "places_metadata.csv", index=False)
+    if (src / "merged.csv").exists():
+        pd.read_csv(src / "merged.csv", low_memory=False).to_csv(out / "merged.csv", index=False)
+    photo_src = src / "faiss_photo_mean.index"
+    if photo_src.exists():
+        import shutil; shutil.copy(photo_src, out / "faiss_photo_mean.index")
+        log.warning("Фото-индекс скопирован от старой модели — text→image мог сместиться, перемерь")
+
+    log.info("✅ Новый индекс: %s/faiss_text.index", out)
+    log.info("Дальше: artifacts_dir=%s и model_name=%s в конфиг, затем 03_evaluate.py",
+             args.out_dir, args.model)
+
+
+if __name__ == "__main__":
+    main()

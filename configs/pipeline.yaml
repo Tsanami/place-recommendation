@@ -1,8 +1,8 @@
 # Конфиг пайплайна — все пути и гиперпараметры в одном месте
 
 # ── Артефакты Этапа 1 (выход векторизации) ──
-artifacts_dir: vectorized_output       # тут faiss_*.index, places_metadata.csv
-model_name: jinaai/jina-clip-v2
+artifacts_dir: vectorized_output_ft #vectorized_output       # тут faiss_*.index, places_metadata.csv
+model_name: ./jina-clip-ft #jinaai/jina-clip-v2
 
 # ── Реранкеры ──
 reranker_baseline:  BAAI/bge-reranker-v2-m3
@@ -30,4 +30,4 @@ neg_skip_top: 5
 neg_band_end: 60
 
 # ── Eval ──
-eval_path: eval_llm.json
+eval_path: data/eval_llm.json
