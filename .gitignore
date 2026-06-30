@@ -68,6 +68,7 @@ outputs_results/*
 bge-reranker-ft/
 CLAUDE.md
 README.md
+log.txt
 
 # === Научные статьи (PDF) ===
 # Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место

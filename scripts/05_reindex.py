@@ -32,6 +32,8 @@ def main():
     ap.add_argument("--out-dir", default="vectorized_output_ft")
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--max-len", type=int, default=2048)
+    ap.add_argument("--encoder", choices=["jina", "bge"], default="jina",
+                    help="тип энкодера: jina (SentenceTransformer) или bge (FlagEmbedding/ST)")
     args = ap.parse_args()
 
     import yaml, faiss, torch
@@ -45,9 +47,14 @@ def main():
     meta = pd.read_csv(src / "places_metadata.csv")
     texts = meta["text_block"].fillna("").tolist()
     pids = meta["place_id"].values.astype(np.int64)
-    log.info("Перекодирую %d мест дообученной моделью %s", len(texts), args.model)
+    log.info("Перекодирую %d мест моделью %s (тип=%s)", len(texts), args.model, args.encoder)
 
-    model = SentenceTransformer(args.model, trust_remote_code=True)
+    if args.encoder == "bge":
+        # bge-m3 — обычный ST-совместимый энкодер, без trust_remote_code-плясок
+        model = SentenceTransformer(args.model)
+    else:
+        model = SentenceTransformer(args.model, trust_remote_code=True,
+                                    model_kwargs={"use_flash_attn": False})
     model.max_seq_length = args.max_len
 
     emb = model.encode(texts, batch_size=args.batch, show_progress_bar=True,

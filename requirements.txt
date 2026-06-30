@@ -3,11 +3,13 @@ pandas==2.2.2
 numpy==1.26.4
 PyYAML==6.0.3
 tqdm==4.66.4
+openai
 
 # Векторизация и поиск
 torch==2.4.0
 transformers==4.44.0
-faiss-gpu-cu12
+faiss-cpu==1.7.4
+# faiss-gpu-cu12
 einops==0.8.0
 timm
 
@@ -19,5 +21,6 @@ pymorphy3-dicts-ru
 # Дообучение реранкера
 FlagEmbedding
 
-# Генерация данных (локальный LLM)
-vllm==0.5.4
+# Генерация данных 
+# vllm==0.5.4
+openai

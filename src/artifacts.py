@@ -86,9 +86,21 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True):
     import faiss
     from transformers import AutoModel
 
+    # На macOS faiss-cpu (pip-wheel) и torch несут разные копии libomp.dylib —
+    # KMP_DUPLICATE_LIB_OK (см. скрипт запуска) разрешает их сосуществование.
+    # faiss здесь не узкое место (Flat-индекс на 7k векторов) — держим его в 1 поток
+    # для надёжности почти бесплатно. torch НЕ ограничиваем — иначе bge-reranker
+    # (560M, CPU) становится в десятки раз медленнее на полном eval.
+    faiss.omp_set_num_threads(1)
+
     cfg = _load_config(config_path)
     adir = Path(cfg["artifacts_dir"])
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"      # Apple Silicon GPU — критично для скорости на M-чипах
+    else:
+        device = "cpu"
     log.info("Загрузка артефактов из %s (device=%s)", adir, device)
 
     # ── Модель ──
@@ -96,6 +108,9 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True):
     if device == "cuda":
         model = model.half()
     log.info("Модель %s загружена", cfg["model_name"])
+    # Прогрев: jina-clip-v2 инициализирует CLIP-токенизатор лениво при первом encode_text.
+    # Вызываем здесь, пока реранкер ещё не загружен, чтобы избежать SIGSEGV на macOS.
+    model.encode_text(["warmup"], max_length=16)
 
     # ── FAISS-индексы ──
     text_index = faiss.read_index(str(adir / "faiss_text.index"))
