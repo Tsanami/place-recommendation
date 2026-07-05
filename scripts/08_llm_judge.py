@@ -42,14 +42,14 @@ import rerank_stage3 as RR
 # ─────────────────────────────────────────────────────────────────────
 GROQ_URL     = "https://api.groq.com/openai/v1/chat/completions"
 JUDGE_MODEL  = "llama-3.3-70b-versatile"
-TOP_K        = 10           # сколько верхних мест реранкера судить
+TOP_K        = 5           # сколько верхних мест реранкера судить
 POOL_SIZE    = 100          # глубина пула-кандидатов (вход реранкера)
 RETRIEVE_MODE = "all"
 TEMPERATURE  = 0.0
-BRIEF_CHARS  = 500          # длина описания места, отдаваемого судье (экономим токены)
+BRIEF_CHARS  = 200          # длина описания места, отдаваемого судье (экономим токены)
 MAX_RETRIES  = 6            # ретраи на 429/5xx с бэкоффом
 CACHE_PATH   = "judge_cache.jsonl"   # (query, pid, grade) — resume
-REQ_PAUSE    = 0.3          # пауза между вызовами (щадим рейт-лимит)
+REQ_PAUSE    = 2.2          # пауза между вызовами (щадим рейт-лимит)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -147,9 +147,14 @@ def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE):
                 response_format={"type": "json_object"},   # judge просит JSON
             )
             return resp.choices[0].message.content
-        except _groq.RateLimitError:                        # 429 → бэкофф
-            wait = min(2 ** attempt, 30)
-            log.warning("Groq rate limit → бэкофф %ds (попытка %d)", wait, attempt + 1)
+        except _groq.RateLimitError as e:
+            ra = None
+            try:
+                ra = float(e.response.headers.get("retry-after", ""))
+            except (ValueError, AttributeError):
+                pass
+            wait = ra if ra else min(2 ** attempt + 5, 60)   # уважать retry-after, иначе бэкофф от базы 5с
+            log.warning("Groq rate limit → жду %.0fs (попытка %d)", wait, attempt + 1)
             time.sleep(wait)
         except (_groq.APIConnectionError, _groq.InternalServerError) as e:  # сеть/5xx
             wait = min(2 ** attempt, 30)

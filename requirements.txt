@@ -24,3 +24,4 @@ FlagEmbedding
 # Генерация данных 
 # vllm==0.5.4
 openai
+groq
