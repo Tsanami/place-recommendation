@@ -35,6 +35,7 @@ venv/
 .venv/
 env/
 ENV/
+venv_st/
 
 # === Jupyter Notebooks ===
 .ipynb_checkpoints
@@ -44,8 +45,11 @@ ENV/
 # === Тяжелые артефакты векторизации и FAISS ===
 vectorized_output/
 vectorized_output.zip
+retrieval_and_data/
+models-ft/
 *.index
 *.npy
+
 
 
 # === Файлы данных (Datasets) ===
@@ -54,6 +58,7 @@ data/apify_exports/
 data/*.csv
 data/*.json
 *.jsonl
+*.json
 
 # Исключение: НЕ игнорировать Python-скрипты внутри папки data/
 !data/*.py
@@ -63,6 +68,7 @@ outputs_results/*
 bge-reranker-ft/
 CLAUDE.md
 README.md
+log.txt
 
 # === Научные статьи (PDF) ===
 # Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место

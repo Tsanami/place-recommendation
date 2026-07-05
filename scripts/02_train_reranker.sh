@@ -28,7 +28,6 @@ torchrun --nproc_per_node "$NGPU" \
   --logging_steps 20 \
   --save_steps 500 \
   --warmup_ratio 0.1 \
-  --gradient_checkpointing \
   --overwrite_output_dir
 
 echo "✅ Готово: $OUTPUT_DIR"

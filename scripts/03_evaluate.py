@@ -5,6 +5,18 @@
     python scripts/03_evaluate.py --config configs/pipeline.yaml \
         --reranker ./bge-reranker-ft        # или BAAI/bge-reranker-v2-m3 для baseline
 """
+import os
+# Отключаем параллелизм HF-токенизаторов до любых импортов:
+# jina-clip-v2 инициализирует CLIP-токенизатор лениво, и если к тому моменту
+# уже загружен fast-токенизатор bge-reranker, на macOS возникает SIGSEGV (fork + Rust-потоки).
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+# pip-сборка faiss-cpu (kyamagu/faiss-wheels) бандлит свою libomp.dylib, отдельную
+# от той, что использует PyTorch. Две независимые рантайм-копии OpenMP в одном
+# процессе на macOS дают SIGSEGV на стыке torch-инференса и faiss.search().
+# KMP_DUPLICATE_LIB_OK разрешает их сосуществование; thread-cap ниже снижает риск гонок.
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 import sys, json, argparse, logging
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,7 +33,7 @@ log = logging.getLogger(__name__)
 def _dcg(rels):
     return sum(r / np.log2(i + 2) for i, r in enumerate(rels))
 
-def _metrics(ranked_lists, rel, ks=(1, 5, 10)):
+def _metrics(ranked_lists, rel, ks=(1, 5, 10, 100)):
     M = {f"recall@{k}": 0.0 for k in ks}; M["mrr@10"] = 0.0; M["ndcg@10"] = 0.0
     Q = len(rel)
     for ranked, r in zip(ranked_lists, rel):
