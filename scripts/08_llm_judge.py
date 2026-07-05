@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from src.artifacts import load_context
 from src import retrieval as R
+from groq import Groq
 import rerank_stage3 as RR
 
 # ─────────────────────────────────────────────────────────────────────
@@ -127,30 +128,32 @@ def parse_grades(text, n):
 # ═════════════════════════════════════════════════════════════════════
 # Groq вызов с ретраями/бэкоффом
 # ═════════════════════════════════════════════════════════════════════
+_client = None
+def _get_client():
+    global _client
+    if _client is None:
+        _client = Groq()          # ключ из GROQ_API_KEY автоматически
+    return _client
+
 def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE):
-    body = json.dumps({
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": temperature,
-        "response_format": {"type": "json_object"},
-    }).encode("utf-8")
-    req = urllib.request.Request(GROQ_URL, data=body, method="POST", headers={
-        "Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+    import groq as _groq
+    client = _get_client()
     for attempt in range(MAX_RETRIES):
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read())
-            return data["choices"][0]["message"]["content"]
-        except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503):          # рейт-лимит / временная ошибка
-                wait = min(2 ** attempt, 30)
-                log.warning("Groq %s → бэкофф %ds (попытка %d)", e.code, wait, attempt + 1)
-                time.sleep(wait)
-                continue
-            raise
-        except (urllib.error.URLError, TimeoutError) as e:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=temperature,
+                response_format={"type": "json_object"},   # judge просит JSON
+            )
+            return resp.choices[0].message.content
+        except _groq.RateLimitError:                        # 429 → бэкофф
             wait = min(2 ** attempt, 30)
-            log.warning("сеть: %s → бэкофф %ds", e, wait)
+            log.warning("Groq rate limit → бэкофф %ds (попытка %d)", wait, attempt + 1)
+            time.sleep(wait)
+        except (_groq.APIConnectionError, _groq.InternalServerError) as e:  # сеть/5xx
+            wait = min(2 ** attempt, 30)
+            log.warning("Groq %s → бэкофф %ds", type(e).__name__, wait)
             time.sleep(wait)
     raise RuntimeError("Groq недоступен после ретраев")
 
