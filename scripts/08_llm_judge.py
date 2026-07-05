@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""
+Шаг 8 — LLM-as-judge через Groq (graded nDCG). GPU НЕ нужен.
+==========================================================================
+Зачем: текущий eval меряет по единственному relevant_pid и бинарно (0/1) —
+занижает метрики (на «уютная кофейня» релевантны десятки мест, засчитан один)
+и упирается в разрешение «один запрос». Судья оценивает КАЖДОЕ место из топ-K
+по шкале 0-3 → graded nDCG перестаёт наказывать за «правильно, но не тот pid».
+
+Дизайн:
+  • Кэш оценок по (query, pid), НЕ по системе → одно место на один запрос
+    получает одну оценку; при сравнении frozen-vs-ft оба реранкера скорятся
+    из общего кэша (честно + экономно + resume после обрыва/рейт-лимита).
+  • Одна LLM-оценка на запрос батчем по всем местам (не K вызовов).
+  • temperature=0 — воспроизводимость.
+  • Хук калибровки по gold (--gold): согласованность judge↔человек.
+    БЕЗ калибровки числам судьи НЕ доверять (порог в методологии).
+
+ВАЖНО: судья — прокси. Доверять относительному порядку систем, абсолют — после
+калибровки по gold. Gold после сборки заморозить, на нём не тюнить.
+
+Запуск (нужен GROQ_API_KEY в окружении / Kaggle Secrets):
+    python scripts/08_llm_judge.py --config configs/pipeline.yaml \
+        --systems frozen=BAAI/bge-reranker-v2-m3 ft=Tsanami/bge-reranker-msk-ft \
+        --out judge_results.json
+Калибровка (когда будет gold):
+    python scripts/08_llm_judge.py --config configs/pipeline.yaml \
+        --gold gold_grades.json --calibrate-only
+"""
+import os, sys, json, time, math, argparse, logging, urllib.request, urllib.error
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+from src.artifacts import load_context
+from src import retrieval as R
+import rerank_stage3 as RR
+
+# ─────────────────────────────────────────────────────────────────────
+# ПАРАМЕТРЫ (в начале файла)
+# ─────────────────────────────────────────────────────────────────────
+GROQ_URL     = "https://api.groq.com/openai/v1/chat/completions"
+JUDGE_MODEL  = "llama-3.3-70b-versatile"
+TOP_K        = 10           # сколько верхних мест реранкера судить
+POOL_SIZE    = 100          # глубина пула-кандидатов (вход реранкера)
+RETRIEVE_MODE = "all"
+TEMPERATURE  = 0.0
+BRIEF_CHARS  = 500          # длина описания места, отдаваемого судье (экономим токены)
+MAX_RETRIES  = 6            # ретраи на 429/5xx с бэкоффом
+CACHE_PATH   = "judge_cache.jsonl"   # (query, pid, grade) — resume
+REQ_PAUSE    = 0.3          # пауза между вызовами (щадим рейт-лимит)
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+log = logging.getLogger(__name__)
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Graded nDCG
+# ═════════════════════════════════════════════════════════════════════
+def dcg(grades):
+    return sum((2**g - 1) / math.log2(i + 2) for i, g in enumerate(grades))
+
+def ndcg_at_k(ranked_pids, grade_map, k):
+    gains = [grade_map.get(p, 0) for p in ranked_pids[:k]]
+    ideal = sorted(grade_map.values(), reverse=True)[:k]
+    idcg = dcg(ideal)
+    return dcg(gains) / idcg if idcg > 0 else 0.0
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Промпт судьи и парсинг
+# ═════════════════════════════════════════════════════════════════════
+def place_brief(ctx, pid):
+    if pid not in ctx.meta_by_pid.index:
+        return ""
+    r = ctx.meta_by_pid.loc[pid]
+    tb = str(r.get("text_block", ""))[:BRIEF_CHARS]
+    return f"{r.get('title','')} | {r.get('categories','')} | {tb}".strip()
+
+def build_judge_prompt(query, briefs):
+    lines = [f"[{i}] {b}" for i, b in enumerate(briefs)]
+    places = "\n".join(lines)
+    return f"""Ты — асессор релевантности для поиска мест. Оцени, насколько каждое место \
+подходит под запрос пользователя.
+
+Запрос: «{query}»
+
+Места:
+{places}
+
+Шкала релевантности:
+3 — идеально отвечает запросу (то, что человек и искал)
+2 — релевантно, подходит с небольшими оговорками
+1 — слабо связано, отдалённо подходит
+0 — не подходит / нерелевантно
+
+Оценивай по сути запроса, а не по красоте описания. Отсутствие данных ≠ нерелевантность.
+Верни ТОЛЬКО JSON-объект {{индекс: оценка}} для всех мест, без пояснений и markdown.
+Пример: {{"0": 3, "1": 0, "2": 2}}"""
+
+def parse_grades(text, n):
+    import re
+    if not text:
+        return {}
+    t = re.sub(r"^```(?:json)?\s*", "", text.strip())
+    t = re.sub(r"\s*```$", "", t).strip()
+    # вырезаем первый {...} на случай лишнего текста
+    m = re.search(r"\{.*\}", t, re.DOTALL)
+    if m:
+        t = m.group(0)
+    try:
+        d = json.loads(t)
+    except Exception:
+        return {}
+    out = {}
+    for k, v in d.items():
+        try:
+            idx, g = int(k), int(v)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= idx < n and 0 <= g <= 3:
+            out[idx] = g
+    return out
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Groq вызов с ретраями/бэкоффом
+# ═════════════════════════════════════════════════════════════════════
+def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE):
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+    }).encode("utf-8")
+    req = urllib.request.Request(GROQ_URL, data=body, method="POST", headers={
+        "Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+    for attempt in range(MAX_RETRIES):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read())
+            return data["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503):          # рейт-лимит / временная ошибка
+                wait = min(2 ** attempt, 30)
+                log.warning("Groq %s → бэкофф %ds (попытка %d)", e.code, wait, attempt + 1)
+                time.sleep(wait)
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError) as e:
+            wait = min(2 ** attempt, 30)
+            log.warning("сеть: %s → бэкофф %ds", e, wait)
+            time.sleep(wait)
+    raise RuntimeError("Groq недоступен после ретраев")
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Кэш оценок (resume)
+# ═════════════════════════════════════════════════════════════════════
+def load_cache(path):
+    cache = {}
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            try:
+                r = json.loads(line)
+                cache[(r["q"], int(r["pid"]))] = int(r["g"])
+            except Exception:
+                continue
+        log.info("Кэш: загружено %d оценок из %s", len(cache), path)
+    return cache
+
+def append_cache(path, qid, grades):
+    with open(path, "a", encoding="utf-8") as f:
+        for pid, g in grades.items():
+            f.write(json.dumps({"q": qid, "pid": int(pid), "g": int(g)}) + "\n")
+
+
+def grade_query(ctx, qid, query, pids, api_key, cache, cache_path):
+    """Гарантирует оценку всех pids для запроса. Возвращает {pid: grade}. Кэширует новые."""
+    need = [p for p in pids if (qid, p) not in cache]
+    if need:
+        briefs = [place_brief(ctx, p) for p in need]
+        text = groq_call(build_judge_prompt(query, briefs), api_key)
+        idx_g = parse_grades(text, len(need))
+        new = {}
+        for i, p in enumerate(need):
+            g = idx_g.get(i, 0)          # не оценил судья → 0 (консервативно)
+            cache[(qid, p)] = g
+            new[p] = g
+        append_cache(cache_path, qid, new)
+        time.sleep(REQ_PAUSE)
+    return {p: cache[(qid, p)] for p in pids}
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Калибровка по gold (согласованность judge↔человек)
+# ═════════════════════════════════════════════════════════════════════
+def cohen_kappa(a, b):
+    """Взвешенная (quadratic) каппа для порядковой шкалы 0-3."""
+    a, b = np.asarray(a), np.asarray(b)
+    n = len(a)
+    if n == 0:
+        return float("nan")
+    cats = [0, 1, 2, 3]
+    O = np.zeros((4, 4))
+    for x, y in zip(a, b):
+        O[x, y] += 1
+    W = np.array([[(i - j) ** 2 / 9 for j in cats] for i in cats])
+    ra, cb = O.sum(1), O.sum(0)
+    E = np.outer(ra, cb) / n
+    num = (W * O).sum(); den = (W * E).sum()
+    return 1 - num / den if den > 0 else float("nan")
+
+def calibrate(judge_map, gold):
+    """gold: [{query, pid, grade}]. Сверяем с judge_map[(query,pid)]."""
+    pj, ph = [], []
+    for r in gold:
+        try:
+            pid = int(r["pid"])
+        except (ValueError, TypeError):
+            pid = r["pid"]
+        key = (r["query"], pid)
+        if key in judge_map:
+            pj.append(int(judge_map[key])); ph.append(int(r["grade"]))
+    if not pj:
+        log.warning("Нет пересечений judge↔gold — сначала прогони judge на gold-запросах")
+        return {}
+    pj, ph = np.array(pj), np.array(ph)
+    exact = float((pj == ph).mean())
+    within1 = float((np.abs(pj - ph) <= 1).mean())
+    kappa = cohen_kappa(ph, pj)
+    spearman = float(np.corrcoef(np.argsort(np.argsort(ph)),
+                                 np.argsort(np.argsort(pj)))[0, 1]) if len(pj) > 1 else float("nan")
+    res = {"pairs": len(pj), "exact_agreement": round(exact, 3),
+           "within_1": round(within1, 3), "quadratic_kappa": round(kappa, 3),
+           "spearman": round(spearman, 3)}
+    log.info("Калибровка: %s", res)
+    if kappa < 0.4:
+        log.warning("κ<0.4 — судья слабо согласован с человеком. Чинить промпт, числам не доверять.")
+    return res
+
+
+# ═════════════════════════════════════════════════════════════════════
+def parse_systems(items):
+    out = []
+    for it in items:
+        name, _, model = it.partition("=")
+        out.append((name, model))
+    return out
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="configs/pipeline.yaml")
+    ap.add_argument("--systems", nargs="+", default=["frozen=BAAI/bge-reranker-v2-m3"],
+                    help="имя=путь_реранкера, можно несколько")
+    ap.add_argument("--out", default="judge_results.json")
+    ap.add_argument("--cache", default=CACHE_PATH)
+    ap.add_argument("--gold", default=None, help="gold_grades.json для калибровки")
+    ap.add_argument("--calibrate-only", action="store_true")
+    args = ap.parse_args()
+
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key and not args.calibrate_only:
+        sys.exit("GROQ_API_KEY не задан (Kaggle Secrets / env)")
+
+    ctx = load_context(args.config)
+    eval_set = json.load(open(ctx.cfg["eval_path"], encoding="utf-8"))
+    cache = load_cache(args.cache)
+
+    # ── режим только-калибровка ──
+    if args.calibrate_only:
+        if not args.gold:
+            sys.exit("--calibrate-only требует --gold")
+        gold = json.load(open(args.gold, encoding="utf-8"))
+        judge_map = {(q, p): g for (q, p), g in cache.items()}
+        calibrate(judge_map, gold)
+        return
+
+    systems = parse_systems(args.systems)
+    log.info("Системы: %s", [s[0] for s in systems])
+
+    # загрузка реранкеров + скореры
+    scorers = {}
+    for name, model in systems:
+        tok, mdl = RR.load_reranker(model)
+        scorers[name] = RR.make_rerank_scorer(tok, mdl)
+    doc_fn = RR.make_doc_fn(ctx.meta_by_pid)
+
+    per_system = {name: [] for name, _ in systems}
+    for qi, e in enumerate(eval_set):
+        query, qid = e["query"], str(e.get("relevant_pid", qi)) + f"#{qi}"
+        pool = R.generate_candidates(ctx, query, n_candidates=POOL_SIZE, mode=RETRIEVE_MODE)
+        pool_pids = [c["place_id"] for c in pool]
+        if not pool_pids:
+            continue
+        # топ-K каждой системы на ОДНОМ пуле
+        tops = {name: RR.rerank_pool(query, pool_pids, doc_fn, sc)[:TOP_K]
+                for name, sc in scorers.items()}
+        union = list(dict.fromkeys(p for t in tops.values() for p in t))  # уникальные, для оценки
+        grade_map = grade_query(ctx, qid, query, union, api_key, cache, args.cache)
+        for name in per_system:
+            per_system[name].append(ndcg_at_k(tops[name], grade_map, TOP_K))
+        if (qi + 1) % 20 == 0:
+            log.info("обработано %d/%d запросов", qi + 1, len(eval_set))
+
+    # агрегат
+    print(f"\n{'система':<12} graded_nDCG@{TOP_K}")
+    print("─" * 30)
+    summary = {}
+    for name in per_system:
+        v = round(float(np.mean(per_system[name])), 4) if per_system[name] else 0.0
+        summary[name] = v
+        print(f"{name:<12} {v:.4f}")
+    if len(summary) == 2:
+        (a, va), (b, vb) = list(summary.items())
+        print(f"\nΔ ({b} − {a}) = {vb - va:+.4f}")
+
+    calib = {}
+    if args.gold:
+        gold = json.load(open(args.gold, encoding="utf-8"))
+        calib = calibrate({(q, p): g for (q, p), g in cache.items()}, gold)
+
+    json.dump({"model": JUDGE_MODEL, "top_k": TOP_K, "pool_size": POOL_SIZE,
+               "n_queries": len(eval_set), "graded_ndcg": summary,
+               "per_query": per_system, "calibration": calib},
+              open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    log.info("Сохранено: %s", args.out)
+
+
+if __name__ == "__main__":
+    main()
