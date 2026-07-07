@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
-Шаг 6 — сбор пула кандидатов для разметки gold-набора.
-Берёт РУЧНЫЕ запросы (queries.txt, по одному на строку), для каждого собирает
-пул из нескольких источников (семантика + BM25 + слияние) и пишет CSV на разметку.
+Шаг 6 — сбор пула кандидатов для разметки gold-набора (v2).
 
-Зачем пул из РАЗНЫХ источников: чтобы в разметку попало всё, что система
-способна найти (иначе релевантные места, которые нашёл только BM25 или только
-семантика, не попадут в оценку → смещение).
+Изменения против v1:
+  1. + РЕЖИМЫ С РЕРАНКЕРАМИ: пул глубиной pool_depth из all(RRF) переставляется
+     frozen- и ft-реранкером, топ-N каждого добавляется в пул. Без этого gold
+     слеп к местам, которые реранкеры поднимают с глубины (а сравнение
+     frozen vs ft — главная цель gold).
+  2. Полные карточки: neurosummary целиком + до 3 отзывов (не обрубок в 180 симв).
+  3. Выход — jsonl под 10_gold_annotate.py (+ gold_queries.jsonl со стратами
+     из секций queries.txt: до '___' broad, до '----' narrow, после — corner).
+     Разметка в терминале, не в Excel: абсолютные оценки 0-3, блайнд-квота,
+     pre-labels, resume.
 
 Запуск:
-    python scripts/06_build_gold_pool.py --queries queries.txt --out gold_pool.csv --per-source 12
+    python scripts/06_build_gold_pool.py --queries queries.txt \
+        --per-source 12 --rerank-top 10 --pool-depth 100
 
-Дальше: человек открывает gold_pool.csv, в колонке `relevant` ставит 1/0.
-Потом scripts/07_eval_gold.py читает размеченный CSV.
+Дальше:
+    python scripts/08_llm_judge.py ... (pre-labels на неблайндовых парах)
+    python scripts/10_gold_annotate.py
 """
-import sys, argparse, logging
+import re, sys, argparse, json, logging
 from pathlib import Path
+from collections import Counter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import pandas as pd
 from src.artifacts import load_context
 from src import retrieval as R
 
@@ -26,50 +34,183 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger(__name__)
 
+# ---------------------- параметры реранкеров ----------------------
+RERANKERS = {
+    # found_by-метка : путь/HF-id модели
+    "rr_frozen": "BAAI/bge-reranker-v2-m3",
+    "rr_ft":     "Tsanami/bge-reranker-msk-ft",   # тег v1
+}
+MAX_REVIEWS = 3          # отзывов в карточку
+MAX_NEUROSUMMARY = 1200  # обрезка описания (полный текст, не 180 симв.)
+
+
+def read_queries_with_strata(path):
+    """queries.txt: секции broad → ('___') → narrow → ('----') → corner."""
+    strata_order = ["broad", "narrow", "corner"]
+    si, out = 0, []
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line:
+            continue
+        if set(line) <= {"_", "-"}:
+            si = min(si + 1, len(strata_order) - 1)
+            continue
+        out.append({"qid": f"g{len(out):03d}", "query": line,
+                    "strata": strata_order[si]})
+    return out
+
+
+# Метки секций внутри text_block (собран make_full_dataset.py, порядок фиксирован)
+_TB_LABELS = ("Название", "Категории", "Рейтинг", "Описание", "Особенности", "Отзывы", "Метро", "Адрес")
+_TB_RE = re.compile(r"^(" + "|".join(_TB_LABELS) + r"):[ \t]*", re.MULTILINE)
+
+
+def parse_text_block(tb):
+    """Разбирает text_block на секции {метка: текст}.
+    В фактической схате нет отдельных колонок neurosummary/reviews — они
+    лежат внутри text_block ('Описание: ...', 'Отзывы: r1 | r2 | ...')."""
+    tb = str(tb or "")
+    out, ms = {}, list(_TB_RE.finditer(tb))
+    for i, m in enumerate(ms):
+        end = ms[i + 1].start() if i + 1 < len(ms) else len(tb)
+        out[m.group(1)] = tb[m.end():end].strip()
+    return out
+
+
+def build_card(meta_row):
+    """Полная карточка места из метаданных.
+    Фактическая схема places_metadata.csv: title, categories, totalScore,
+    reviewsCount, address, metro, text_block (neurosummary и отзывы — внутри
+    text_block). Фолбэки оставлены на случай смены схемы, но первым идёт
+    реальное имя колонки."""
+    def col(*names, default=""):
+        for n in names:
+            v = meta_row.get(n)
+            if v is not None and str(v).strip() and str(v).lower() != "nan":
+                return v
+        return default
+
+    sec = parse_text_block(col("text_block"))
+
+    # neurosummary: отдельной колонки нет → секция 'Описание' (фолбэк — весь text_block)
+    ns = str(col("neurosummary", "description") or sec.get("Описание") or col("text_block"))
+    ns = " ".join(ns.split())[:MAX_NEUROSUMMARY]
+
+    # reviews: отдельной колонки нет → секция 'Отзывы', отзывы разделены ' | '
+    reviews = col("reviews", default=None)
+    if isinstance(reviews, str):
+        reviews = [r.strip() for r in reviews.replace("||", "\n").split("\n") if r.strip()]
+    elif reviews is None:
+        reviews = [r.strip() for r in sec.get("Отзывы", "").split(" | ") if r.strip()]
+    reviews = [" ".join(str(r).split()) for r in list(reviews)[:MAX_REVIEWS]]
+
+    # categories: колонка 'categories', строка через '; '
+    cats = col("categories", default=[])
+    if isinstance(cats, str):
+        cats = [c.strip() for c in cats.split(";") if c.strip()]
+
+    extra = []
+    if col("address"):
+        extra.append(f"Адрес: {col('address')}")
+    if col("metro"):
+        extra.append(f"Метро: {col('metro')}")
+    rating = col("totalScore", "rating")               # реальная колонка рейтинга — totalScore
+    n_rev = col("reviewsCount", "reviews_count", "n_reviews")
+    if rating:
+        try:
+            extra.append(f"Рейтинг: {float(rating):.1f}" +
+                         (f" ({n_rev} отзывов)" if n_rev else ""))
+        except (TypeError, ValueError):
+            pass
+
+    return {
+        "title": str(col("title")),
+        "categories": list(cats),
+        "neurosummary": ("  ".join(extra) + ("  " if extra else "") + ns).strip(),
+        "reviews": reviews,
+    }
+
+
+def load_rerankers():
+    """Загрузка реранкеров. Возвращает {метка: scorer(query, docs)->scores}.
+    Фактический интерфейс rerank_stage3: load_reranker(name) -> (tok, model),
+    затем make_rerank_scorer(tok, model) -> scorer. Revision НЕ пиним —
+    консистентно с 08_llm_judge.py (грузит ft по имени без тега)."""
+    from rerank_stage3 import load_reranker, make_rerank_scorer
+    out = {}
+    for tag, path in RERANKERS.items():
+        tok, model = load_reranker(path)
+        out[tag] = make_rerank_scorer(tok, model)
+    return out
+
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/pipeline.yaml")
-    ap.add_argument("--queries", required=True, help="txt с запросами (1 на строку)")
-    ap.add_argument("--out", default="gold_pool.csv")
-    ap.add_argument("--per-source", type=int, default=12, help="топ-N из каждого источника")
+    ap.add_argument("--queries", required=True, help="txt с запросами и секциями ___/----")
+    ap.add_argument("--out-pool", default="gold_pool.jsonl")
+    ap.add_argument("--out-queries", default="gold_queries.jsonl")
+    ap.add_argument("--per-source", type=int, default=12, help="топ-N из text/bm25/all")
+    ap.add_argument("--rerank-top", type=int, default=10, help="топ-N из каждого реранкера")
+    ap.add_argument("--pool-depth", type=int, default=100,
+                    help="глубина all-пула, подаваемого реранкерам (как в проде)")
+    ap.add_argument("--no-rerank", action="store_true",
+                    help="собрать пул без реранкер-режимов (не рекомендуется)")
     args = ap.parse_args()
 
-    queries = [q.strip() for q in open(args.queries, encoding="utf-8") if q.strip()]
-    log.info("Запросов: %d", len(queries))
+    queries = read_queries_with_strata(args.queries)
+    log.info("Запросов: %d; по стратам: %s", len(queries),
+             dict(Counter(q["strata"] for q in queries)))
+    with open(args.out_queries, "w", encoding="utf-8") as f:
+        for q in queries:
+            f.write(json.dumps(q, ensure_ascii=False) + "\n")
 
     ctx = load_context(args.config)
-    # Источники для пула: разные модальности → широкое покрытие
-    sources = ["text", "bm25", "all"]
+    retriever_sources = ["text", "bm25", "all"]
 
-    rows = []
-    for q in queries:
-        pool = {}
-        for src in sources:
-            for pid in R.rank_for_query(ctx, q, mode=src, k=args.per_source):
-                pool.setdefault(pid, set()).add(src)
-        for pid, srcs in pool.items():
-            if pid not in ctx.meta_by_pid.index:
-                continue
-            r = ctx.meta_by_pid.loc[pid]
-            snippet = str(r.get("text_block", "")).replace("\n", " ")[:180]
-            rows.append({
-                "query": q,
-                "place_id": pid,
-                "found_by": "+".join(sorted(srcs)),
-                "title": r.get("title", ""),
-                "categories": r.get("categories", ""),
-                "address": r.get("address", ""),
-                "metro": r.get("metro", ""),
-                "snippet": snippet,
-                "relevant": "",          # ← человек заполняет 1/0
-            })
+    rerankers, doc_fn, rerank_pool = {}, None, None
+    if not args.no_rerank:
+        from rerank_stage3 import rerank_pool, make_doc_fn  # (query, pids, doc_fn, scorer) -> [pid]
+        doc_fn = make_doc_fn(ctx.meta_by_pid)               # pid -> усечённый text_block
+        rerankers = load_rerankers()
+        log.info("Реранкеры загружены: %s", list(rerankers))
+    else:
+        log.warning("Реранкер-режимы ОТКЛЮЧЕНЫ — gold будет слеп к их топам!")
 
-    df = pd.DataFrame(rows)
-    df.to_csv(args.out, index=False, encoding="utf-8-sig")
-    log.info("✅ Пул на разметку: %s", args.out)
-    log.info("   %d пар (запрос×место), ~%d на запрос", len(df), len(df) // max(len(queries), 1))
-    log.info("Открой в Excel/Sheets, проставь 1/0 в колонке relevant, сохрани CSV.")
+    n_pairs = 0
+    with open(args.out_pool, "w", encoding="utf-8") as fout:
+        for i, q in enumerate(queries, 1):
+            pool = {}  # pid -> set(источники)
+
+            # ретривер-режимы
+            for src in retriever_sources:
+                for pid in R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source):
+                    pool.setdefault(pid, set()).add(src)
+
+            # реранкер-режимы: глубокий all-пул → переранжировка → топ-N
+            if rerankers:
+                deep = R.rank_for_query(ctx, q["query"], mode="all", k=args.pool_depth)
+                for tag, scorer in rerankers.items():
+                    for pid in rerank_pool(q["query"], deep, doc_fn, scorer)[:args.rerank_top]:
+                        pool.setdefault(pid, set()).add(tag)
+
+            for pid, srcs in sorted(pool.items()):
+                if pid not in ctx.meta_by_pid.index:
+                    continue
+                rec = {
+                    "qid": q["qid"],
+                    "pid": int(pid),
+                    "found_by": "+".join(sorted(srcs)),  # служебное, разметчику не показывается
+                    "card": build_card(ctx.meta_by_pid.loc[pid]),
+                }
+                fout.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                n_pairs += 1
+            if i % 10 == 0:
+                log.info("  %d/%d запросов, пар накоплено: %d", i, len(queries), n_pairs)
+
+    log.info("✅ Пул: %s (%d пар, ~%d на запрос); запросы: %s",
+             args.out_pool, n_pairs, n_pairs // max(len(queries), 1), args.out_queries)
+    log.info("Дальше: 08_llm_judge.py (pre-labels) → 10_gold_annotate.py (разметка 0-3).")
 
 
 if __name__ == "__main__":

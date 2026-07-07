@@ -26,6 +26,11 @@
 Калибровка (когда будет gold):
     python scripts/08_llm_judge.py --config configs/pipeline.yaml \
         --gold gold_grades.json --calibrate-only
+
+Gold-режим (pre-labels для 10_gold_annotate.py) — судит пары пула 06_build_gold_pool.py,
+кэш пишется с qid = g0NN (а НЕ '<pid>#<i>' из eval_llm), карточки берутся из пула:
+    python scripts/08_llm_judge.py --queries gold_queries.jsonl --pool gold_pool.jsonl
+    # + --limit N для 2-3 запросов, --dry-run чтобы собрать промпты без вызова Groq
 """
 import os, sys, json, time, math, argparse, logging, urllib.request, urllib.error
 from pathlib import Path
@@ -34,8 +39,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from src.artifacts import load_context
 from src import retrieval as R
-from groq import Groq
-import rerank_stage3 as RR
+# groq и rerank_stage3 импортируются лениво (в _get_client / main), чтобы
+# gold --dry-run и --calibrate-only работали там, где groq/torch не установлены.
 
 # ─────────────────────────────────────────────────────────────────────
 # ПАРАМЕТРЫ (в начале файла)
@@ -78,6 +83,30 @@ def place_brief(ctx, pid):
     r = ctx.meta_by_pid.loc[pid]
     tb = str(r.get("text_block", ""))[:BRIEF_CHARS]
     return f"{r.get('title','')} | {r.get('categories','')} | {tb}".strip()
+
+
+GOLD_NEURO_CHARS = 400      # длина описания в gold-бриф (человек видит те же поля)
+GOLD_REVIEW_CHARS = 200
+GOLD_MAX_REVIEWS = 2
+
+def card_brief(card):
+    """Бриф места из карточки пула (title/categories/neurosummary/reviews) —
+    ТЕ ЖЕ поля, что видит разметчик в 10_gold_annotate.py, чтобы судья и человек
+    оценивали идентичный материал."""
+    parts = [str(card.get("title", "")).strip()]
+    cats = card.get("categories") or []
+    if isinstance(cats, list):
+        cats = "; ".join(str(c) for c in cats)
+    if cats:
+        parts.append(str(cats))
+    ns = " ".join(str(card.get("neurosummary", "")).split())[:GOLD_NEURO_CHARS]
+    if ns:
+        parts.append(ns)
+    for r in (card.get("reviews") or [])[:GOLD_MAX_REVIEWS]:
+        r = " ".join(str(r).split())[:GOLD_REVIEW_CHARS]
+        if r:
+            parts.append("отзыв: " + r)
+    return " | ".join(p for p in parts if p)
 
 def build_judge_prompt(query, briefs):
     lines = [f"[{i}] {b}" for i, b in enumerate(briefs)]
@@ -132,6 +161,7 @@ _client = None
 def _get_client():
     global _client
     if _client is None:
+        from groq import Groq
         _client = Groq()          # ключ из GROQ_API_KEY автоматически
     return _client
 
@@ -250,6 +280,73 @@ def calibrate(judge_map, gold):
 
 
 # ═════════════════════════════════════════════════════════════════════
+# Gold-режим: судить пары пула (06_build_gold_pool.py), кэш с qid = g0NN
+# ═════════════════════════════════════════════════════════════════════
+def _read_jsonl(path):
+    out = []
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if line:
+            out.append(json.loads(line))
+    return out
+
+def run_gold_mode(args, api_key):
+    """Судит пары из gold_pool.jsonl по qid из gold_queries.jsonl.
+    Кэш пишется в формате {"q": qid, "pid", "g"} — qid здесь g0NN (а НЕ '3278#0'
+    из eval_llm), чтобы 10_gold_annotate.py подхватил pre-labels по своим qid.
+    Карточки берутся прямо из пула → судья видит тот же материал, что человек."""
+    queries = {r["qid"]: r["query"] for r in _read_jsonl(args.queries)}
+    pool, seen = {}, set()
+    for r in _read_jsonl(args.pool):
+        qid, pid = r["qid"], int(r["pid"])
+        if qid not in queries or (qid, pid) in seen:
+            continue
+        seen.add((qid, pid))
+        pool.setdefault(qid, []).append((pid, r.get("card", {})))
+
+    cache = load_cache(args.cache)
+    qids = [q for q in queries if q in pool]
+    if args.limit:
+        qids = qids[:args.limit]
+    total_pairs = sum(len(pool[q]) for q in qids)
+    log.info("Gold-режим: %d запросов, %d пар; кэш=%s%s",
+             len(qids), total_pairs, args.cache, " [DRY-RUN]" if args.dry_run else "")
+
+    judged = 0
+    for qid in qids:
+        query = queries[qid]
+        need = [(pid, card) for pid, card in pool[qid] if (qid, pid) not in cache]
+        if not need:
+            continue
+        briefs = [card_brief(card) for _, card in need]
+        prompt = build_judge_prompt(query, briefs)
+        if args.dry_run:
+            log.info("[dry-run] %s «%s» — новых пар: %d, промпт: %d симв",
+                     qid, query, len(need), len(prompt))
+            if judged == 0:
+                print("\n----- ПРИМЕР ПРОМПТА СУДЬИ (dry-run, не отправлен) -----")
+                print(prompt[:1400])
+                print("----- конец примера -----\n")
+            judged += 1
+            continue
+        text = groq_call(prompt, api_key)
+        idx_g = parse_grades(text, len(need))
+        new = {}
+        for i, (pid, _) in enumerate(need):
+            g = idx_g.get(i, 0)         # не оценил судья → 0 (консервативно)
+            cache[(qid, pid)] = g
+            new[pid] = g
+        append_cache(args.cache, qid, new)
+        judged += 1
+        time.sleep(REQ_PAUSE)
+        if judged % 5 == 0:
+            log.info("  gold: %d/%d запросов", judged, len(qids))
+
+    log.info("✅ Gold-режим: обработано %d запросов%s, кэш → %s",
+             judged, " (dry-run, кэш не тронут)" if args.dry_run else "", args.cache)
+
+
+# ═════════════════════════════════════════════════════════════════════
 def parse_systems(items):
     out = []
     for it in items:
@@ -266,9 +363,22 @@ def main():
     ap.add_argument("--cache", default=CACHE_PATH)
     ap.add_argument("--gold", default=None, help="gold_grades.json для калибровки")
     ap.add_argument("--calibrate-only", action="store_true")
+    # ── gold-режим: судить пары пула 06_build_gold_pool.py ──
+    ap.add_argument("--queries", default=None, help="gold_queries.jsonl (qid g0NN) — включает gold-режим")
+    ap.add_argument("--pool", default=None, help="gold_pool.jsonl (пары qid+pid+card)")
+    ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (для смоук-теста)")
+    ap.add_argument("--dry-run", action="store_true", help="gold: собрать промпты, НЕ звать Groq")
     args = ap.parse_args()
 
     api_key = os.environ.get("GROQ_API_KEY")
+
+    # ── gold-режим (пары из пула); ctx/eval_llm не нужны ──
+    if args.queries and args.pool:
+        if not api_key and not args.dry_run:
+            sys.exit("GROQ_API_KEY не задан (нужен для gold-режима; или добавь --dry-run)")
+        run_gold_mode(args, api_key)
+        return
+
     if not api_key and not args.calibrate_only:
         sys.exit("GROQ_API_KEY не задан (Kaggle Secrets / env)")
 
@@ -288,6 +398,7 @@ def main():
     systems = parse_systems(args.systems)
     log.info("Системы: %s", [s[0] for s in systems])
 
+    import rerank_stage3 as RR
     # загрузка реранкеров + скореры
     scorers = {}
     for name, model in systems:
