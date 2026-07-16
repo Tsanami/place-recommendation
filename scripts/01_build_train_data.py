@@ -1,13 +1,49 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
-Шаг 1 — генерация обучающих данных для реранкера (Qwen на 8×H100).
-Запуск:
-    python scripts/01_build_train_data.py --config configs/pipeline.yaml \
-        --out train_data.jsonl
+Шаг 1 (v2) — сбор train-данных реранкера через hard-negative mining + LLM-разметку 0-3.
+================================================================================
+Метод (по заданию руководителя, зафиксировано здесь):
+
+  • jina в прод FROZEN (её дообучение не двигало end-to-end) ⇒ прод-ретривер НЕ учился
+    на запросах train_data_clean.jsonl. Значит эти запросы СВОБОДНЫ для реранкера —
+    требование «данные, отличные от энкодера» выполняется автоматически, новые запросы
+    генерить не нужно. Утечку в eval убираем явным фильтром пересечений по тексту с
+    eval_llm.json и gold (data/gold_queries.txt).
+
+  • Hard-негатив = место, которое РЕТРИВЕР поднял высоко (считает похожим), но СУДЬЯ
+    оценил в 0 (нерелевантно). Именно «высокий ранг + оценка 0» — трудный пример.
+    Просто «нули» без учёта ранга — лёгкие негативы, толку мало.
+
+  • Полюса шкалы: pos = оценка 3, neg = оценка 0. Середину (1-2) в триплеты НЕ брать
+    (источник ложных негативов). Единая инструкция релевантности train==eval:
+    судья тот же (70b), критерии те же — gold_criteria.md.
+
+Алгоритм на запрос:
+  cand = rank_for_query(mode=all, k=RETRIEVE_K), помним РАНГ каждого →
+  судья 0-3 по каждому (кэш+resume) →
+  pos = топ-MAX_POS мест с оценкой 3 (по рангу),
+  neg = места с оценкой 0, отсортированные по рангу ↑, дедуп по названию, топ-N_NEG.
+  Если pos пуст → запрос пропускаем. Если neg < N_NEG → добор случайными из корпуса
+  (seed, не из cand), помечаем random_filled.
+
+Выход:
+  train_llm03.jsonl        — FlagEmbedding: {"query","pos":[текст],"neg":[текст]} (тексты — как в проде)
+  train_llm03_debug.jsonl  — то же + pid/rank/grade и флаги (для проверки, в обучение НЕ идёт)
+  judge_cache_train.jsonl  — кэш оценок судьи (q=текст запроса), resume + пуш наружу
+
+Запуск (нужен GROQ_API_KEY):
+    python scripts/01_build_train_data.py --config configs/pipeline.yaml
+    python scripts/01_build_train_data.py --limit 10          # смоук на 10 запросах
+    python scripts/01_build_train_data.py --mock-judge --limit 5   # оффлайн-проверка логики без Groq
 """
-import sys, json, argparse, logging, random
+import os, sys, json, time, random, argparse, logging, importlib.util
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from collections import Counter
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "data"))          # для sanitize_train_data.get_title
 
 from src.artifacts import load_context
 from src import retrieval as R
@@ -16,110 +52,244 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger(__name__)
 
+# ─────────────────────────────────────────────────────────────────────
+# ПАРАМЕТРЫ (в начале файла)
+# ─────────────────────────────────────────────────────────────────────
+RETRIEVE_K    = 30            # кандидатов на запрос из ретривера
+RETRIEVE_MODE = "all"         # режим ретрива (как в проде)
+N_NEG         = 7             # негативов на запрос (train_group_size=8 → 1 pos + 7 neg)
+MAX_POS       = 1             # сколько позитивов брать (топ по рангу); None = все с оценкой 3
+POS_GRADE     = 3             # оценка судьи для позитива
+NEG_GRADE     = 0             # оценка судьи для негатива
+JUDGE_MODEL   = "llama-3.3-70b-versatile"   # НЕ 8b (κ с 70b всего 0.36, шкала бимодальна)
+JUDGE_BATCH   = 15            # мест в одном вызове судьи (30 в один промпт — риск пропусков)
+REQ_PAUSE     = 2.2          # пауза между вызовами Groq (щадим рейт-лимит)
+SEED          = 42
+CRITERIA_FILE = "gold_criteria.md"           # единая инструкция релевантности train==eval
 
-def build_prompt(row, k=2):
-    parts = [f"Название: {row.get('title','')}", f"Категории: {row.get('categories','')}"]
-    if str(row.get("neurosummary", "")).strip():
-        parts.append(f"Описание: {str(row['neurosummary'])[:600]}")
-    if str(row.get("features", "")).strip():
-        parts.append(f"Особенности: {row['features']}")
-    return ("Ты помогаешь собрать обучающий набор для поиска мест.\n\n"
-            + "\n".join(parts) +
-            f"\n\nПридумай {k} коротких поисковых запроса (3-8 слов), которыми реальный "
-            "человек искал бы ИМЕННО такое место. Без названия места, естественный русский, "
-            "не копируй описание дословно.\nВерни ТОЛЬКО JSON-массив строк."
-            'Пример: ["уютная кофейня поработать с ноутбуком", "где выпить спешелти кофе"]')
+# переиспользуем плумбинг судьи (08) и карточку места (06) — модули начинаются с цифры,
+# поэтому грузим через importlib
+def _load_mod(rel_path, name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel_path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
 
-def parse_queries(text):
-    import re
-    if not text:
-        return []
-    t = re.sub(r"^```(?:json)?\s*", "", text.strip())
-    t = re.sub(r"\s*```$", "", t).strip()
-    try:
-        arr = json.loads(t)
-        return [str(q).strip() for q in arr if str(q).strip()] if isinstance(arr, list) else []
-    except Exception:
-        import re as _re
-        return [m.strip() for m in _re.findall(r'"([^"]{6,120})"', t)]
-
-
-def valid(q, row, max_words=12):
-    if not q or len(q) < 8 or len(q.split()) > max_words:
-        return False
-    ql = q.lower()
-    title = str(row.get("title", "")).strip().lower()
-    if title and len(title) > 2 and title in ql:
-        return False
-    tb = str(row.get("text_block", "")).lower()
-    return not (tb and ql in tb)
+J  = _load_mod("scripts/08_llm_judge.py", "judge08")     # groq_call, parse_grades, load_cache...
+P6 = _load_mod("scripts/06_build_gold_pool.py", "pool06")  # build_card(meta_row)
+from sanitize_train_data import get_title                  # дедуп негативов по названию
 
 
-def load_qwen(model_name):
-    from vllm import LLM, SamplingParams
-    llm = LLM(model=model_name, gpu_memory_utilization=0.90,
-              max_model_len=4096, trust_remote_code=True, tensor_parallel_size=8)
-    sp = SamplingParams(max_tokens=300, temperature=0.7, top_p=0.9)
-    return llm, sp
+# ─────────────────────────────────────────────────────────────────────
+# Антиутечка: нормализация и фильтр пересечений с eval/gold
+# ─────────────────────────────────────────────────────────────────────
+def norm(q):
+    return " ".join(str(q).lower().split())
+
+def read_gold_queries(path):
+    out = []
+    if not Path(path).exists():
+        log.warning("gold-запросы не найдены: %s", path)
+        return out
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or set(line) <= {"_", "-"}:   # пустые и разделители секций
+            continue
+        out.append(line)
+    return out
+
+def load_train_queries(train_path, eval_path, gold_path):
+    """Уникальные запросы из train_data_clean.jsonl минус пересечения с eval и gold (по тексту)."""
+    raw = []
+    for line in open(train_path, encoding="utf-8"):
+        line = line.strip()
+        if line:
+            raw.append(json.loads(line)["query"])
+    uniq = list(dict.fromkeys(raw))                     # уникальные, порядок сохранён
+
+    eval_q = {norm(e["query"]) for e in json.load(open(eval_path, encoding="utf-8"))}
+    gold_q = {norm(q) for q in read_gold_queries(gold_path)}
+    banned = eval_q | gold_q
+
+    kept = [q for q in uniq if norm(q) not in banned]
+    dropped = len(uniq) - len(kept)
+    log.info("train-запросы: всего уникальных %d | выкинуто по пересечению с eval/gold: %d | осталось %d",
+             len(uniq), dropped, len(kept))
+    return kept
 
 
+# ─────────────────────────────────────────────────────────────────────
+# Оценка кандидатов судьёй (кэш + resume). q = текст запроса.
+# ─────────────────────────────────────────────────────────────────────
+def judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
+                     mock=False, rank=None):
+    """Возвращает {pid: grade 0-3} для всех cand. Новые оценки кэширует."""
+    need = [pid for pid in cand if (q, pid) not in cache]
+    for i in range(0, len(need), JUDGE_BATCH):
+        chunk = need[i:i + JUDGE_BATCH]
+        if mock:
+            grades = {pid: _mock_grade(rank[pid]) for pid in chunk}
+        else:
+            briefs = [J.card_brief(P6.build_card(ctx.meta_by_pid.loc[pid])) for pid in chunk]
+            text = J.groq_call(J.build_judge_prompt(q, briefs, criteria=criteria), api_key)
+            idx_g = J.parse_grades(text, len(chunk))
+            grades = {pid: idx_g.get(j, 0) for j, pid in enumerate(chunk)}   # не оценил → 0
+            time.sleep(REQ_PAUSE)
+        for pid, g in grades.items():
+            cache[(q, pid)] = g
+        J.append_cache(cache_path, q, grades)
+    return {pid: cache[(q, pid)] for pid in cand}
+
+
+def _mock_grade(rk):
+    """Оффлайн-заглушка (тест логики без Groq): по рангу (1-based) — верх релевантнее хвоста.
+    rk=1 → 3 (pos), 2-4 → 2, 5-7 → 1, ≥8 → 0 (нули для hard-негативов)."""
+    if rk == 1:
+        return 3
+    if rk <= 4:
+        return 2
+    if rk <= 7:
+        return 1
+    return 0
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Сборка триплета из оценок
+# ─────────────────────────────────────────────────────────────────────
+def assemble(q, cand, rank, grades, ctx, rng):
+    """Возвращает (record_train, record_debug) или (None, None) если pos пуст."""
+    pos_pids = sorted((p for p in cand if grades[p] == POS_GRADE), key=lambda p: rank[p])
+    if MAX_POS:
+        pos_pids = pos_pids[:MAX_POS]
+    if not pos_pids:
+        return None, None
+
+    # негативы: оценка 0, по рангу ретривера ↑ (ранг 1 = самый похожий = первым), дедуп по названию
+    neg0 = sorted((p for p in cand if grades[p] == NEG_GRADE), key=lambda p: rank[p])
+    neg_pids, seen_titles = [], set()
+    for pid in neg0:
+        doc = R.doc_text(ctx, pid)
+        key = get_title(doc) or doc[:60].lower()
+        if key in seen_titles:
+            continue
+        seen_titles.add(key)
+        neg_pids.append(pid)
+        if len(neg_pids) >= N_NEG:
+            break
+
+    # добор случайными из корпуса (не из cand, не дубль по названию) — помечаем
+    n_random = 0
+    if len(neg_pids) < N_NEG:
+        cand_set = set(cand)
+        pool = [p for p in ctx.pid_list if p not in cand_set]
+        rng.shuffle(pool)
+        for pid in pool:
+            if len(neg_pids) >= N_NEG:
+                break
+            doc = R.doc_text(ctx, pid)
+            if not doc:
+                continue
+            key = get_title(doc) or doc[:60].lower()
+            if key in seen_titles:
+                continue
+            seen_titles.add(key)
+            neg_pids.append(pid)
+            n_random += 1
+
+    pos_txt = [R.doc_text(ctx, p) for p in pos_pids]
+    neg_txt = [R.doc_text(ctx, p) for p in neg_pids]
+    rec_train = {"query": q, "pos": pos_txt, "neg": neg_txt}
+    rec_debug = {
+        "query": q,
+        "pos": [{"pid": int(p), "rank": rank[p], "grade": grades[p]} for p in pos_pids],
+        "neg": [{"pid": int(p), "rank": rank.get(p, -1),
+                 "grade": grades.get(p, NEG_GRADE),
+                 "random_filled": rank.get(p) is None} for p in neg_pids],
+        "random_filled": n_random > 0,
+        "n_random": n_random,
+    }
+    return rec_train, rec_debug
+
+
+# ─────────────────────────────────────────────────────────────────────
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Сбор train-данных реранкера (LLM-0-3 hard-негативы)")
     ap.add_argument("--config", default="configs/pipeline.yaml")
-    ap.add_argument("--out", default="train_data.jsonl")
-    ap.add_argument("--batch", type=int, default=64)
+    ap.add_argument("--train-src", default="train_data_clean.jsonl")
+    ap.add_argument("--gold-queries", default="data/gold_queries.txt")
+    ap.add_argument("--out", default="train_llm03.jsonl")
+    ap.add_argument("--out-debug", default="train_llm03_debug.jsonl")
+    ap.add_argument("--cache", default="judge_cache_train.jsonl")
+    ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (смоук)")
+    ap.add_argument("--mock-judge", action="store_true",
+                    help="оффлайн: псевдо-оценки по рангу без Groq (только для теста логики)")
+    ap.add_argument("--debug-print", type=int, default=0,
+                    help="распечатать пары (ранг, оценка) для первых N запросов")
     args = ap.parse_args()
 
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key and not args.mock_judge:
+        sys.exit("GROQ_API_KEY не задан (нужен для судьи; или используй --mock-judge для теста логики)")
+
+    criteria = Path(CRITERIA_FILE).read_text(encoding="utf-8") if Path(CRITERIA_FILE).exists() else None
+    if criteria is None:
+        log.warning("Нет %s — судья пойдёт с дефолтной шкалой (train≠eval критерии!)", CRITERIA_FILE)
+
     ctx = load_context(args.config)
-    cfg = ctx.cfg
-    df = ctx.meta.copy()
-    if "neurosummary" not in df.columns or "features" not in df.columns:
-        log.warning("В метаданных нет neurosummary/features — берём из merged.csv")
-        import pandas as pd
-        merged = pd.read_csv(Path(cfg["artifacts_dir"]) / "merged.csv", low_memory=False)
-        df = df.merge(merged[["place_id", "neurosummary", "features"]], on="place_id", how="left")
+    queries = load_train_queries(args.train_src, ctx.cfg["eval_path"], args.gold_queries)
+    if args.limit:
+        queries = queries[:args.limit]
+        log.info("Ограничение: первые %d запросов", len(queries))
 
-    # Исключаем eval-места
-    eval_set = json.load(open(cfg["eval_path"], encoding="utf-8"))
-    eval_pids = {e["relevant_pid"] for e in eval_set}
-    train_df = df[~df["place_id"].isin(eval_pids)]
-    log.info("train-пул: %d мест (eval исключено: %d)", len(train_df), len(eval_pids))
+    cache = J.load_cache(args.cache)
+    rng = random.Random(SEED)
 
-    rng = random.Random(42)
-    sample = train_df.sample(min(cfg["n_train_places"], len(train_df)), random_state=42)
+    stats = Counter()
+    train_recs, debug_recs = [], []
+    for qi, q in enumerate(queries, 1):
+        # В mode=all k — глубина НА КАЖДЫЙ источник, фьюжн даёт union крупнее k.
+        # Обрезаем до RETRIEVE_K, как generate_candidates в проде (иначе судим ~3×K мест).
+        cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)[:RETRIEVE_K]
+        if not cand:
+            stats["empty_pool"] += 1
+            continue
+        rank = {pid: i + 1 for i, pid in enumerate(cand)}   # 1-based ранг (для читаемости)
+        grades = judge_candidates(q, cand, ctx, criteria, api_key, cache, args.cache,
+                                  mock=args.mock_judge, rank=rank)
 
-    llm, sp = load_qwen(cfg["qwen_model"])
-    rows = list(sample.to_dict("records"))
+        if qi <= args.debug_print:
+            pairs = sorted(((rank[p], grades[p], p) for p in cand))
+            log.info("Q «%s» пары (ранг, оценка, pid):", q)
+            for rk, g, p in pairs:
+                log.info("   ранг=%2d  оценка=%d  pid=%d", rk, g, p)
 
-    written, seen = 0, set()
+        rec_train, rec_debug = assemble(q, cand, rank, grades, ctx, rng)
+        if rec_train is None:
+            stats["skipped_no_pos"] += 1
+            continue
+        train_recs.append(rec_train)
+        debug_recs.append(rec_debug)
+        stats["written"] += 1
+        stats["random_filled_recs"] += int(rec_debug["random_filled"])
+        if qi % 25 == 0:
+            log.info("  %d/%d запросов | примеров: %d", qi, len(queries), stats["written"])
+
+    # запись в конце (кэш судьи уже сохранён инкрементально → resume)
     with open(args.out, "w", encoding="utf-8") as f:
-        for bs in range(0, len(rows), args.batch):
-            batch = rows[bs:bs + args.batch]
-            msgs = [[{"role": "user", "content": build_prompt(r, cfg["per_place"] + 1)}] for r in batch]
-            outs = llm.chat(msgs, sp, use_tqdm=False)
-            for r, o in zip(batch, outs):
-                pid = int(r["place_id"])
-                queries = parse_queries(o.outputs[0].text if o.outputs else "")
-                added = 0
-                for q in queries:
-                    if added >= cfg["per_place"] or q.lower() in seen or not valid(q, r):
-                        continue
-                    pool = R.rank_for_query(ctx, q, "all", k=cfg["neg_pool"])
-                    band = [p for p in pool[cfg["neg_skip_top"]:cfg["neg_band_end"]] if p != pid]
-                    neg = [R.doc_text(ctx, p) for p in band[:cfg["n_neg"]]]
-                    neg = [n for n in neg if n]
-                    if len(neg) < 2:
-                        continue
-                    pos = R.doc_text(ctx, pid)
-                    if not pos:
-                        continue
-                    seen.add(q.lower())
-                    f.write(json.dumps({"query": q, "pos": [pos], "neg": neg}, ensure_ascii=False) + "\n")
-                    written += 1
-                    added += 1
-            log.info("обработано %d/%d мест, примеров: %d", bs + len(batch), len(rows), written)
+        for r in train_recs:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with open(args.out_debug, "w", encoding="utf-8") as f:
+        for r in debug_recs:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    log.info("✅ %d обучающих примеров → %s", written, args.out)
+    log.info("─" * 60)
+    log.info("Примеров записано: %d → %s", stats["written"], args.out)
+    log.info("Пропущено (нет pos с оценкой %d): %d", POS_GRADE, stats["skipped_no_pos"])
+    log.info("Пустой пул ретривера: %d", stats["empty_pool"])
+    if stats["written"]:
+        log.info("Записей с random-добором негативов: %d (%.1f%%)",
+                 stats["random_filled_recs"], 100 * stats["random_filled_recs"] / stats["written"])
+    log.info("Debug: %s | кэш судьи: %s (пушить наружу!)", args.out_debug, args.cache)
 
 
 if __name__ == "__main__":
