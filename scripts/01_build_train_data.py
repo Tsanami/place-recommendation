@@ -127,18 +127,31 @@ def judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
     """Возвращает {pid: grade 0-3} для всех cand. Новые оценки кэширует.
     model — id модели-судьи; reasoning_effort — для reasoning-моделей (qwen: 'none')."""
     need = [pid for pid in cand if (q, pid) not in cache]
-    for i in range(0, len(need), JUDGE_BATCH):
-        chunk = need[i:i + JUDGE_BATCH]
+    # work — стек чанков; при 413 (запрос > TPM-лимита) чанк дробится пополам и возвращается в стек
+    work = [need[i:i + JUDGE_BATCH] for i in range(0, len(need), JUDGE_BATCH)]
+    while work:
+        chunk = work.pop(0)
         if mock:
             grades = {pid: _mock_grade(rank[pid]) for pid in chunk}
         else:
             briefs = [J.card_brief(P6.build_card(ctx.meta_by_pid.loc[pid])) for pid in chunk]
-            text = J.groq_call(J.build_judge_prompt(q, briefs, criteria=criteria), api_key,
-                               model=model, reasoning_effort=reasoning_effort,
-                               max_tokens=JUDGE_MAX_TOKENS)
-            idx_g = J.parse_grades(text, len(chunk))
-            grades = {pid: idx_g.get(j, 0) for j, pid in enumerate(chunk)}   # не оценил → 0
-            time.sleep(REQ_PAUSE)
+            try:
+                text = J.groq_call(J.build_judge_prompt(q, briefs, criteria=criteria), api_key,
+                                   model=model, reasoning_effort=reasoning_effort,
+                                   max_tokens=JUDGE_MAX_TOKENS)
+            except J.RequestTooLargeError:
+                if len(chunk) == 1:                      # одна карточка не влезла (маловероятно) → 0
+                    log.warning("Карточка pid=%s > TPM-лимита → 0", chunk[0])
+                    grades = {chunk[0]: 0}
+                else:
+                    mid = len(chunk) // 2                 # дробим и повторяем меньшими
+                    work[:0] = [chunk[:mid], chunk[mid:]]
+                    log.warning("413 (TPM): дроблю чанк %d → %d+%d", len(chunk), mid, len(chunk) - mid)
+                    continue
+            else:
+                idx_g = J.parse_grades(text, len(chunk))
+                grades = {pid: idx_g.get(j, 0) for j, pid in enumerate(chunk)}   # не оценил → 0
+                time.sleep(REQ_PAUSE)
         for pid, g in grades.items():
             cache[(q, pid)] = g
         J.append_cache(cache_path, q, grades)

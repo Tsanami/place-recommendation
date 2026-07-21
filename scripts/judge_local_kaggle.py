@@ -18,6 +18,10 @@ Kaggle-настройка:
   • Загрузить judge_tasks.jsonl (и опц. gold_criteria.md) как Kaggle-инпут.
   • Первая ячейка:  !pip -q install vllm
   • Гнать как Save & Run All (Commit); результат сразу в /kaggle/working (скачать после).
+  • T4 (SM 7.5): fp16 (не bf16), enforce_eager=True (CUDA-графы/torch.compile ловят OOM+libnvrtc).
+    Если TP=2 всё равно OOM/капризит с NCCL — надёжнее AWQ на ОДНОЙ карте:
+      --model Qwen/Qwen2.5-7B-Instruct-AWQ --tensor-parallel 1
+    (int4 ~5 ГБ → влезает в один T4 с запасом, без NCCL/P2P).
 
 Запуск:
     python judge_local_kaggle.py \
@@ -25,7 +29,11 @@ Kaggle-настройка:
         --out /kaggle/working/judge_cache_local.jsonl \
         --criteria /kaggle/input/.../gold_criteria.md   # опц.
 """
-import os, re, json, argparse, logging
+import os
+# Меньше фрагментации VRAM на T4 (совет из текста OOM). До импорта torch/vllm.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+import re, json, argparse, logging
 from pathlib import Path
 
 logging.basicConfig(level=logging.INFO,
@@ -34,11 +42,12 @@ log = logging.getLogger(__name__)
 
 # ─────────────────────────── ПАРАМЕТРЫ ───────────────────────────
 MODEL         = "Qwen/Qwen2.5-7B-Instruct"
-TENSOR_PARALLEL = 2        # 2×T4: 7B fp16 (~15 ГБ) НЕ влезает в один T4 c KV-кэшем → split на 2
+TENSOR_PARALLEL = 2        # 2×T4: 7B fp16 (~14 ГБ) НЕ влезает в один T4 c KV-кэшем → split на 2
 DTYPE         = "float16"  # T4 не умеет bf16
-MAX_MODEL_LEN = 8192
-GPU_UTIL      = 0.90
-CHUNK         = 10         # мест в одном промпте (для 7B меньше, чем 15 у 70b — надёжнее)
+MAX_MODEL_LEN = 4096       # промпт (чанк=8) ~3.3k токенов; 4096 хватает, а KV-кэш вдвое меньше 8192
+GPU_UTIL      = 0.85       # запас под пики (на T4 0.90 упирался в потолок при захвате графов)
+ENFORCE_EAGER = True       # T4: отключить CUDA-графы+torch.compile (минус ~1.2 ГБ и обход libnvrtc)
+CHUNK         = 8          # мест в одном промпте (для 7B меньше, чем 15 у 70b — надёжнее + влезает в 4096)
 MAX_TOKENS    = 512        # ответ — короткий JSON; reasoning не нужен
 TEMPERATURE   = 0.0
 
@@ -141,7 +150,7 @@ def main():
     from vllm import LLM, SamplingParams
     llm = LLM(model=args.model, dtype=DTYPE, tensor_parallel_size=args.tensor_parallel,
               max_model_len=args.max_model_len, gpu_memory_utilization=GPU_UTIL,
-              trust_remote_code=True)
+              enforce_eager=ENFORCE_EAGER, trust_remote_code=True)
     sp = SamplingParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
     messages = [[{"role": "user", "content": p}] for p in prompts]
 

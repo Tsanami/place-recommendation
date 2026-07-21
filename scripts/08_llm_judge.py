@@ -191,6 +191,11 @@ def _get_client():
 # модели, у которых json_object-режим не сработал → шлём без него (парсер вытащит JSON из текста)
 _no_json_mode = set()
 
+
+class RequestTooLargeError(Exception):
+    """Запрос > TPM-лимита Groq (413): ждать бесполезно, надо дробить чанк (см. judge_candidates)."""
+
+
 def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE,
               reasoning_effort=None, max_tokens=None):
     """reasoning_effort — для reasoning-моделей (qwen: 'none' → без CoT, чистый JSON,
@@ -237,6 +242,12 @@ def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE,
             wait = min(2 ** attempt, 30)
             log.warning("Groq %s → бэкофф %ds", type(e).__name__, wait)
             time.sleep(wait)
+        except _groq.APIStatusError as e:
+            # база всех статус-ошибок — держим ПОСЛЕДНЕЙ (после 400/429/5xx-подклассов).
+            # 413: запрос > TPM-лимита → дробить чанк (сигнал наверх), иначе — пробрасываем.
+            if getattr(e, "status_code", None) == 413 or "request too large" in str(e).lower():
+                raise RequestTooLargeError(str(e)) from e
+            raise
     raise RuntimeError("Groq недоступен после ретраев")
 
 
