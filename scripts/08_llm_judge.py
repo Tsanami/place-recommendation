@@ -39,6 +39,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from src.artifacts import load_context
 from src import retrieval as R
+
+
+def load_env(path=None):
+    """Мини-загрузчик .env без зависимостей: KEY=VALUE → os.environ.
+    Реальные переменные окружения приоритетнее (не перезатираем export)."""
+    p = Path(path) if path else Path(__file__).resolve().parents[1] / ".env"
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
 # groq и rerank_stage3 импортируются лениво (в _get_client / main), чтобы
 # gold --dry-run и --calibrate-only работали там, где groq/torch не установлены.
 
@@ -172,18 +188,42 @@ def _get_client():
         _client = Groq()          # ключ из GROQ_API_KEY автоматически
     return _client
 
-def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE):
+# модели, у которых json_object-режим не сработал → шлём без него (парсер вытащит JSON из текста)
+_no_json_mode = set()
+
+def groq_call(prompt, api_key, model=JUDGE_MODEL, temperature=TEMPERATURE,
+              reasoning_effort=None, max_tokens=None):
+    """reasoning_effort — для reasoning-моделей (qwen: 'none' → без CoT, чистый JSON,
+    иначе длинная цепочка упирается в лимит токенов и JSON обрезается → парсер вернёт 0).
+    max_tokens → max_completion_tokens (страховка от обрыва вывода)."""
     import groq as _groq
     client = _get_client()
     for attempt in range(MAX_RETRIES):
         try:
-            resp = client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=temperature,
-                response_format={"type": "json_object"},   # judge просит JSON
-            )
+            kwargs = {"model": model,
+                      "messages": [{"role": "user", "content": prompt}],
+                      "temperature": temperature}
+            if model not in _no_json_mode:
+                kwargs["response_format"] = {"type": "json_object"}   # judge просит JSON
+            if reasoning_effort is not None:
+                kwargs["reasoning_effort"] = reasoning_effort
+            if max_tokens is not None:
+                kwargs["max_completion_tokens"] = max_tokens
+            resp = client.chat.completions.create(**kwargs)
             return resp.choices[0].message.content
+        except _groq.BadRequestError as e:
+            msg = str(e).lower()
+            # модель не приняла параметр — по очереди отключаем «капризные» опции и повторяем
+            if reasoning_effort is not None and "reasoning_effort" in msg:
+                reasoning_effort = None
+                log.warning("%s не принял reasoning_effort — повтор без него", model)
+                continue
+            if model not in _no_json_mode:
+                _no_json_mode.add(model)
+                log.warning("%s не принял json_object — повтор без response_format", model)
+                continue
+            log.warning("Groq BadRequest: %s", e)
+            return ""
         except _groq.RateLimitError as e:
             ra = None
             try:
@@ -377,6 +417,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="gold: собрать промпты, НЕ звать Groq")
     args = ap.parse_args()
 
+    load_env()                                   # подхватить .env (GROQ_API_KEY и пр.)
     api_key = os.environ.get("GROQ_API_KEY")
 
     # ── gold-режим (пары из пула); ctx/eval_llm не нужны ──

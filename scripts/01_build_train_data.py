@@ -63,6 +63,7 @@ POS_GRADE     = 3             # оценка судьи для позитива
 NEG_GRADE     = 0             # оценка судьи для негатива
 JUDGE_MODEL   = "llama-3.3-70b-versatile"   # НЕ 8b (κ с 70b всего 0.36, шкала бимодальна)
 JUDGE_BATCH   = 15            # мест в одном вызове судьи (30 в один промпт — риск пропусков)
+JUDGE_MAX_TOKENS = 2048       # max_completion_tokens (страховка от обрыва JSON-вывода)
 REQ_PAUSE     = 2.2          # пауза между вызовами Groq (щадим рейт-лимит)
 SEED          = 42
 CRITERIA_FILE = "gold_criteria.md"           # единая инструкция релевантности train==eval
@@ -122,8 +123,9 @@ def load_train_queries(train_path, eval_path, gold_path):
 # Оценка кандидатов судьёй (кэш + resume). q = текст запроса.
 # ─────────────────────────────────────────────────────────────────────
 def judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
-                     mock=False, rank=None):
-    """Возвращает {pid: grade 0-3} для всех cand. Новые оценки кэширует."""
+                     model, reasoning_effort=None, mock=False, rank=None):
+    """Возвращает {pid: grade 0-3} для всех cand. Новые оценки кэширует.
+    model — id модели-судьи; reasoning_effort — для reasoning-моделей (qwen: 'none')."""
     need = [pid for pid in cand if (q, pid) not in cache]
     for i in range(0, len(need), JUDGE_BATCH):
         chunk = need[i:i + JUDGE_BATCH]
@@ -131,7 +133,9 @@ def judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
             grades = {pid: _mock_grade(rank[pid]) for pid in chunk}
         else:
             briefs = [J.card_brief(P6.build_card(ctx.meta_by_pid.loc[pid])) for pid in chunk]
-            text = J.groq_call(J.build_judge_prompt(q, briefs, criteria=criteria), api_key)
+            text = J.groq_call(J.build_judge_prompt(q, briefs, criteria=criteria), api_key,
+                               model=model, reasoning_effort=reasoning_effort,
+                               max_tokens=JUDGE_MAX_TOKENS)
             idx_g = J.parse_grades(text, len(chunk))
             grades = {pid: idx_g.get(j, 0) for j, pid in enumerate(chunk)}   # не оценил → 0
             time.sleep(REQ_PAUSE)
@@ -219,21 +223,39 @@ def main():
     ap.add_argument("--gold-queries", default="data/gold_queries.txt")
     ap.add_argument("--out", default="train_llm03.jsonl")
     ap.add_argument("--out-debug", default="train_llm03_debug.jsonl")
-    ap.add_argument("--cache", default="judge_cache_train.jsonl")
+    ap.add_argument("--judge-model", default=JUDGE_MODEL,
+                    help="id модели-судьи на Groq (по умолчанию 70b; см. ловушку про 8b)")
+    ap.add_argument("--reasoning-effort", default="auto",
+                    help="'auto' (none для qwen-reasoning, иначе не шлём), либо явно none/default")
+    ap.add_argument("--cache", default=None,
+                    help="кэш оценок; по умолчанию отдельный файл на модель (не мешать оценки разных судей)")
     ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (смоук)")
     ap.add_argument("--mock-judge", action="store_true",
                     help="оффлайн: псевдо-оценки по рангу без Groq (только для теста логики)")
+    ap.add_argument("--export-tasks", default=None,
+                    help="выгрузить задачи {query,pid,rank,brief} для внешнего судьи (Kaggle vLLM) и выйти")
     ap.add_argument("--debug-print", type=int, default=0,
                     help="распечатать пары (ранг, оценка) для первых N запросов")
     args = ap.parse_args()
 
+    J.load_env()                                 # подхватить .env (GROQ_API_KEY и пр.)
     api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key and not args.mock_judge:
-        sys.exit("GROQ_API_KEY не задан (нужен для судьи; или используй --mock-judge для теста логики)")
+    if not api_key and not args.mock_judge and not args.export_tasks:
+        sys.exit("GROQ_API_KEY не задан (нужен для судьи; или --mock-judge / --export-tasks)")
 
     criteria = Path(CRITERIA_FILE).read_text(encoding="utf-8") if Path(CRITERIA_FILE).exists() else None
     if criteria is None:
         log.warning("Нет %s — судья пойдёт с дефолтной шкалой (train≠eval критерии!)", CRITERIA_FILE)
+
+    # Кэш — отдельный на каждую модель (оценки разных судей НЕ смешивать в одном train!)
+    import re as _re
+    cache_path = args.cache or f"judge_cache_train__{_re.sub(r'[^0-9a-zA-Z]+', '_', args.judge_model)}.jsonl"
+    # reasoning-модели (qwen) без 'none' сыплют длинный CoT → обрыв JSON → все нули
+    if args.reasoning_effort == "auto":
+        reasoning_effort = "none" if "qwen" in args.judge_model.lower() else None
+    else:
+        reasoning_effort = args.reasoning_effort
+    log.info("Судья: %s | reasoning_effort=%s | кэш: %s", args.judge_model, reasoning_effort, cache_path)
 
     ctx = load_context(args.config)
     queries = load_train_queries(args.train_src, ctx.cfg["eval_path"], args.gold_queries)
@@ -241,7 +263,22 @@ def main():
         queries = queries[:args.limit]
         log.info("Ограничение: первые %d запросов", len(queries))
 
-    cache = J.load_cache(args.cache)
+    # ── выгрузка задач для внешнего судьи (Kaggle vLLM): ретрив + brief, без вызовов LLM ──
+    if args.export_tasks:
+        n = 0
+        with open(args.export_tasks, "w", encoding="utf-8") as f:
+            for q in queries:
+                cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)[:RETRIEVE_K]
+                for rk, pid in enumerate(cand, 1):
+                    brief = J.card_brief(P6.build_card(ctx.meta_by_pid.loc[pid]))
+                    f.write(json.dumps({"query": q, "pid": int(pid), "rank": rk, "brief": brief},
+                                       ensure_ascii=False) + "\n")
+                    n += 1
+        log.info("✅ Задачи для судьи: %s (%d запросов, %d пар). Дальше — judge_local_kaggle.py на Kaggle.",
+                 args.export_tasks, len(queries), n)
+        return
+
+    cache = J.load_cache(cache_path)
     rng = random.Random(SEED)
 
     stats = Counter()
@@ -254,7 +291,8 @@ def main():
             stats["empty_pool"] += 1
             continue
         rank = {pid: i + 1 for i, pid in enumerate(cand)}   # 1-based ранг (для читаемости)
-        grades = judge_candidates(q, cand, ctx, criteria, api_key, cache, args.cache,
+        grades = judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
+                                  model=args.judge_model, reasoning_effort=reasoning_effort,
                                   mock=args.mock_judge, rank=rank)
 
         if qi <= args.debug_print:
@@ -289,7 +327,7 @@ def main():
     if stats["written"]:
         log.info("Записей с random-добором негативов: %d (%.1f%%)",
                  stats["random_filled_recs"], 100 * stats["random_filled_recs"] / stats["written"])
-    log.info("Debug: %s | кэш судьи: %s (пушить наружу!)", args.out_debug, args.cache)
+    log.info("Debug: %s | кэш судьи: %s (пушить наружу!)", args.out_debug, cache_path)
 
 
 if __name__ == "__main__":

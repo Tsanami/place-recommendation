@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+judge_local_kaggle.py — LLM-судья 0-3 ЛОКАЛЬНО через vLLM (Kaggle 2×T4).
+======================================================================
+Замена облачного Groq: локальная Qwen2.5-7B-Instruct судит пары БЕЗ рейт-лимитов
+и суточных токен-лимитов. Все промпты уходят в vLLM одним батчем → быстро.
+
+Стадии конвейера (jina и vLLM в одном ядре конфликтуют по transformers, поэтому раздельно):
+  1. НА MAC:   python scripts/01_build_train_data.py --export-tasks judge_tasks.jsonl [--limit N]
+               → выгружает {query, pid, rank, brief} (ретрив + карточки).
+  2. НА KAGGLE (это скрипт): судит задачи → judge_cache_local.jsonl {q, pid, g}.
+  3. НА MAC:   python scripts/01_build_train_data.py --cache judge_cache_local.jsonl
+               → все пары в кэше → собирает train_llm03.jsonl (0 вызовов LLM).
+
+Kaggle-настройка:
+  • Accelerator: GPU T4 x2. Интернет: включить (скачать веса Qwen).
+  • Загрузить judge_tasks.jsonl (и опц. gold_criteria.md) как Kaggle-инпут.
+  • Первая ячейка:  !pip -q install vllm
+  • Гнать как Save & Run All (Commit); результат сразу в /kaggle/working (скачать после).
+
+Запуск:
+    python judge_local_kaggle.py \
+        --tasks /kaggle/input/.../judge_tasks.jsonl \
+        --out /kaggle/working/judge_cache_local.jsonl \
+        --criteria /kaggle/input/.../gold_criteria.md   # опц.
+"""
+import os, re, json, argparse, logging
+from pathlib import Path
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+log = logging.getLogger(__name__)
+
+# ─────────────────────────── ПАРАМЕТРЫ ───────────────────────────
+MODEL         = "Qwen/Qwen2.5-7B-Instruct"
+TENSOR_PARALLEL = 2        # 2×T4: 7B fp16 (~15 ГБ) НЕ влезает в один T4 c KV-кэшем → split на 2
+DTYPE         = "float16"  # T4 не умеет bf16
+MAX_MODEL_LEN = 8192
+GPU_UTIL      = 0.90
+CHUNK         = 10         # мест в одном промпте (для 7B меньше, чем 15 у 70b — надёжнее)
+MAX_TOKENS    = 512        # ответ — короткий JSON; reasoning не нужен
+TEMPERATURE   = 0.0
+
+# Дефолтная шкала — синхронна с scripts/08_llm_judge.py (_DEFAULT_SCALE)
+_DEFAULT_SCALE = """Шкала релевантности:
+3 — идеально отвечает запросу (то, что человек и искал)
+2 — релевантно, подходит с небольшими оговорками
+1 — слабо связано, отдалённо подходит
+0 — не подходит / нерелевантно
+
+Оценивай по сути запроса, а не по красоте описания. Отсутствие данных ≠ нерелевантность."""
+
+
+def build_judge_prompt(query, briefs, criteria=None):
+    """Тот же промпт, что в 08_llm_judge.py (шкала/criteria + карточки)."""
+    places = "\n".join(f"[{i}] {b}" for i, b in enumerate(briefs))
+    scale = criteria.strip() if criteria else _DEFAULT_SCALE
+    return (f"Ты — асессор релевантности для поиска мест. Оцени, насколько каждое место "
+            f"подходит под запрос пользователя.\n\n"
+            f"Запрос: «{query}»\n\nМеста:\n{places}\n\n{scale}\n"
+            f"Верни ТОЛЬКО JSON-объект {{индекс: оценка}} для всех мест, без пояснений и markdown.\n"
+            f'Пример: {{"0": 3, "1": 0, "2": 2}}')
+
+
+def parse_grades(text, n):
+    """Достаёт {индекс: оценка 0-3} из ответа (как в 08_llm_judge.py)."""
+    if not text:
+        return {}
+    t = re.sub(r"^```(?:json)?\s*", "", text.strip())
+    t = re.sub(r"\s*```$", "", t).strip()
+    m = re.search(r"\{.*\}", t, re.DOTALL)
+    if m:
+        t = m.group(0)
+    try:
+        d = json.loads(t)
+    except Exception:
+        return {}
+    out = {}
+    for k, v in d.items():
+        try:
+            idx, g = int(k), int(v)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= idx < n and 0 <= g <= 3:
+            out[idx] = g
+    return out
+
+
+def read_jsonl(path):
+    out = []
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if line:
+            out.append(json.loads(line))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Локальный vLLM-судья 0-3 (Kaggle)")
+    ap.add_argument("--tasks", required=True, help="judge_tasks.jsonl из 01 --export-tasks")
+    ap.add_argument("--out", default="/kaggle/working/judge_cache_local.jsonl")
+    ap.add_argument("--criteria", default=None, help="gold_criteria.md (единая шкала train==eval)")
+    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--chunk", type=int, default=CHUNK)
+    ap.add_argument("--tensor-parallel", type=int, default=TENSOR_PARALLEL)
+    ap.add_argument("--max-model-len", type=int, default=MAX_MODEL_LEN)
+    args = ap.parse_args()
+
+    criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria and Path(args.criteria).exists() else None
+    log.info("Критерий: %s", "gold_criteria.md" if criteria else "дефолтная шкала")
+
+    # группируем задачи по запросу, сохраняя порядок ранга
+    tasks = read_jsonl(args.tasks)
+    by_q = {}
+    for t in tasks:
+        by_q.setdefault(t["query"], []).append((int(t["pid"]), t["brief"]))
+    log.info("Задачи: %d пар, %d запросов", len(tasks), len(by_q))
+
+    # resume: уже оценённые (q, pid)
+    done = set()
+    if Path(args.out).exists():
+        for r in read_jsonl(args.out):
+            done.add((r["q"], int(r["pid"])))
+        log.info("Resume: уже оценено %d пар", len(done))
+
+    # формируем промпты по чанкам (только неоценённые пары)
+    prompts, meta = [], []     # meta[i] = (query, [pid,...])
+    for q, items in by_q.items():
+        need = [(pid, brief) for pid, brief in items if (q, pid) not in done]
+        for i in range(0, len(need), args.chunk):
+            chunk = need[i:i + args.chunk]
+            prompts.append(build_judge_prompt(q, [b for _, b in chunk], criteria))
+            meta.append((q, [pid for pid, _ in chunk]))
+    if not prompts:
+        log.info("Все пары уже оценены — нечего судить.")
+        return
+    log.info("К оценке: %d промптов (чанк=%d)", len(prompts), args.chunk)
+
+    # vLLM
+    from vllm import LLM, SamplingParams
+    llm = LLM(model=args.model, dtype=DTYPE, tensor_parallel_size=args.tensor_parallel,
+              max_model_len=args.max_model_len, gpu_memory_utilization=GPU_UTIL,
+              trust_remote_code=True)
+    sp = SamplingParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
+    messages = [[{"role": "user", "content": p}] for p in prompts]
+
+    log.info("Генерация (vLLM батчит все %d промптов)...", len(messages))
+    outputs = llm.chat(messages, sp, use_tqdm=True)
+
+    # парсим и пишем кэш (инкрементально → устойчиво к обрыву)
+    written = 0
+    with open(args.out, "a", encoding="utf-8") as f:
+        for (q, pids), out in zip(meta, outputs):
+            text = out.outputs[0].text if out.outputs else ""
+            idx_g = parse_grades(text, len(pids))
+            for j, pid in enumerate(pids):
+                g = idx_g.get(j, 0)           # не оценил → 0 (консервативно, как в облачном судье)
+                f.write(json.dumps({"q": q, "pid": int(pid), "g": int(g)}) + "\n")
+                written += 1
+    log.info("✅ Записано %d оценок → %s", written, args.out)
+    log.info("Скачай %s и запусти на Mac: 01_build_train_data.py --cache <файл> (соберёт train).", args.out)
+
+
+if __name__ == "__main__":
+    main()
