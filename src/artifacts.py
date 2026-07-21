@@ -80,8 +80,9 @@ def _load_config(path):
         return yaml.safe_load(f)
 
 
-def load_context(config_path="configs/pipeline.yaml", with_bm25=True):
-    """Грузит модель, FAISS-индексы, метаданные и BM25 в один Context."""
+def load_context(config_path="configs/pipeline.yaml", with_bm25=True, with_model=True):
+    """Грузит модель, FAISS-индексы, метаданные и BM25 в один Context.
+    with_model=False — не грузить jina (для чисто BM25/метаданных задач: быстрее, без GPU)."""
     import torch
     import faiss
     from transformers import AutoModel
@@ -104,13 +105,17 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True):
     log.info("Загрузка артефактов из %s (device=%s)", adir, device)
 
     # ── Модель ──
-    model = AutoModel.from_pretrained(cfg["model_name"], trust_remote_code=True).to(device).eval()
-    if device == "cuda":
-        model = model.half()
-    log.info("Модель %s загружена", cfg["model_name"])
-    # Прогрев: jina-clip-v2 инициализирует CLIP-токенизатор лениво при первом encode_text.
-    # Вызываем здесь, пока реранкер ещё не загружен, чтобы избежать SIGSEGV на macOS.
-    model.encode_text(["warmup"], max_length=16)
+    model = None
+    if with_model:
+        model = AutoModel.from_pretrained(cfg["model_name"], trust_remote_code=True).to(device).eval()
+        if device == "cuda":
+            model = model.half()
+        log.info("Модель %s загружена", cfg["model_name"])
+        # Прогрев: jina-clip-v2 инициализирует CLIP-токенизатор лениво при первом encode_text.
+        # Вызываем здесь, пока реранкер ещё не загружен, чтобы избежать SIGSEGV на macOS.
+        model.encode_text(["warmup"], max_length=16)
+    else:
+        log.info("Модель НЕ загружается (with_model=False) — доступны BM25/метаданные")
 
     # ── FAISS-индексы ──
     text_index = faiss.read_index(str(adir / "faiss_text.index"))

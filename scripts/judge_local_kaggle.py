@@ -117,6 +117,9 @@ def main():
     ap.add_argument("--max-model-len", type=int, default=MAX_MODEL_LEN)
     ap.add_argument("--batch-prompts", type=int, default=BATCH_PROMPTS,
                     help="промптов на один llm.chat (лог+запись каждые N; меньше = чаще прогресс)")
+    ap.add_argument("--cuda-graphs", action="store_true",
+                    help="ВКЛючить CUDA-графы (быстрее в 2-4×). Влезает при запасе VRAM — "
+                         "т.е. с AWQ на одной карте. Для fp16 TP=2 НЕ ставить (ловит OOM).")
     args = ap.parse_args()
 
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria and Path(args.criteria).exists() else None
@@ -153,7 +156,7 @@ def main():
     from vllm import LLM, SamplingParams
     llm = LLM(model=args.model, dtype=DTYPE, tensor_parallel_size=args.tensor_parallel,
               max_model_len=args.max_model_len, gpu_memory_utilization=GPU_UTIL,
-              enforce_eager=ENFORCE_EAGER, trust_remote_code=True)
+              enforce_eager=not args.cuda_graphs, trust_remote_code=True)
     sp = SamplingParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
     messages = [[{"role": "user", "content": p}] for p in prompts]
 
