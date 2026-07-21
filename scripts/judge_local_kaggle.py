@@ -48,6 +48,7 @@ MAX_MODEL_LEN = 4096       # промпт (чанк=8) ~3.3k токенов; 409
 GPU_UTIL      = 0.85       # запас под пики (на T4 0.90 упирался в потолок при захвате графов)
 ENFORCE_EAGER = True       # T4: отключить CUDA-графы+torch.compile (минус ~1.2 ГБ и обход libnvrtc)
 CHUNK         = 8          # мест в одном промпте (для 7B меньше, чем 15 у 70b — надёжнее + влезает в 4096)
+BATCH_PROMPTS = 2000       # промптов на один llm.chat → прогресс в логах + инкрементальная запись кэша
 MAX_TOKENS    = 512        # ответ — короткий JSON; reasoning не нужен
 TEMPERATURE   = 0.0
 
@@ -114,6 +115,8 @@ def main():
     ap.add_argument("--chunk", type=int, default=CHUNK)
     ap.add_argument("--tensor-parallel", type=int, default=TENSOR_PARALLEL)
     ap.add_argument("--max-model-len", type=int, default=MAX_MODEL_LEN)
+    ap.add_argument("--batch-prompts", type=int, default=BATCH_PROMPTS,
+                    help="промптов на один llm.chat (лог+запись каждые N; меньше = чаще прогресс)")
     args = ap.parse_args()
 
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria and Path(args.criteria).exists() else None
@@ -154,19 +157,31 @@ def main():
     sp = SamplingParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
     messages = [[{"role": "user", "content": p}] for p in prompts]
 
-    log.info("Генерация (vLLM батчит все %d промптов)...", len(messages))
-    outputs = llm.chat(messages, sp, use_tqdm=True)
+    # Гоним батчами промптов: (1) прогресс виден в логах коммита (терминал не нужен),
+    # (2) кэш пишется по ходу → переживает обрыв сессии, resume не потеряет сделанное.
+    import time
+    written, t0 = 0, time.time()
+    for bs in range(0, len(messages), args.batch_prompts):
+        batch_msg = messages[bs:bs + args.batch_prompts]
+        batch_meta = meta[bs:bs + args.batch_prompts]
+        outs = llm.chat(batch_msg, sp, use_tqdm=True)   # модель уже в памяти — без перезагрузки
+        with open(args.out, "a", encoding="utf-8") as f:
+            for (q, pids), out in zip(batch_meta, outs):
+                text = out.outputs[0].text if out.outputs else ""
+                idx_g = parse_grades(text, len(pids))
+                for j, pid in enumerate(pids):
+                    g = idx_g.get(j, 0)       # не оценил → 0 (консервативно)
+                    f.write(json.dumps({"q": q, "pid": int(pid), "g": int(g)}) + "\n")
+                    written += 1
+        gpu = ""
+        try:
+            import torch
+            gpu = f" | GPU {torch.cuda.memory_allocated()/1e9:.1f}/{torch.cuda.memory_reserved()/1e9:.1f} ГБ"
+        except Exception:
+            pass
+        log.info("Прогресс: %d/%d промптов | оценок %d | %.0f сек%s",
+                 min(bs + args.batch_prompts, len(messages)), len(messages), written, time.time() - t0, gpu)
 
-    # парсим и пишем кэш (инкрементально → устойчиво к обрыву)
-    written = 0
-    with open(args.out, "a", encoding="utf-8") as f:
-        for (q, pids), out in zip(meta, outputs):
-            text = out.outputs[0].text if out.outputs else ""
-            idx_g = parse_grades(text, len(pids))
-            for j, pid in enumerate(pids):
-                g = idx_g.get(j, 0)           # не оценил → 0 (консервативно, как в облачном судье)
-                f.write(json.dumps({"q": q, "pid": int(pid), "g": int(g)}) + "\n")
-                written += 1
     log.info("✅ Записано %d оценок → %s", written, args.out)
     log.info("Скачай %s и запусти на Mac: 01_build_train_data.py --cache <файл> (соберёт train).", args.out)
 
