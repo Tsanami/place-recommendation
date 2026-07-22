@@ -154,6 +154,9 @@ def main():
     ap.add_argument("--rerank-top", type=int, default=10, help="топ-N из каждого реранкера")
     ap.add_argument("--pool-depth", type=int, default=100,
                     help="глубина all-пула, подаваемого реранкерам (как в проде)")
+    ap.add_argument("--max-per-query", type=int, default=20,
+                    help="кап кандидатов на запрос (~10-20): приближает пул к прод-каскаду "
+                         "(в проде показывается небольшой топ, а не 40 мест). 0 = без капа")
     ap.add_argument("--no-rerank", action="store_true",
                     help="собрать пул без реранкер-режимов (не рекомендуется)")
     args = ap.parse_args()
@@ -177,30 +180,42 @@ def main():
     else:
         log.warning("Реранкер-режимы ОТКЛЮЧЕНЫ — gold будет слеп к их топам!")
 
+    INF = 10 ** 9
     n_pairs = 0
     with open(args.out_pool, "w", encoding="utf-8") as fout:
         for i, q in enumerate(queries, 1):
-            pool = {}  # pid -> set(источники)
+            pool = {}      # pid -> set(источники)
+            rr_rank = {}   # pid -> лучший (мин.) ранг среди РЕРАНКЕР-режимов
+            ret_rank = {}  # pid -> лучший ранг среди РЕТРИВЕР-режимов
 
-            # ретривер-режимы
+            # ретривер-режимы (запоминаем ранг для приоритизации при капе)
             for src in retriever_sources:
-                for pid in R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source):
+                for rank, pid in enumerate(R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source)):
                     pool.setdefault(pid, set()).add(src)
+                    ret_rank[pid] = min(ret_rank.get(pid, INF), rank)
 
             # реранкер-режимы: глубокий all-пул → переранжировка → топ-N
             if rerankers:
                 deep = R.rank_for_query(ctx, q["query"], mode="all", k=args.pool_depth)
                 for tag, scorer in rerankers.items():
-                    for pid in rerank_pool(q["query"], deep, doc_fn, scorer)[:args.rerank_top]:
+                    for rank, pid in enumerate(rerank_pool(q["query"], deep, doc_fn, scorer)[:args.rerank_top]):
                         pool.setdefault(pid, set()).add(tag)
+                        rr_rank[pid] = min(rr_rank.get(pid, INF), rank)
 
-            for pid, srcs in sorted(pool.items()):
+            # Прод-каскад показывает небольшой топ РЕ-РАНКА → приоритет: сначала места,
+            # поднятые реранкером (по их лучшему реранкер-рангу), затем ретривер-онли.
+            # Кап под прод-глубину, чтобы gold размечался на том, что реально видит юзер.
+            ordered = sorted(pool, key=lambda p: (rr_rank.get(p, INF), ret_rank.get(p, INF), p))
+            if args.max_per_query:
+                ordered = ordered[:args.max_per_query]
+
+            for pid in ordered:
                 if pid not in ctx.meta_by_pid.index:
                     continue
                 rec = {
                     "qid": q["qid"],
                     "pid": int(pid),
-                    "found_by": "+".join(sorted(srcs)),  # служебное, разметчику не показывается
+                    "found_by": "+".join(sorted(pool[pid])),  # служебное, разметчику не показывается
                     "card": build_card(ctx.meta_by_pid.loc[pid]),
                 }
                 fout.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -208,8 +223,9 @@ def main():
             if i % 10 == 0:
                 log.info("  %d/%d запросов, пар накоплено: %d", i, len(queries), n_pairs)
 
-    log.info("✅ Пул: %s (%d пар, ~%d на запрос); запросы: %s",
-             args.out_pool, n_pairs, n_pairs // max(len(queries), 1), args.out_queries)
+    log.info("✅ Пул: %s (%d пар, ~%d на запрос, кап=%s); запросы: %s",
+             args.out_pool, n_pairs, n_pairs // max(len(queries), 1),
+             args.max_per_query or "нет", args.out_queries)
     log.info("Дальше: 08_llm_judge.py (pre-labels) → 10_gold_annotate.py (разметка 0-3).")
 
 

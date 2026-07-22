@@ -35,7 +35,7 @@ set -euo pipefail
 TRAIN_DATA="${TRAIN_DATA:-$HOME/vk-job/train_bm25gold.jsonl}"   # вход {query,pos,neg}
 MODEL="${MODEL:-BAAI/bge-reranker-v2-m3}"
 OUTPUT_DIR="${OUTPUT_DIR:-$HOME/models/bge-reranker-msk-ft-v2bm25gold}"  # веса+чекпоинты в $HOME (переживают узел)
-CACHE_PATH="${CACHE_PATH:-$HOME/.cache/flagemb_rerank_v2bm25gold}"       # кэш токенизации FlagEmbedding
+CACHE_PATH="${CACHE_PATH:-$HOME/.cache/flagemb_$(basename "$OUTPUT_DIR")}"  # кэш токенизации, уникальный на прогон (от OUTPUT_DIR)
 
 VENV="${VENV:-$HOME/venvs/flagembedding}"                       # venv с FlagEmbedding
 TRANSFORMERS_PIN="4.46.3"                                       # пин! на 5.x убран overwrite_output_dir
