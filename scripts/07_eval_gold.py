@@ -1,23 +1,55 @@
 #!/usr/bin/env python3
 """
-Шаг 7 — оценка на размеченном gold-наборе (многорелевантные метрики).
-Читает размеченный gold_pool.csv → {query, relevant_pids}, гоняет пайплайн
-(ретривер + опц. реранкер) и считает Recall@k / hit@k / MRR / nDCG@10.
+Шаг 7 — оценка на размеченном gold-наборе.
+Два входа:
+  • CSV (--gold): бинарная метка relevant=1/0 → Recall@k/hit@k/MRR/nDCG@10 (бинарный).
+  • LLM-судья (--gold-judge + --gold-queries): оценки 0-3 из judge-кэша 08_llm_judge →
+    GRADED nDCG@10 (2^g-1). Путь под LLM-only gold (без ручной разметки, по решению рук-ля).
+Гоняет пайплайн (ретривер + опц. реранкер), считает метрики на выдаче каждой системы.
 
 Запуск:
-    # только ретривер
-    python scripts/07_eval_gold.py --gold gold_pool_labeled.csv
-    # с реранкером
+    # бинарный CSV
     python scripts/07_eval_gold.py --gold gold_pool_labeled.csv --reranker ./bge-reranker-ft
+    # graded LLM-метки (06→08→07 без ручных шагов)
+    python scripts/07_eval_gold.py --gold-judge judge_gold.jsonl --gold-queries gold_queries.jsonl \
+        --reranker Tsanami/bge-reranker-msk-ft
 """
-import sys, json, argparse, logging
+import sys, json, math, argparse, logging
 from pathlib import Path
+from collections import defaultdict
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 import pandas as pd
 from src.artifacts import load_context
 from src import retrieval as R
+
+
+def read_jsonl(path):
+    return [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+
+
+def dcg_graded(grades):
+    return sum((2 ** g - 1) / math.log2(i + 2) for i, g in enumerate(grades))
+
+
+def eval_graded(ranked_lists, grade_maps, k=10):
+    """graded nDCG@k по LLM-меткам 0-3. grade_maps[i] = {pid: grade} для запроса i.
+    Возвращает (ndcg, покрытие) — доля мест из топ-k, у которых ЕСТЬ оценка судьи."""
+    tot_ndcg, covered, seen, Q = 0.0, 0, 0, 0
+    for ranked, gm in zip(ranked_lists, grade_maps):
+        if not gm:
+            continue
+        Q += 1
+        top = ranked[:k]
+        gains = [gm.get(p, 0) for p in top]
+        ideal = sorted(gm.values(), reverse=True)[:k]
+        idcg = dcg_graded(ideal)
+        tot_ndcg += dcg_graded(gains) / idcg if idcg > 0 else 0.0
+        covered += sum(1 for p in top if p in gm)
+        seen += len(top)
+    return (round(tot_ndcg / Q, 4) if Q else 0.0,
+            round(covered / seen, 3) if seen else 0.0, Q)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -70,12 +102,66 @@ def rerank(tok, model, query, docs, device, batch=64):
     return np.concatenate(out)
 
 
+def run_graded(args):
+    """LLM-only путь: graded nDCG@10 по оценкам судьи 0-3 из judge-кэша."""
+    if not args.gold_queries:
+        sys.exit("--gold-judge требует --gold-queries (qid→query)")
+    qid2query = {r["qid"]: r["query"] for r in read_jsonl(args.gold_queries)}
+    grade_by_qid = defaultdict(dict)
+    for r in read_jsonl(args.gold_judge):
+        grade_by_qid[str(r["q"])][int(r["pid"])] = int(r["g"])
+    qids = [q for q in qid2query if grade_by_qid.get(q)]
+    log.info("Gold (LLM 0-3): %d запросов с оценками", len(qids))
+
+    ctx = load_context(args.config)
+    pool_size = ctx.cfg["pool_size"]
+    reranker = None
+    if args.reranker:
+        log.info("Реранкер: %s", args.reranker)
+        reranker = load_reranker(args.reranker, ctx.device)
+
+    ranked_lists, grade_maps = [], []
+    for qid in qids:
+        query = qid2query[qid]
+        pool = R.rank_for_query(ctx, query, "all", k=pool_size)
+        if reranker:
+            tok, model = reranker
+            docs = [R.doc_text(ctx, p) for p in pool]
+            scores = rerank(tok, model, query, docs, ctx.device)
+            pool = [pool[i] for i in np.argsort(-scores)]
+        ranked_lists.append(pool)
+        grade_maps.append(grade_by_qid[qid])
+
+    ndcg, coverage, Q = eval_graded(ranked_lists, grade_maps, k=10)
+    tag = f"с реранкером {args.reranker}" if args.reranker else "только ретривер"
+    print(f"\n=== Gold (LLM 0-3, graded): {tag} ===")
+    print(f"  graded nDCG@10   {ndcg:.4f}")
+    print(f"  покрытие топ-10  {coverage:.1%}  (доля мест с оценкой судьи)")
+    print(f"  запросов         {Q}")
+    if coverage < 0.9:
+        print("  [!] покрытие <90%: часть топа реранкера НЕ в gold-пуле (нет оценки → 0).")
+        print("      Для честного сравнения включи реранкер в пул (06) или суди объединение (08 --systems).")
+    json.dump({"reranker": args.reranker, "graded_ndcg@10": ndcg,
+               "coverage_top10": coverage, "n_queries": Q},
+              open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    log.info("Сохранено: %s", args.out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/pipeline.yaml")
-    ap.add_argument("--gold", required=True, help="размеченный CSV (relevant=1/0)")
+    ap.add_argument("--gold", default=None, help="размеченный CSV (relevant=1/0) — бинарный путь")
+    ap.add_argument("--gold-judge", default=None,
+                    help="judge-кэш {q=qid,pid,g} от 08_llm_judge — graded путь (LLM-only)")
+    ap.add_argument("--gold-queries", default=None, help="gold_queries.jsonl (qid→query) для graded пути")
     ap.add_argument("--reranker", default=None)
+    ap.add_argument("--out", default="gold_result.json")
     args = ap.parse_args()
+
+    if args.gold_judge:
+        return run_graded(args)
+    if not args.gold:
+        sys.exit("Укажи --gold (CSV, бинарный) ИЛИ --gold-judge + --gold-queries (LLM-метки, graded)")
 
     df = pd.read_csv(args.gold)
     df["relevant"] = pd.to_numeric(df["relevant"], errors="coerce").fillna(0).astype(int)
@@ -108,7 +194,7 @@ def main():
     for k, v in m.items():
         print(f"  {k:<12} {v:.4f}")
     json.dump({"reranker": args.reranker, "metrics": m, "n_queries": len(queries)},
-              open("gold_result.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+              open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":
