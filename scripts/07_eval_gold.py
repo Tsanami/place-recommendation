@@ -79,10 +79,14 @@ def eval_multi(ranked_lists, relevant_sets, ks=(1, 5, 10)):
 
 
 def load_reranker(name, device):
+    """name или name@revision — для сравнения ревизий HF (v1 / v2-bm25gold / v2-glm / v2-qwen)."""
     import torch
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
-    tok = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForSequenceClassification.from_pretrained(name).to(device).eval()
+    rev = None
+    if "@" in name:
+        name, rev = name.split("@", 1)
+    tok = AutoTokenizer.from_pretrained(name, revision=rev)
+    model = AutoModelForSequenceClassification.from_pretrained(name, revision=rev).to(device).eval()
     if device == "cuda":
         model = model.half()
     return tok, model

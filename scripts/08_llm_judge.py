@@ -362,13 +362,25 @@ def run_gold_mode(args, api_key):
         seen.add((qid, pid))
         pool.setdefault(qid, []).append((pid, r.get("card", {})))
 
+    # единый рубрик train==eval: gold_criteria.md в промпт (если файл есть)
+    criteria = None
+    if args.criteria and os.path.exists(args.criteria):
+        criteria = open(args.criteria, encoding="utf-8").read()
+        log.info("Шкала: %s (единый рубрик)", args.criteria)
+    else:
+        log.warning("Нет %s — дефолтная шкала. ВНИМАНИЕ: если кэш уже размечен другой шкалой — "
+                    "смесь рубрик! Для чистоты запусти с новым --cache.", args.criteria)
+
     cache = load_cache(args.cache)
     qids = [q for q in queries if q in pool]
     if args.limit:
         qids = qids[:args.limit]
     total_pairs = sum(len(pool[q]) for q in qids)
-    log.info("Gold-режим: %d запросов, %d пар; кэш=%s%s",
-             len(qids), total_pairs, args.cache, " [DRY-RUN]" if args.dry_run else "")
+    # сколько запросов УЖЕ полностью в кэше (resume) — чтобы прогресс был по общему числу
+    done_cached = sum(1 for q in qids if all((q, pid) in cache for pid, _ in pool[q]))
+    log.info("Gold-режим: %d запросов, %d пар; кэш=%s%s | уже готово из кэша: %d/%d",
+             len(qids), total_pairs, args.cache, " [DRY-RUN]" if args.dry_run else "",
+             done_cached, len(qids))
 
     judged = 0
     for qid in qids:
@@ -377,7 +389,7 @@ def run_gold_mode(args, api_key):
         if not need:
             continue
         briefs = [card_brief(card) for _, card in need]
-        prompt = build_judge_prompt(query, briefs)
+        prompt = build_judge_prompt(query, briefs, criteria=criteria)
         if args.dry_run:
             log.info("[dry-run] %s «%s» — новых пар: %d, промпт: %d симв",
                      qid, query, len(need), len(prompt))
@@ -398,10 +410,12 @@ def run_gold_mode(args, api_key):
         judged += 1
         time.sleep(REQ_PAUSE)
         if judged % 5 == 0:
-            log.info("  gold: %d/%d запросов", judged, len(qids))
+            log.info("  gold: %d/%d запросов (новых за прогон: %d, из кэша: %d)",
+                     done_cached + judged, len(qids), judged, done_cached)
 
-    log.info("✅ Gold-режим: обработано %d запросов%s, кэш → %s",
-             judged, " (dry-run, кэш не тронут)" if args.dry_run else "", args.cache)
+    log.info("✅ Gold-режим: всего готово %d/%d запросов (новых за прогон: %d)%s, кэш → %s",
+             done_cached + judged, len(qids), judged,
+             " (dry-run, кэш не тронут)" if args.dry_run else "", args.cache)
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -424,6 +438,8 @@ def main():
     # ── gold-режим: судить пары пула 06_build_gold_pool.py ──
     ap.add_argument("--queries", default=None, help="gold_queries.jsonl (qid g0NN) — включает gold-режим")
     ap.add_argument("--pool", default=None, help="gold_pool.jsonl (пары qid+pid+card)")
+    ap.add_argument("--criteria", default="gold_criteria.md",
+                    help="файл шкалы 0-3 (единый рубрик train==eval); нет файла → дефолтная шкала")
     ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (для смоук-теста)")
     ap.add_argument("--dry-run", action="store_true", help="gold: собрать промпты, НЕ звать Groq")
     args = ap.parse_args()
