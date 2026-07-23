@@ -86,6 +86,11 @@ if [[ "$OFFLINE" == "1" ]]; then
   echo "  режим OFFLINE: беру модель только из кэша HF"
 fi
 
+# flashinfer 0.6.x JIT-компилирует ядро сэмплинга и падает на CCCL/CUB 3.x
+# (BlockAdjacentDifference::FlagHeads удалён) → используем родной сэмплер vLLM.
+# Мы судим с temperature=0 (жадный выбор), top-k/top-p не нужен — потерь нет.
+export VLLM_USE_FLASHINFER_SAMPLER=0
+
 cd "$REPO"
 
 # ─────────────────────────────────────────────────────────────────────────

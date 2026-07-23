@@ -131,14 +131,31 @@ def build_card(meta_row):
     }
 
 
-def load_rerankers():
+def parse_rerankers(spec):
+    """'tag=path[@revision],tag2=path2' → {tag: path}. Пусто → дефолтный RERANKERS."""
+    if not spec:
+        return dict(RERANKERS)
+    out = {}
+    for item in spec.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        tag, _, path = item.partition("=")
+        tag, path = tag.strip(), path.strip()
+        if not tag or not path:
+            log.warning("Пропускаю кривой элемент --rerankers: %r (нужно tag=path)", item)
+            continue
+        out[tag] = path
+    return out
+
+
+def load_rerankers(spec_map):
     """Загрузка реранкеров. Возвращает {метка: scorer(query, docs)->scores}.
-    Фактический интерфейс rerank_stage3: load_reranker(name) -> (tok, model),
-    затем make_rerank_scorer(tok, model) -> scorer. Revision НЕ пиним —
-    консистентно с 08_llm_judge.py (грузит ft по имени без тега)."""
+    Интерфейс rerank_stage3: load_reranker(name[@rev]) -> (tok, model),
+    затем make_rerank_scorer(tok, model) -> scorer."""
     from rerank_stage3 import load_reranker, make_rerank_scorer
     out = {}
-    for tag, path in RERANKERS.items():
+    for tag, path in spec_map.items():
         tok, model = load_reranker(path)
         out[tag] = make_rerank_scorer(tok, model)
     return out
@@ -154,9 +171,14 @@ def main():
     ap.add_argument("--rerank-top", type=int, default=10, help="топ-N из каждого реранкера")
     ap.add_argument("--pool-depth", type=int, default=100,
                     help="глубина all-пула, подаваемого реранкерам (как в проде)")
-    ap.add_argument("--max-per-query", type=int, default=20,
-                    help="кап кандидатов на запрос (~10-20): приближает пул к прод-каскаду "
-                         "(в проде показывается небольшой топ, а не 40 мест). 0 = без капа")
+    ap.add_argument("--rerankers", default=None,
+                    help="'tag=path[@revision],...' — какие реранкеры пулить. Пусто = дефолт "
+                         "(rr_frozen+rr_ft). Для честной абляции включать ВСЕ сравниваемые арки, "
+                         "напр. rr_glm=Tsanami/bge-reranker-msk-ft@v2-glm")
+    ap.add_argument("--max-per-query", type=int, default=0,
+                    help="кап кандидатов на запрос. 0 = БЕЗ КАПА (правильный TREC-пулинг: судим "
+                         "всё объединение). Кап ломает сравнение систем — прод-глубина задаётся "
+                         "отсечкой @10 в метрике, а не усечением пула")
     ap.add_argument("--no-rerank", action="store_true",
                     help="собрать пул без реранкер-режимов (не рекомендуется)")
     args = ap.parse_args()
@@ -175,24 +197,29 @@ def main():
     if not args.no_rerank:
         from rerank_stage3 import rerank_pool, make_doc_fn  # (query, pids, doc_fn, scorer) -> [pid]
         doc_fn = make_doc_fn(ctx.meta_by_pid)               # pid -> усечённый text_block
-        rerankers = load_rerankers()
-        log.info("Реранкеры загружены: %s", list(rerankers))
+        spec = parse_rerankers(args.rerankers)
+        log.info("Реранкеры для пулинга (%d): %s", len(spec), spec)
+        rerankers = load_rerankers(spec)
     else:
         log.warning("Реранкер-режимы ОТКЛЮЧЕНЫ — gold будет слеп к их топам!")
 
     INF = 10 ** 9
-    n_pairs = 0
+    n_pairs, n_raw = 0, 0      # n_raw — сколько кандидатов выдали источники ДО дедупа
     with open(args.out_pool, "w", encoding="utf-8") as fout:
         for i, q in enumerate(queries, 1):
+            # pool — словарь по pid ⇒ объединение источников ДЕДУПЛИЦИРУЕТСЯ автоматически:
+            # одно место, найденное несколькими системами, остаётся ОДНОЙ записью,
+            # а метки источников копятся в set (found_by="all+text+rr_glm").
             pool = {}      # pid -> set(источники)
             rr_rank = {}   # pid -> лучший (мин.) ранг среди РЕРАНКЕР-режимов
             ret_rank = {}  # pid -> лучший ранг среди РЕТРИВЕР-режимов
 
-            # ретривер-режимы (запоминаем ранг для приоритизации при капе)
+            # ретривер-режимы (ранг запоминаем только для приоритизации при капе)
             for src in retriever_sources:
                 for rank, pid in enumerate(R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source)):
                     pool.setdefault(pid, set()).add(src)
                     ret_rank[pid] = min(ret_rank.get(pid, INF), rank)
+                    n_raw += 1
 
             # реранкер-режимы: глубокий all-пул → переранжировка → топ-N
             if rerankers:
@@ -201,6 +228,7 @@ def main():
                     for rank, pid in enumerate(rerank_pool(q["query"], deep, doc_fn, scorer)[:args.rerank_top]):
                         pool.setdefault(pid, set()).add(tag)
                         rr_rank[pid] = min(rr_rank.get(pid, INF), rank)
+                        n_raw += 1
 
             # Прод-каскад показывает небольшой топ РЕ-РАНКА → приоритет: сначала места,
             # поднятые реранкером (по их лучшему реранкер-рангу), затем ретривер-онли.
@@ -226,6 +254,8 @@ def main():
     log.info("✅ Пул: %s (%d пар, ~%d на запрос, кап=%s); запросы: %s",
              args.out_pool, n_pairs, n_pairs // max(len(queries), 1),
              args.max_per_query or "нет", args.out_queries)
+    log.info("Дедуп: источники выдали %d кандидатов → %d уникальных пар (%.0f%% были дублями "
+             "между системами)", n_raw, n_pairs, 100 * (1 - n_pairs / max(n_raw, 1)))
     log.info("Дальше: 08_llm_judge.py (pre-labels) → 10_gold_annotate.py (разметка 0-3).")
 
 

@@ -36,12 +36,17 @@ DOC_MAX_CHARS = 1500   # ~512 токенов; text_block front-loaded → важ
 # Загрузка реранкера (transformers, без sentence-transformers)
 # ════════════════════════════════════════════════════════════════
 def load_reranker(name=DEFAULT_RERANKER):
+    """name или name@revision — для сравнения ревизий HF (v1 / v2-bm25gold / v2-glm / v2-qwen).
+    Локальный путь тоже принимается (в нём '@' не бывает)."""
     import torch
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
+    rev = None
+    if "@" in name:
+        name, rev = name.split("@", 1)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    log.info("Загружаю реранкер %s на %s ...", name, device)
-    tok = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForSequenceClassification.from_pretrained(name).to(device).eval()
+    log.info("Загружаю реранкер %s%s на %s ...", name, f"@{rev}" if rev else "", device)
+    tok = AutoTokenizer.from_pretrained(name, revision=rev)
+    model = AutoModelForSequenceClassification.from_pretrained(name, revision=rev).to(device).eval()
     if device == "cuda":
         model = model.half()
     log.info("Реранкер загружен.")

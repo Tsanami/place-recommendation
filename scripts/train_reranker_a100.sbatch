@@ -103,6 +103,29 @@ fi
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
 
+# 3b) train — ВАЛИДНЫЙ JSONL. Ловит обрыв scp/rsync (усечённая строка): иначе узнаешь
+# об этом только на GPU через datasets.DatasetGenerationError.
+python - "$TRAIN_DATA" <<'PY' || { echo "[FATAL] Битый JSONL — перезалей файл (rsync -avP --checksum) и сверь md5." >&2; exit 1; }
+import json, sys
+p, n = sys.argv[1], 0
+try:
+    with open(p, encoding="utf-8") as f:
+        for i, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                json.loads(line)
+            except Exception as e:
+                print(f"[FATAL] {p}: строка {i} не парсится: {e}", file=sys.stderr)
+                sys.exit(1)
+            n = i
+except UnicodeDecodeError as e:
+    print(f"[FATAL] {p}: файл повреждён — обрыв передачи? ({e})", file=sys.stderr)
+    sys.exit(1)
+print(f"  JSONL валиден: {n} строк")
+PY
+
 # 4) пин transformers (на 5.x падает FlagEmbedding: удалён overwrite_output_dir)
 TF_VER="$(python -c 'import transformers; print(transformers.__version__)' 2>/dev/null || echo none)"
 if [[ "$TF_VER" != "$TRANSFORMERS_PIN" ]]; then
