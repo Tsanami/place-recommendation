@@ -388,27 +388,43 @@ def run_gold_mode(args, api_key):
         need = [(pid, card) for pid, card in pool[qid] if (qid, pid) not in cache]
         if not need:
             continue
-        briefs = [card_brief(card) for _, card in need]
-        prompt = build_judge_prompt(query, briefs, criteria=criteria)
+        # Чанкуем: при 30+ кандидатах один промпт вылезает за TPM-лимит (у 70b 12K/мин) → 413.
+        # work — стек; при 413 чанк дробится пополам и возвращается в стек.
+        work = [need[i:i + args.chunk] for i in range(0, len(need), args.chunk)]
         if args.dry_run:
-            log.info("[dry-run] %s «%s» — новых пар: %d, промпт: %d симв",
-                     qid, query, len(need), len(prompt))
+            p0 = build_judge_prompt(query, [card_brief(c) for _, c in work[0]], criteria=criteria)
+            log.info("[dry-run] %s «%s» — новых пар: %d → %d промптов, первый: %d симв",
+                     qid, query, len(need), len(work), len(p0))
             if judged == 0:
                 print("\n----- ПРИМЕР ПРОМПТА СУДЬИ (dry-run, не отправлен) -----")
-                print(prompt[:1400])
+                print(p0[:1400])
                 print("----- конец примера -----\n")
             judged += 1
             continue
-        text = groq_call(prompt, api_key)
-        idx_g = parse_grades(text, len(need))
-        new = {}
-        for i, (pid, _) in enumerate(need):
-            g = idx_g.get(i, 0)         # не оценил судья → 0 (консервативно)
-            cache[(qid, pid)] = g
-            new[pid] = g
-        append_cache(args.cache, qid, new)
+
+        while work:
+            chunk = work.pop(0)
+            briefs = [card_brief(card) for _, card in chunk]
+            prompt = build_judge_prompt(query, briefs, criteria=criteria)
+            try:
+                text = groq_call(prompt, api_key)
+            except RequestTooLargeError:
+                if len(chunk) == 1:                    # одна карточка > лимита — маловероятно
+                    log.warning("Карточка pid=%s > TPM-лимита → 0", chunk[0][0])
+                    new = {chunk[0][0]: 0}
+                else:
+                    mid = len(chunk) // 2              # дробим и повторяем меньшими
+                    work[:0] = [chunk[:mid], chunk[mid:]]
+                    log.warning("413 (TPM): дроблю чанк %d → %d+%d", len(chunk), mid, len(chunk) - mid)
+                    continue
+            else:
+                idx_g = parse_grades(text, len(chunk))
+                new = {pid: idx_g.get(i, 0) for i, (pid, _) in enumerate(chunk)}  # не оценил → 0
+                time.sleep(REQ_PAUSE)
+            for pid, g in new.items():
+                cache[(qid, pid)] = g
+            append_cache(args.cache, qid, new)
         judged += 1
-        time.sleep(REQ_PAUSE)
         if judged % 5 == 0:
             log.info("  gold: %d/%d запросов (новых за прогон: %d, из кэша: %d)",
                      done_cached + judged, len(qids), judged, done_cached)
@@ -440,6 +456,8 @@ def main():
     ap.add_argument("--pool", default=None, help="gold_pool.jsonl (пары qid+pid+card)")
     ap.add_argument("--criteria", default="gold_criteria.md",
                     help="файл шкалы 0-3 (единый рубрик train==eval); нет файла → дефолтная шкала")
+    ap.add_argument("--chunk", type=int, default=15,
+                    help="мест в одном промпте судьи (30+ не влезает в TPM-лимит Groq → 413)")
     ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (для смоук-теста)")
     ap.add_argument("--dry-run", action="store_true", help="gold: собрать промпты, НЕ звать Groq")
     args = ap.parse_args()

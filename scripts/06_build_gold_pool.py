@@ -167,7 +167,10 @@ def main():
     ap.add_argument("--queries", required=True, help="txt с запросами и секциями ___/----")
     ap.add_argument("--out-pool", default="gold_pool.jsonl")
     ap.add_argument("--out-queries", default="gold_queries.jsonl")
-    ap.add_argument("--per-source", type=int, default=12, help="топ-N из text/bm25/all")
+    ap.add_argument("--per-source", type=int, default=12,
+                    help="топ-N из text/bm25/all. 0 = НЕ пулить ретриверы (дозаливка пула "
+                         "новыми арками реранкера: их кандидаты уже покрыты старым judge-кэшем, "
+                         "а ретривер-онли места в топ-10 реранкера попасть не могут)")
     ap.add_argument("--rerank-top", type=int, default=10, help="топ-N из каждого реранкера")
     ap.add_argument("--pool-depth", type=int, default=100,
                     help="глубина all-пула, подаваемого реранкерам (как в проде)")
@@ -214,9 +217,12 @@ def main():
             rr_rank = {}   # pid -> лучший (мин.) ранг среди РЕРАНКЕР-режимов
             ret_rank = {}  # pid -> лучший ранг среди РЕТРИВЕР-режимов
 
-            # ретривер-режимы (ранг запоминаем только для приоритизации при капе)
-            for src in retriever_sources:
-                for rank, pid in enumerate(R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source)):
+            # ретривер-режимы (ранг запоминаем только для приоритизации при капе).
+            # ВАЖНО: в mode='all' k — глубина НА КАЖДЫЙ источник, фьюжн даёт union ~3k →
+            # обязательно резать [:per_source], иначе 'all' один даёт ~36 вместо 12.
+            for src in (retriever_sources if args.per_source > 0 else []):
+                ranked = R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source)[:args.per_source]
+                for rank, pid in enumerate(ranked):
                     pool.setdefault(pid, set()).add(src)
                     ret_rank[pid] = min(ret_rank.get(pid, INF), rank)
                     n_raw += 1
