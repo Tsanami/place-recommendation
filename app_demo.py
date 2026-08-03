@@ -1,0 +1,247 @@
+# -*- coding: utf-8 -*-
+"""
+app_demo.py — живой Gradio-демо каскада retrieve→rerank «Рекомендация мест».
+
+Показывает работу пайплайна на вводимом запросе:
+  запрос → ретривер (jina + BM25 + фото, слияние RRF) → реранкер (bge cross-encoder) → топ.
+Две колонки бок о бок: топ ретривера vs топ после реранкера, с бейджем «↑ поднят с #N»
+(с какой глубины реранкер вытащил место — главный смысл каскада) и источником (sem/bm25/photo).
+
+Запуск на Colab (GPU, публичная ссылка на 72ч):
+    !pip -q install gradio
+    # (репо склонирован, артефакты vectorized_output/ на месте, configs/pipeline.yaml есть)
+    !python app_demo.py            # поднимет share-ссылку https://xxated.gradio.live
+
+Локально (Mac/MPS, медленно):
+    python app_demo.py --no-share  # http://localhost:7860
+
+Переиспользует src.artifacts / src.retrieval / rerank_stage3 — та же логика, что в проде.
+"""
+import os, sys, html, argparse, logging
+from pathlib import Path
+
+# ловушки macOS (на Colab/cuda безвредно): двойной libomp faiss+torch → SIGSEGV
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+import numpy as np
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+log = logging.getLogger("demo")
+
+# ─────────────────────────── параметры ───────────────────────────
+CONFIG = "configs/pipeline.yaml"
+DEFAULT_POOL = 100          # глубина пула ретривера, подаваемого реранкеру (как в проде)
+DEFAULT_TOPN = 10
+
+# реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции
+RERANKERS_UI = {
+    "v2-glm — LLM-негативы (лучший на gold)": "Tsanami/bge-reranker-msk-ft@v2-glm",
+    "frozen — база bge-reranker-v2-m3":        "BAAI/bge-reranker-v2-m3",
+    "v1 — старый ft":                           "Tsanami/bge-reranker-msk-ft@v1",
+    "v2-bm25gold — BM25+Gold негативы":         "Tsanami/bge-reranker-msk-ft@v2-bm25gold",
+    "v2-qwen — LLM-негативы (Qwen-72B)":        "Tsanami/bge-reranker-msk-ft@v2-qwen",
+}
+
+EXAMPLES = [   # из gold (broad / narrow / corner) — показать разные типы запросов
+    "уютная кофейня поработать с ноутбуком",
+    "место с панорамным видом на ночной город",
+    "куда сходить с девушкой на свидание",
+    "бар с живой музыкой и танцами",
+    "тихие набережные где посидеть с книгой",
+    "где крутят самую годную шавуху",          # сленг/опечатки — corner
+    "догфрендли кофейня пускают с большой собакой",
+]
+
+# ─────────────────────── ленивая загрузка ────────────────────────
+CTX = None
+DOC_FN = None
+_RERANKERS = {}   # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
+
+
+def boot():
+    """Однократная загрузка контекста (jina+FAISS+BM25) и doc_fn. Идемпотентно."""
+    global CTX, DOC_FN
+    if CTX is not None:
+        return
+    from src.artifacts import load_context
+    from rerank_stage3 import make_doc_fn
+    log.info("Гружу контекст (jina + FAISS + BM25)...")
+    CTX = load_context(CONFIG)
+    DOC_FN = make_doc_fn(CTX.meta_by_pid)
+    log.info("Контекст готов: %d мест.", len(CTX.meta_by_pid))
+
+
+def get_reranker(hf_id):
+    """Кэшированная загрузка реранкера по HF-id[@revision]."""
+    if hf_id not in _RERANKERS:
+        from rerank_stage3 import load_reranker, make_rerank_scorer
+        log.info("Гружу реранкер %s ...", hf_id)
+        tok, model = load_reranker(hf_id)
+        _RERANKERS[hf_id] = (tok, model, make_rerank_scorer(tok, model))
+    return _RERANKERS[hf_id]
+
+
+# ─────────────────────────── рендер ──────────────────────────────
+def _meta(pid):
+    try:
+        r = CTX.meta_by_pid.loc[pid]
+    except KeyError:
+        return None
+    return r
+
+
+def _snippet(pid, n=180):
+    """Короткое описание из text_block (блок 'Описание:'), для карточки."""
+    r = _meta(pid)
+    if r is None:
+        return ""
+    tb = str(r.get("text_block", ""))
+    marker = "Описание:"
+    if marker in tb:
+        tb = tb.split(marker, 1)[1]
+    tb = " ".join(tb.split())
+    return html.escape(tb[:n]) + ("…" if len(tb) > n else "")
+
+
+def _card_html(pid, pos, badge="", src_tags=""):
+    """HTML одной карточки места (заголовок-ссылка на Яндекс.Карты, категории, рейтинг, сниппет)."""
+    r = _meta(pid)
+    if r is None:
+        return f'<div class="card"><b>#{pos}</b> pid={pid} (нет метаданных)</div>'
+    title = html.escape(str(r.get("title", "—")))
+    cats = html.escape(str(r.get("categories", "")))
+    url = str(r.get("url", "") or "")
+    score = r.get("totalScore", ""); rc = r.get("reviewsCount", "")
+    rating = f'★ {score} · {int(rc)} отз.' if str(rc).replace(".", "").isdigit() else ""
+    metro = html.escape(str(r.get("metro", "") or "").split(";")[0])
+    title_html = f'<a href="{html.escape(url)}" target="_blank">{title}</a>' if url else title
+    return f"""<div class="card">
+      <div class="row1"><span class="pos">#{pos}</span> <span class="title">{title_html}</span> {badge}</div>
+      <div class="cats">{cats}</div>
+      <div class="meta">{rating}{" · " + metro if metro else ""} {src_tags}</div>
+      <div class="snip">{_snippet(pid)}</div>
+    </div>"""
+
+
+CSS = """
+<style>
+.wrap{display:flex;gap:16px;flex-wrap:wrap}
+.col{flex:1;min-width:320px}
+.col h3{margin:0 0 8px;font-size:15px}
+.card{border:1px solid var(--border-color-primary,#3334);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.row1{display:flex;align-items:center;gap:8px;font-size:15px}
+.pos{opacity:.5;font-variant-numeric:tabular-nums}
+.title a{text-decoration:none;font-weight:600}
+.cats{font-size:12px;opacity:.7;margin:2px 0}
+.meta{font-size:12px;opacity:.75}
+.snip{font-size:12.5px;opacity:.85;margin-top:4px;line-height:1.35}
+.up{color:#16a34a;font-weight:600;font-size:12px}
+.down{color:#dc2626;font-size:12px}
+.same{opacity:.5;font-size:12px}
+.tag{font-size:11px;padding:1px 5px;border-radius:6px;border:1px solid #8884;margin-left:3px;opacity:.8}
+.hero{outline:2px solid #16a34a55}
+</style>
+"""
+
+
+def run_cascade(query, reranker_label, pool_size, top_n):
+    boot()
+    from src import retrieval as R
+    query = (query or "").strip()
+    if not query:
+        return CSS + "<p>Введите запрос.</p>"
+    pool_size, top_n = int(pool_size), int(top_n)
+
+    # ── ретривер (RRF) + провенанс по источникам ──
+    pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
+    if not pool:
+        return CSS + "<p>Ретривер ничего не вернул по этому запросу.</p>"
+    retr_rank = {pid: i for i, pid in enumerate(pool)}      # 0-based
+    sem = set(R.semantic_search(CTX, query, pool_size))
+    bm  = set(R.fulltext_search(CTX, query, pool_size))
+    ph  = set(R.photo_search(CTX, query, pool_size))
+
+    def tags(pid):
+        t = []
+        if pid in sem: t.append('<span class="tag">🧠 sem</span>')
+        if pid in bm:  t.append('<span class="tag">🔤 bm25</span>')
+        if pid in ph:  t.append('<span class="tag">🖼 photo</span>')
+        return "".join(t)
+
+    # ── реранкер ──
+    hf_id = RERANKERS_UI[reranker_label]
+    _, _, scorer = get_reranker(hf_id)
+    docs = [DOC_FN(pid) for pid in pool]
+    scores = scorer(query, docs)
+    order = np.argsort(-scores)
+    reranked = [(pool[i], float(scores[i])) for i in order]
+
+    # ── HTML: две колонки ──
+    left = "".join(_card_html(pid, i + 1, src_tags=tags(pid))
+                   for i, pid in enumerate(pool[:top_n]))
+    right = ""
+    for i, (pid, sc) in enumerate(reranked[:top_n]):
+        was = retr_rank[pid]                 # позиция у ретривера (0-based)
+        delta = was - i
+        if delta > 0:
+            badge = f'<span class="up">↑ поднят с #{was + 1}</span>'
+        elif delta < 0:
+            badge = f'<span class="down">↓ с #{was + 1}</span>'
+        else:
+            badge = '<span class="same">= без сдвига</span>'
+        badge += f' <span class="tag">score {sc:.2f}</span>'
+        hero = ' hero' if delta >= 5 else ''
+        card = _card_html(pid, i + 1, badge=badge)
+        right += card.replace('class="card"', f'class="card{hero}"', 1)
+
+    return CSS + f"""
+    <div class="wrap">
+      <div class="col"><h3>1️⃣ Ретривер · RRF(jina+BM25+фото) · пул {pool_size}</h3>{left}</div>
+      <div class="col"><h3>2️⃣ После реранкера · {html.escape(reranker_label)}</h3>{right}</div>
+    </div>
+    <p style="font-size:12px;opacity:.6;margin-top:10px">
+      Бейдж «↑ поднят с #N» — с какой позиции ретривера реранкер вытащил место в топ (зелёная рамка = подъём ≥5).
+      Теги 🧠/🔤/🖼 — какие источники нашли место до слияния RRF.</p>
+    """
+
+
+def build_ui():
+    import gradio as gr
+    with gr.Blocks(title="Демо: рекомендация мест (retrieve→rerank)", theme=gr.themes.Soft()) as demo:
+        gr.Markdown(
+            "## 🗺️ Рекомендация мест Москвы — демо каскада\n"
+            "Запрос на естественном языке → **ретривер** (jina-clip + BM25 + фото, слияние RRF) "
+            "→ **реранкер** (bge cross-encoder). Слева топ ретривера, справа — как его переставил реранкер."
+        )
+        with gr.Row():
+            q = gr.Textbox(label="Запрос", placeholder="напр. уютная кофейня поработать с ноутбуком",
+                           scale=4, autofocus=True)
+            btn = gr.Button("Искать", variant="primary", scale=1)
+        with gr.Row():
+            rr = gr.Dropdown(list(RERANKERS_UI), value=list(RERANKERS_UI)[0], label="Реранкер", scale=2)
+            pool = gr.Slider(30, 200, DEFAULT_POOL, step=10, label="Глубина пула ретривера", scale=1)
+            topn = gr.Slider(5, 20, DEFAULT_TOPN, step=1, label="Показать топ-N", scale=1)
+        gr.Examples(EXAMPLES, inputs=q, label="Примеры (broad / narrow / corner)")
+        out = gr.HTML()
+        btn.click(run_cascade, [q, rr, pool, topn], out)
+        q.submit(run_cascade, [q, rr, pool, topn], out)
+    return demo
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-share", action="store_true", help="не поднимать публичную share-ссылку")
+    ap.add_argument("--port", type=int, default=7860)
+    args = ap.parse_args()
+    boot()                                   # прогреть модели до старта UI
+    get_reranker(RERANKERS_UI[list(RERANKERS_UI)[0]])
+    build_ui().launch(share=not args.no_share, server_port=args.port)
+
+
+if __name__ == "__main__":
+    main()
