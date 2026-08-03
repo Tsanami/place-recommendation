@@ -68,10 +68,20 @@ data/*.json
 !gold_labels.jsonl
 !gold_blind_qids.json
 
+# Исключение: калибровочный якорь. human_labels.jsonl — невосполнимый ручной труд;
+# key/выборка регенерируются по seed, но держим бандл замороженным для аудита;
+# calib_kappa.json — итог наружу (требование «результаты в results/, git-commit»).
+!data/calib_200.jsonl
+!data/calib_200_key.jsonl
+!data/human_labels.jsonl
+!results/
+!results/calib_kappa.json
+
 # === Результаты экспериментов и логов ===
 outputs_results/*
 bge-reranker-ft/
 CLAUDE.md
+calibration_plan.md
 CLAUDE_CODE_TASKS.md
 CLAUDE_CODE_TASKS_hard_negatives.md
 README.md

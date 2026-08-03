@@ -23,9 +23,10 @@
   cand = rank_for_query(mode=all, k=RETRIEVE_K), помним РАНГ каждого →
   судья 0-3 по каждому (кэш+resume) →
   pos = топ-MAX_POS мест с оценкой 3 (по рангу),
-  neg = места с оценкой 0, отсортированные по рангу ↑, дедуп по названию, топ-N_NEG.
-  Если pos пуст → запрос пропускаем. Если neg < N_NEG → добор случайными из корпуса
-  (seed, не из cand), помечаем random_filled.
+  neg = candgen с оценкой ≤ NEG_GRADE_MAX (0-1), по рангу ↑, дедуп по названию, топ-N_NEG.
+  Если neg < N_NEG → добор НИЗКОРАНГОВЫМИ candgen-нулями (хвост ретривера rank>RETRIEVE_K,
+  из rank_for_query k=DEEP_NEG_K) — on-distribution, НЕ рандом корпуса (иначе сдвиг
+  распределения на инференсе). Если pos пуст ИЛИ даже так neg<N_NEG → запрос дропаем.
 
 Выход:
   train_llm03.jsonl        — FlagEmbedding: {"query","pos":[текст],"neg":[текст]} (тексты — как в проде)
@@ -55,12 +56,17 @@ log = logging.getLogger(__name__)
 # ─────────────────────────────────────────────────────────────────────
 # ПАРАМЕТРЫ (в начале файла)
 # ─────────────────────────────────────────────────────────────────────
-RETRIEVE_K    = 30            # кандидатов на запрос из ретривера
+RETRIEVE_K    = 30            # кандидатов на запрос из ретривера (судимый топ)
 RETRIEVE_MODE = "all"         # режим ретрива (как в проде)
 N_NEG         = 7             # негативов на запрос (train_group_size=8 → 1 pos + 7 neg)
 MAX_POS       = 1             # сколько позитивов брать (топ по рангу); None = все с оценкой 3
 POS_GRADE     = 3             # оценка судьи для позитива
-NEG_GRADE     = 0             # оценка судьи для негатива
+NEG_GRADE_MAX = 1             # негатив = оценка судьи ≤ этого (0-1). g=2 — размытая зона судьи
+                              # (калибровка: κ надёжна на границе {0,1}|{2,3}, плывёт внутри 2↔3),
+                              # брать 2 в негативы = риск ложного негатива.
+DEEP_NEG_K    = 100           # глубина candgen для добора НИЗКОРАНГОВЫХ нулей (хвост ретривера,
+                              # rank>RETRIEVE_K): on-distribution замена корпусному рандому.
+                              # ≤ прод retrieval_k → те же пары, что реранкер видит на инференсе.
 JUDGE_MODEL   = "llama-3.3-70b-versatile"   # НЕ 8b (κ с 70b всего 0.36, шкала бимодальна)
 JUDGE_BATCH   = 15            # мест в одном вызове судьи (30 в один промпт — риск пропусков)
 JUDGE_MAX_TOKENS = 2048       # max_completion_tokens (страховка от обрыва JSON-вывода)
@@ -173,57 +179,83 @@ def _mock_grade(rk):
 # ─────────────────────────────────────────────────────────────────────
 # Сборка триплета из оценок
 # ─────────────────────────────────────────────────────────────────────
-def assemble(q, cand, rank, grades, ctx, rng):
-    """Возвращает (record_train, record_debug) или (None, None) если pos пуст."""
-    pos_pids = sorted((p for p in cand if grades[p] == POS_GRADE), key=lambda p: rank[p])
+def assemble(q, cand, rank, grades, ctx, rng, deep_neg_source=None):
+    """Собирает триплет ТОЛЬКО из candgen этой query (on-distribution, требование руководителя:
+    негативы = пары с той же query, item из реального кандгена, иначе сдвиг распределения на инференсе).
+
+    pos      = оценка POS_GRADE (топ MAX_POS по рангу ретривера);
+    neg hard = candgen с оценкой ≤ NEG_GRADE_MAX (0-1), по рангу ретривера ↑ (высокий ранг = труднее);
+    добор    = НИЗКОРАНГОВЫЕ candgen-нули (хвост ретривера rank>RETRIEVE_K, оценки судьи нет →
+               считаем 0 по низкому рангу). НЕ рандом корпуса, НЕ cross-query.
+    Если даже так < N_NEG негативов — дропаем запрос (return None), чтобы не тащить off-distribution.
+
+    deep_neg_source: callable()->[pid] ИЛИ список pid хвоста candgen (без судимого cand).
+                     ЛЕНИВЫЙ: вызывается ТОЛЬКО если hard-негативов < N_NEG → когда их хватает,
+                     ретрив не запускается (оптимизация). None → добора нет (шим без ретривера).
+    Возвращает (record_train, record_debug) или (None, None)."""
+    pos_pids = sorted((p for p in cand if grades.get(p) == POS_GRADE), key=lambda p: rank[p])
     if MAX_POS:
         pos_pids = pos_pids[:MAX_POS]
     if not pos_pids:
         return None, None
+    pos_set = set(pos_pids)
 
-    # негативы: оценка 0, по рангу ретривера ↑ (ранг 1 = самый похожий = первым), дедуп по названию
-    neg0 = sorted((p for p in cand if grades[p] == NEG_GRADE), key=lambda p: rank[p])
     neg_pids, seen_titles = [], set()
-    for pid in neg0:
+    # названия позитивов — в стоп-лист (сетевые дубли: один текст, разные pid → позитив в негативы)
+    for p in pos_pids:
+        doc = R.doc_text(ctx, p)
+        seen_titles.add(get_title(doc) or doc[:60].lower())
+
+    def _try_add(pid):
+        if pid in pos_set or pid in neg_pids:
+            return False
         doc = R.doc_text(ctx, pid)
+        if not doc:
+            return False
         key = get_title(doc) or doc[:60].lower()
         if key in seen_titles:
-            continue
+            return False
         seen_titles.add(key)
         neg_pids.append(pid)
+        return True
+
+    # hard: candgen с оценкой ≤ NEG_GRADE_MAX, по рангу ретривера ↑
+    hard = sorted((p for p in cand if p not in pos_set
+                   and grades.get(p) is not None and 0 <= grades.get(p) <= NEG_GRADE_MAX),
+                  key=lambda p: rank[p])
+    n_hard = 0
+    for pid in hard:
         if len(neg_pids) >= N_NEG:
             break
+        if _try_add(pid):
+            n_hard += 1
 
-    # добор случайными из корпуса (не из cand, не дубль по названию) — помечаем
-    n_random = 0
-    if len(neg_pids) < N_NEG:
-        cand_set = set(cand)
-        pool = [p for p in ctx.pid_list if p not in cand_set]
-        rng.shuffle(pool)
-        for pid in pool:
+    # добор: низкоранговые candgen-нули (хвост ретривера) — on-distribution, не рандом корпуса.
+    # Источник ЛЕНИВЫЙ: если hard уже набрал N_NEG, deep_neg_source НЕ вызывается → ретрив не идёт.
+    n_deep, deep_list = 0, []
+    if len(neg_pids) < N_NEG and deep_neg_source is not None:
+        deep_list = deep_neg_source() if callable(deep_neg_source) else list(deep_neg_source)
+        for pid in deep_list:
             if len(neg_pids) >= N_NEG:
                 break
-            doc = R.doc_text(ctx, pid)
-            if not doc:
-                continue
-            key = get_title(doc) or doc[:60].lower()
-            if key in seen_titles:
-                continue
-            seen_titles.add(key)
-            neg_pids.append(pid)
-            n_random += 1
+            if _try_add(pid):
+                n_deep += 1
 
+    if len(neg_pids) < N_NEG:
+        return None, None   # не набрали on-distribution негативов → дроп (не рандомим корпусом)
+
+    deep_set = set(deep_list)
     pos_txt = [R.doc_text(ctx, p) for p in pos_pids]
     neg_txt = [R.doc_text(ctx, p) for p in neg_pids]
     rec_train = {"query": q, "pos": pos_txt, "neg": neg_txt}
     rec_debug = {
         "query": q,
-        "pos": [{"pid": int(p), "rank": rank[p], "grade": grades[p]} for p in pos_pids],
+        "pos": [{"pid": int(p), "rank": rank[p], "grade": grades.get(p)} for p in pos_pids],
         "neg": [{"pid": int(p), "rank": rank.get(p, -1),
-                 "grade": grades.get(p, NEG_GRADE),
-                 "random_filled": rank.get(p) is None} for p in neg_pids],
-        "random_filled": n_random > 0,
-        "n_random": n_random,
+                 "grade": grades.get(p),                        # None → нуль по низкому рангу (добор)
+                 "deep_filled": p in deep_set and grades.get(p) is None}
+                for p in neg_pids],
+        "n_hard": n_hard, "n_deep": n_deep,
     }
     return rec_train, rec_debug
 
@@ -314,14 +346,23 @@ def main():
             for rk, g, p in pairs:
                 log.info("   ранг=%2d  оценка=%d  pid=%d", rk, g, p)
 
-        rec_train, rec_debug = assemble(q, cand, rank, grades, ctx, rng)
+        # ленивый источник добора: хвост candgen (rank>RETRIEVE_K), on-distribution.
+        # assemble вызовет его ТОЛЬКО при нехватке hard-негативов → ретрив не тратится зря.
+        cand_set = set(cand)
+        deep_src = lambda q=q, cand_set=cand_set: [
+            p for p in R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=DEEP_NEG_K) if p not in cand_set]
+
+        rec_train, rec_debug = assemble(q, cand, rank, grades, ctx, rng, deep_src)
         if rec_train is None:
-            stats["skipped_no_pos"] += 1
+            # либо нет позитива, либо не набрали N_NEG on-distribution негативов
+            stats["skipped_no_pos_or_neg"] += 1
             continue
         train_recs.append(rec_train)
         debug_recs.append(rec_debug)
         stats["written"] += 1
-        stats["random_filled_recs"] += int(rec_debug["random_filled"])
+        stats["neg_hard"] += rec_debug["n_hard"]      # негативы из разметки судьи (g≤1)
+        stats["neg_deep"] += rec_debug["n_deep"]      # добор низкоранговых нулей (БЕЗ оценки судьи)
+        stats["deep_filled_recs"] += int(rec_debug["n_deep"] > 0)
         if qi % 25 == 0:
             log.info("  %d/%d запросов | примеров: %d", qi, len(queries), stats["written"])
 
@@ -335,11 +376,19 @@ def main():
 
     log.info("─" * 60)
     log.info("Примеров записано: %d → %s", stats["written"], args.out)
-    log.info("Пропущено (нет pos с оценкой %d): %d", POS_GRADE, stats["skipped_no_pos"])
+    log.info("Пропущено (нет pos ИЛИ < %d on-distribution негативов): %d",
+             N_NEG, stats["skipped_no_pos_or_neg"])
     log.info("Пустой пул ретривера: %d", stats["empty_pool"])
     if stats["written"]:
-        log.info("Записей с random-добором негативов: %d (%.1f%%)",
-                 stats["random_filled_recs"], 100 * stats["random_filled_recs"] / stats["written"])
+        tot_neg = stats["neg_hard"] + stats["neg_deep"]
+        log.info("Записей с добором низкоранговых нулей: %d/%d (%.1f%%)",
+                 stats["deep_filled_recs"], stats["written"],
+                 100 * stats["deep_filled_recs"] / stats["written"])
+        log.info("Негативов всего: %d | из разметки судьи (g≤%d): %d (%.1f%%) | "
+                 "добором низкоранговых candgen-нулей БЕЗ оценки судьи: %d (%.1f%%)",
+                 tot_neg, NEG_GRADE_MAX,
+                 stats["neg_hard"], 100 * stats["neg_hard"] / max(tot_neg, 1),
+                 stats["neg_deep"], 100 * stats["neg_deep"] / max(tot_neg, 1))
     log.info("Debug: %s | кэш судьи: %s (пушить наружу!)", args.out_debug, cache_path)
 
 
