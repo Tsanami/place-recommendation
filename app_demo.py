@@ -73,7 +73,11 @@ def boot():
     log.info("Гружу контекст (jina + FAISS + BM25)...")
     CTX = load_context(CONFIG)
     DOC_FN = make_doc_fn(CTX.meta_by_pid)
-    log.info("Контекст готов: %d мест.", len(CTX.meta_by_pid))
+    dev = getattr(CTX, "device", "?")
+    log.info("Контекст готов: %d мест | device=%s.", len(CTX.meta_by_pid), dev)
+    if str(dev) != "cuda":
+        log.warning("device=%s (не cuda!) — запросы будут медленными, риск 504 на share-ссылке. "
+                    "На Colab: Runtime → Change runtime type → GPU.", dev)
 
 
 def get_reranker(hf_id):
@@ -175,6 +179,12 @@ def run_cascade(query, reranker_label, pool_size, top_n):
 
     # ── реранкер ──
     hf_id = RERANKERS_UI[reranker_label]
+    if hf_id not in _RERANKERS:
+        try:
+            import gradio as gr
+            gr.Info(f"Первая загрузка реранкера «{reranker_label}» с HF (~1-2 мин)…")
+        except Exception:
+            pass
     _, _, scorer = get_reranker(hf_id)
     docs = [DOC_FN(pid) for pid in pool]
     scores = scorer(query, docs)
@@ -239,8 +249,16 @@ def main():
     ap.add_argument("--port", type=int, default=7860)
     args = ap.parse_args()
     boot()                                   # прогреть модели до старта UI
-    get_reranker(RERANKERS_UI[list(RERANKERS_UI)[0]])
-    build_ui().launch(share=not args.no_share, server_port=args.port)
+    for label in RERANKERS_UI:               # прегрузить ВСЕ реранкеры → смена в дропдауне без 504
+        try:
+            get_reranker(RERANKERS_UI[label])
+        except Exception as e:
+            log.warning("Не удалось прегрузить %s: %s (загрузится лениво при выборе)", label, e)
+    demo = build_ui()
+    # queue() ОБЯЗАТЕЛЕН: без него долгий запрос упирается в ~60с таймаут шлюза .gradio.live → 504.
+    # Очередь держит соединение по websocket, шлюз не рвёт.
+    demo.queue(max_size=32, default_concurrency_limit=2)
+    demo.launch(share=not args.no_share, server_port=args.port, show_error=True)
 
 
 if __name__ == "__main__":
