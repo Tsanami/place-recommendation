@@ -97,10 +97,16 @@ def main():
                               cfg={"doc_max_chars": args.doc_max_chars})
         log.warning("Без --with-retriever: добор нулями НЕДОСТУПЕН → запросы без N_NEG негативов дропнутся")
     rng = random.Random(M01.SEED)
+    if args.with_retriever:
+        from src import retrieval as R    # импорт один раз, не в цикле
 
+    import time
+    t0 = time.time()
+    n_total = len(by_q)
+    n_retr = 0                            # сколько раз реально дёрнулся ретривер (добор)
     stats, missing = Counter(), 0
     train_recs, debug_recs = [], []
-    for q, items in by_q.items():
+    for qi, (q, items) in enumerate(by_q.items(), 1):
         items.sort()                                  # по рангу ретривера ↑
         cand = [pid for _, pid in items]
         rank = {pid: rk for rk, pid in items}
@@ -117,9 +123,11 @@ def main():
         # (assemble сам решает) → ~половина запросов ретрив не запускает.
         deep_src = None
         if args.with_retriever:
-            from src import retrieval as R
             cand_set = set(cand)
-            deep_src = lambda q=q, cand_set=cand_set: [
+            def deep_src(q=q, cand_set=cand_set):
+                nonlocal n_retr
+                n_retr += 1
+                return [
                 p for p in R.rank_for_query(ctx, q, mode=M01.RETRIEVE_MODE, k=args.deep_neg_k)
                 if p not in cand_set]
 
@@ -133,6 +141,12 @@ def main():
         stats["neg_hard"] += rec_debug["n_hard"]      # из разметки судьи (g≤1)
         stats["neg_deep"] += rec_debug["n_deep"]      # добор низкоранговых нулей (БЕЗ оценки судьи)
         stats["deep_filled_recs"] += int(rec_debug["n_deep"] > 0)
+
+        if qi % 200 == 0 or qi == n_total:
+            el = time.time() - t0
+            eta = el / qi * (n_total - qi)
+            log.info("  %d/%d запросов | ретрив вызван %d раз | записано %d | %.0fс, ETA %.0fс",
+                     qi, n_total, n_retr, stats["written"], el, eta)
 
     with open(args.out, "w", encoding="utf-8") as f:
         for r in train_recs:

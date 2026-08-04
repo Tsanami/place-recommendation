@@ -33,6 +33,69 @@ def dcg_graded(grades):
     return sum((2 ** g - 1) / math.log2(i + 2) for i, g in enumerate(grades))
 
 
+def _dcg_lin(gains):
+    return sum(g / math.log2(i + 2) for i, g in enumerate(gains))
+
+
+def eval_all(ranked_lists, grade_maps, rel_thr=2, ks=(1, 5, 10), big_k=100):
+    """Единая таблица метрик по gold-меткам 0-3.
+
+    graded (по оценкам 0-3, gain 2^g-1) — вторичное: судья надёжен на границе {0,1}|{2,3},
+      но шумит внутри 2↔3 (калибровка κ≈0.30) → graded nDCG не подтверждён.
+    бинарное (relevant = g≥rel_thr, дефолт 2 = надёжная граница судьи) — основное:
+      recall@k, success/hit@k, precision@k, mrr@10, map@10, БИНАРНЫЙ nDCG@k, recall@big_k (потолок).
+    Усреднение: graded — по всем Q с оценками; бинарное — по Qr (запросы с ≥1 релевантным).
+    Возвращает (metrics dict, Q, Qr, coverage_top10)."""
+    a = defaultdict(float)
+    Q = Qr = 0
+    cov_num = cov_den = 0
+    for ranked, gm in zip(ranked_lists, grade_maps):
+        if not gm:
+            continue
+        Q += 1
+        # --- graded nDCG@{5,10} ---
+        for k in (5, 10):
+            gains = [gm.get(p, 0) for p in ranked[:k]]
+            idcg = dcg_graded(sorted(gm.values(), reverse=True)[:k])
+            a[f"ndcg_graded@{k}"] += dcg_graded(gains) / idcg if idcg > 0 else 0.0
+        top10 = ranked[:10]
+        cov_num += sum(1 for p in top10 if p in gm); cov_den += len(top10)
+
+        # --- бинарное (relevant = g≥rel_thr) ---
+        rel = {p for p, g in gm.items() if g >= rel_thr}
+        Rn = len(rel)
+        if Rn == 0:
+            continue
+        Qr += 1
+        first = next((i for i, p in enumerate(ranked) if p in rel), None)
+        if first is not None and first < 10:
+            a["mrr@10"] += 1.0 / (first + 1)
+        for k in ks:
+            found = sum(1 for p in ranked[:k] if p in rel)
+            a[f"recall@{k}"] += found / Rn
+            a[f"success@{k}"] += 1.0 if found > 0 else 0.0
+        a[f"recall@{big_k}"] += sum(1 for p in ranked[:big_k] if p in rel) / Rn
+        for k in (5, 10):
+            a[f"precision@{k}"] += sum(1 for p in ranked[:k] if p in rel) / k
+            gains = [1 if p in rel else 0 for p in ranked[:k]]
+            idcg = _dcg_lin([1] * min(Rn, k))
+            a[f"ndcg_bin@{k}"] += _dcg_lin(gains) / idcg if idcg > 0 else 0.0
+        ap, hits = 0.0, 0                                   # MAP@10 (усечённый AP)
+        for i, p in enumerate(ranked[:10]):
+            if p in rel:
+                hits += 1
+                ap += hits / (i + 1)
+        a["map@10"] += ap / min(Rn, 10)
+
+    graded_keys = {f"ndcg_graded@{k}" for k in (5, 10)}
+    metrics = {}
+    for m, v in a.items():
+        denom = Q if m in graded_keys else Qr
+        metrics[m] = round(v / denom, 4) if denom else 0.0
+    coverage = round(cov_num / cov_den, 3) if cov_den else 0.0
+    return metrics, Q, Qr, coverage
+
+
 def eval_graded(ranked_lists, grade_maps, k=10):
     """graded nDCG@k по LLM-меткам 0-3. grade_maps[i] = {pid: grade} для запроса i.
     Возвращает (ndcg, покрытие) — доля мест из топ-k, у которых ЕСТЬ оценка судьи."""
@@ -136,17 +199,25 @@ def run_graded(args):
         ranked_lists.append(pool)
         grade_maps.append(grade_by_qid[qid])
 
-    ndcg, coverage, Q = eval_graded(ranked_lists, grade_maps, k=10)
+    m, Q, Qr, coverage = eval_all(ranked_lists, grade_maps, rel_thr=args.rel_threshold)
     tag = f"с реранкером {args.reranker}" if args.reranker else "только ретривер"
-    print(f"\n=== Gold (LLM 0-3, graded): {tag} ===")
-    print(f"  graded nDCG@10   {ndcg:.4f}")
-    print(f"  покрытие топ-10  {coverage:.1%}  (доля мест с оценкой судьи)")
-    print(f"  запросов         {Q}")
+    thr = args.rel_threshold
+    print(f"\n=== Gold (LLM 0-3): {tag} ===")
+    print(f"  запросов {Q} (с ≥1 релевантным g≥{thr}: {Qr}) | покрытие топ-10 {coverage:.1%}")
+    print(f"\n  ОСНОВНЫЕ (бинарно, relevant = g≥{thr} — надёжная граница судьи):")
+    print(f"    recall@1/5/10   {m.get('recall@1',0):.4f} / {m.get('recall@5',0):.4f} / {m.get('recall@10',0):.4f}")
+    print(f"    success@1/5/10  {m.get('success@1',0):.4f} / {m.get('success@5',0):.4f} / {m.get('success@10',0):.4f}")
+    print(f"    precision@5/10  {m.get('precision@5',0):.4f} / {m.get('precision@10',0):.4f}")
+    print(f"    mrr@10 / map@10 {m.get('mrr@10',0):.4f} / {m.get('map@10',0):.4f}")
+    print(f"    nDCG_bin@5/10   {m.get('ndcg_bin@5',0):.4f} / {m.get('ndcg_bin@10',0):.4f}")
+    print(f"    recall@100      {m.get('recall@100',0):.4f}   (потолок ретривера)")
+    print(f"\n  ВТОРИЧНОЕ (graded, судья шумит на 2↔3 — НЕ подтверждено):")
+    print(f"    nDCG_graded@5/10 {m.get('ndcg_graded@5',0):.4f} / {m.get('ndcg_graded@10',0):.4f}")
     if coverage < 0.9:
-        print("  [!] покрытие <90%: часть топа реранкера НЕ в gold-пуле (нет оценки → 0).")
-        print("      Для честного сравнения включи реранкер в пул (06) или суди объединение (08 --systems).")
-    json.dump({"reranker": args.reranker, "graded_ndcg@10": ndcg,
-               "coverage_top10": coverage, "n_queries": Q},
+        print("\n  [!] покрытие <90%: часть топа реранкера НЕ в gold-пуле (нет оценки → 0).")
+        print("      Включи реранкер в пул (06) и досуди (08), иначе метрики занижены.")
+    json.dump({"reranker": args.reranker, "rel_threshold": thr,
+               "metrics": m, "coverage_top10": coverage, "n_queries": Q, "n_queries_rel": Qr},
               open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     log.info("Сохранено: %s", args.out)
 
@@ -159,6 +230,9 @@ def main():
                     help="judge-кэш {q=qid,pid,g} от 08_llm_judge — graded путь (LLM-only)")
     ap.add_argument("--gold-queries", default=None, help="gold_queries.jsonl (qid→query) для graded пути")
     ap.add_argument("--reranker", default=None)
+    ap.add_argument("--rel-threshold", type=int, default=2,
+                    help="порог бинарной релевантности g≥N (дефолт 2 = надёжная граница судьи "
+                         "{0,1}|{2,3}; 1 — мягче, 3 — только сильные позитивы)")
     ap.add_argument("--out", default="gold_result.json")
     args = ap.parse_args()
 
