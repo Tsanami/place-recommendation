@@ -184,6 +184,11 @@ def main():
                          "отсечкой @10 в метрике, а не усечением пула")
     ap.add_argument("--no-rerank", action="store_true",
                     help="собрать пул без реранкер-режимов (не рекомендуется)")
+    ap.add_argument("--full-pool", action="store_true",
+                    help="СИСТЕМО-НЕЗАВИСИМЫЙ пул: дампнуть ВЕСЬ rank_for_query(all, k=pool_depth) — "
+                         "ровно то, что переупорядочивает любой реранкер. Разметить один раз → "
+                         "покрытие 100%% для ЛЮБОЙ арки навсегда (ретривер заморожен). Игнорит "
+                         "--per-source/--rerankers/--max-per-query.")
     args = ap.parse_args()
 
     queries = read_queries_with_strata(args.queries)
@@ -197,7 +202,7 @@ def main():
     retriever_sources = ["text", "bm25", "all"]
 
     rerankers, doc_fn, rerank_pool = {}, None, None
-    if not args.no_rerank:
+    if not args.no_rerank and not args.full_pool:          # full-pool не нужны реранкеры
         from rerank_stage3 import rerank_pool, make_doc_fn  # (query, pids, doc_fn, scorer) -> [pid]
         doc_fn = make_doc_fn(ctx.meta_by_pid)               # pid -> усечённый text_block
         spec = parse_rerankers(args.rerankers)
@@ -210,6 +215,24 @@ def main():
     n_pairs, n_raw = 0, 0      # n_raw — сколько кандидатов выдали источники ДО дедупа
     with open(args.out_pool, "w", encoding="utf-8") as fout:
         for i, q in enumerate(queries, 1):
+            # ── СИСТЕМО-НЕЗАВИСИМЫЙ ПУЛ: весь вход реранкера, один раз, покрывает все арки ──
+            if args.full_pool:
+                deep = R.rank_for_query(ctx, q["query"], mode="all", k=args.pool_depth)
+                if args.max_per_query:          # кап по RRF-рангу (deep уже отсортирован) — контроль стоимости
+                    deep = deep[:args.max_per_query]
+                seen = set()
+                for pid in deep:
+                    if pid in seen or pid not in ctx.meta_by_pid.index:
+                        continue
+                    seen.add(pid)
+                    fout.write(json.dumps({
+                        "qid": q["qid"], "pid": int(pid), "found_by": "all",
+                        "card": build_card(ctx.meta_by_pid.loc[pid]),
+                    }, ensure_ascii=False) + "\n")
+                    n_pairs += 1; n_raw += 1
+                if i % 10 == 0:
+                    log.info("  [full-pool] %d/%d запросов, пар: %d", i, len(queries), n_pairs)
+                continue
             # pool — словарь по pid ⇒ объединение источников ДЕДУПЛИЦИРУЕТСЯ автоматически:
             # одно место, найденное несколькими системами, остаётся ОДНОЙ записью,
             # а метки источников копятся в set (found_by="all+text+rr_glm").

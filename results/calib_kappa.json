@@ -1,6 +1,6 @@
 {
-  "date": "2026-08-03",
-  "git_commit": "c269e7c",
+  "date": "2026-08-19",
+  "git_commit": "a8bb565",
   "pool": "outputs_results/gold_pool_v3_new.jsonl",
   "seeds": {
     "boot": 42

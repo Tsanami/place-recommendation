@@ -74,8 +74,6 @@ data/*.json
 !data/calib_200.jsonl
 !data/calib_200_key.jsonl
 !data/human_labels.jsonl
-!results/
-!results/calib_kappa.json
 
 # === Результаты экспериментов и логов ===
 outputs_results/*
@@ -86,6 +84,7 @@ CLAUDE_CODE_TASKS.md
 CLAUDE_CODE_TASKS_hard_negatives.md
 README.md
 log.txt
+results/calib_kappa.json
 
 # === Научные статьи (PDF) ===
 # Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место

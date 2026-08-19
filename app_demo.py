@@ -38,14 +38,16 @@ CONFIG = "configs/pipeline.yaml"
 DEFAULT_POOL = 100          # глубина пула ретривера, подаваемого реранкеру (как в проде)
 DEFAULT_TOPN = 10
 
-# реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции
+# реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции.
+# Метки КОРОТКИЕ — иначе в узком дропдауне каретка налезает на текст (описание — в info).
 RERANKERS_UI = {
-    "v2-glm — LLM-негативы (лучший на gold)": "Tsanami/bge-reranker-msk-ft@v2-glm",
-    "frozen — база bge-reranker-v2-m3":        "BAAI/bge-reranker-v2-m3",
-    "v1 — старый ft":                           "Tsanami/bge-reranker-msk-ft@v1",
-    "v2-bm25gold — BM25+Gold негативы":         "Tsanami/bge-reranker-msk-ft@v2-bm25gold",
-    "v2-qwen — LLM-негативы (Qwen-72B)":        "Tsanami/bge-reranker-msk-ft@v2-qwen",
+    "v2-glm":       "Tsanami/bge-reranker-msk-ft@v2-glm",
+    "frozen":       "BAAI/bge-reranker-v2-m3",
+    "v1":           "Tsanami/bge-reranker-msk-ft@v1",
+    "v2-bm25gold":  "Tsanami/bge-reranker-msk-ft@v2-bm25gold",
+    "v2-qwen":      "Tsanami/bge-reranker-msk-ft@v2-qwen",
 }
+RERANKER_INFO = "v2-glm — лучший на gold · frozen — база · v1/v2-* — арки абляции негативов"
 
 EXAMPLES = [   # из gold (broad / narrow / corner) — показать разные типы запросов
     "уютная кофейня поработать с ноутбуком",
@@ -58,9 +60,11 @@ EXAMPLES = [   # из gold (broad / narrow / corner) — показать раз
 ]
 
 # ─────────────────────── ленивая загрузка ────────────────────────
+import threading
 CTX = None
 DOC_FN = None
-_RERANKERS = {}   # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
+_RERANKERS = {}          # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
+_RR_LOCK = threading.Lock()   # чтобы фон-догрев и запрос не грузили один реранкер дважды
 
 
 def boot():
@@ -81,12 +85,13 @@ def boot():
 
 
 def get_reranker(hf_id):
-    """Кэшированная загрузка реранкера по HF-id[@revision]."""
-    if hf_id not in _RERANKERS:
-        from rerank_stage3 import load_reranker, make_rerank_scorer
-        log.info("Гружу реранкер %s ...", hf_id)
-        tok, model = load_reranker(hf_id)
-        _RERANKERS[hf_id] = (tok, model, make_rerank_scorer(tok, model))
+    """Кэшированная загрузка реранкера по HF-id[@revision] (потокобезопасно)."""
+    with _RR_LOCK:
+        if hf_id not in _RERANKERS:
+            from rerank_stage3 import load_reranker, make_rerank_scorer
+            log.info("Гружу реранкер %s ...", hf_id)
+            tok, model = load_reranker(hf_id)
+            _RERANKERS[hf_id] = (tok, model, make_rerank_scorer(tok, model))
     return _RERANKERS[hf_id]
 
 
@@ -222,7 +227,11 @@ def run_cascade(query, reranker_label, pool_size, top_n):
 
 def build_ui():
     import gradio as gr
-    with gr.Blocks(title="Демо: рекомендация мест (retrieve→rerank)", theme=gr.themes.Soft()) as demo:
+    # правый отступ у дропдауна, чтобы каретка ▼ не налезала на текст выбранной модели
+    ui_css = ("[class*='dropdown'] input,[class*='dropdown'] .single-select,"
+              "[class*='dropdown'] .wrap-inner{padding-right:2.4rem !important;}")
+    with gr.Blocks(title="Демо: рекомендация мест (retrieve→rerank)",
+                   theme=gr.themes.Soft(), css=ui_css) as demo:
         gr.Markdown(
             "## 🗺️ Рекомендация мест Москвы — демо каскада\n"
             "Запрос на естественном языке → **ретривер** (jina-clip + BM25 + фото, слияние RRF) "
@@ -233,7 +242,8 @@ def build_ui():
                            scale=4, autofocus=True)
             btn = gr.Button("Искать", variant="primary", scale=1)
         with gr.Row():
-            rr = gr.Dropdown(list(RERANKERS_UI), value=list(RERANKERS_UI)[0], label="Реранкер", scale=2)
+            rr = gr.Dropdown(list(RERANKERS_UI), value=list(RERANKERS_UI)[0], label="Реранкер",
+                             info=RERANKER_INFO, scale=2)
             pool = gr.Slider(30, 200, DEFAULT_POOL, step=10, label="Глубина пула ретривера", scale=1)
             topn = gr.Slider(5, 20, DEFAULT_TOPN, step=1, label="Показать топ-N", scale=1)
         gr.Examples(EXAMPLES, inputs=q, label="Примеры (broad / narrow / corner)")
@@ -248,16 +258,23 @@ def main():
     ap.add_argument("--no-share", action="store_true", help="не поднимать публичную share-ссылку")
     ap.add_argument("--port", type=int, default=7860)
     args = ap.parse_args()
-    boot()                                   # прогреть модели до старта UI
-    for label in RERANKERS_UI:               # прегрузить ВСЕ реранкеры → смена в дропдауне без 504
-        try:
-            get_reranker(RERANKERS_UI[label])
-        except Exception as e:
-            log.warning("Не удалось прегрузить %s: %s (загрузится лениво при выборе)", label, e)
+    boot()                                            # контекст + дефолтный реранкер
+    default = RERANKERS_UI[list(RERANKERS_UI)[0]]
+    get_reranker(default)                             # ТОЛЬКО дефолт → ссылка поднимется быстро
+
+    def _warm():                                      # остальные догреваем в ФОНЕ, ссылка уже живёт
+        for label in list(RERANKERS_UI)[1:]:
+            try:
+                get_reranker(RERANKERS_UI[label])
+                log.info("Фон-догрев: %s готов", label)
+            except Exception as e:
+                log.warning("Фон-догрев %s не удался: %s (загрузится лениво)", label, e)
+    threading.Thread(target=_warm, daemon=True).start()
+
     demo = build_ui()
     # queue() ОБЯЗАТЕЛЕН: без него долгий запрос упирается в ~60с таймаут шлюза .gradio.live → 504.
-    # Очередь держит соединение по websocket, шлюз не рвёт.
     demo.queue(max_size=32, default_concurrency_limit=2)
+    log.info("Запускаю UI — дождись строки 'Running on public URL', ссылка живёт только пока жив процесс.")
     demo.launch(share=not args.no_share, server_port=args.port, show_error=True)
 
 

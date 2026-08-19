@@ -190,7 +190,10 @@ def run_graded(args):
     ranked_lists, grade_maps = [], []
     for qid in qids:
         query = qid2query[qid]
-        pool = R.rank_for_query(ctx, query, "all", k=pool_size)
+        # [:pool_size] ОБЯЗАТЕЛЕН: rank_for_query(all) возвращает union ~3×k, а прод
+        # (generate_candidates) реранкует ровно n_candidates=pool_size. Без среза eval
+        # реранкует ~300 (не прод-верно) и полный-пул на pool_size не даёт 100% покрытия.
+        pool = R.rank_for_query(ctx, query, "all", k=pool_size)[:pool_size]
         if reranker:
             tok, model = reranker
             docs = [R.doc_text(ctx, p) for p in pool]
@@ -257,7 +260,7 @@ def main():
 
     ranked_lists, rel_sets = [], []
     for q in queries:
-        pool = R.rank_for_query(ctx, q, "all", k=pool_size)
+        pool = R.rank_for_query(ctx, q, "all", k=pool_size)[:pool_size]   # прод-верно: реранкер видит ровно pool_size
         if reranker:
             tok, model = reranker
             docs = [R.doc_text(ctx, p) for p in pool]
