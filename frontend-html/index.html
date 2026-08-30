@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Рекомендация мест — каскад retrieve→rerank</title>
+  <!-- Tailwind через CDN: ноль сборки. Для прод-версии заменить на билд-плагин. -->
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen">
+  <div class="max-w-6xl mx-auto px-4 py-6">
+    <!-- Заголовок -->
+    <header class="mb-5">
+      <h1 class="text-2xl font-bold">🗺️ Рекомендация мест Москвы</h1>
+      <p class="text-sm opacity-70 mt-1">
+        Запрос → <b>ретривер</b> (jina-clip + BM25 + фото, слияние RRF) →
+        <b>реранкер</b> (bge cross-encoder). Слева топ ретривера, справа — как его переставил реранкер.
+      </p>
+    </header>
+
+    <!-- Настройка бэкенда (эфемерный Colab-URL) -->
+    <div class="mb-4 rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-wrap gap-2 items-center">
+      <span class="text-xs font-semibold opacity-70">Backend URL:</span>
+      <input id="api" type="text" placeholder="https://xxxx.trycloudflare.com"
+             class="flex-1 min-w-[240px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
+      <button id="apiBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-sm hover:bg-slate-700">Подключить</button>
+      <span id="apiStatus" class="text-xs opacity-70"></span>
+    </div>
+
+    <!-- Поиск -->
+    <div class="flex flex-wrap gap-2 items-center mb-3">
+      <input id="q" type="text" placeholder="напр. уютная кофейня поработать с ноутбуком" autofocus
+             class="flex-1 min-w-[260px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
+      <button id="go" class="px-5 py-2 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-500 disabled:opacity-50">Искать</button>
+    </div>
+    <div class="flex flex-wrap gap-3 items-center mb-2 text-sm">
+      <label class="flex items-center gap-1">Реранкер:
+        <select id="rr" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"></select>
+      </label>
+      <label class="flex items-center gap-1">пул
+        <input id="pool" type="number" value="100" min="20" max="200" step="10"
+               class="w-20 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
+      </label>
+      <label class="flex items-center gap-1">топ-N
+        <input id="topn" type="number" value="10" min="3" max="20"
+               class="w-16 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
+      </label>
+      <span id="rrInfo" class="opacity-60 text-xs"></span>
+    </div>
+
+    <!-- Примеры -->
+    <div id="examples" class="flex flex-wrap gap-2 mb-4 text-xs"></div>
+
+    <!-- Статус / результаты -->
+    <div id="msg" class="text-sm opacity-70 mb-3"></div>
+    <div id="results" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+  </div>
+
+  <script>
+    const EXAMPLES = [
+      "уютная кофейня поработать с ноутбуком",
+      "место с панорамным видом на ночной город",
+      "бар с живой музыкой и танцами",
+      "где крутят самую годную шавуху",
+      "догфрендли кофейня пускают с большой собакой",
+    ];
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    // ---- API URL: из ?api= или localStorage ----
+    function getApi() {
+      const p = new URLSearchParams(location.search).get("api");
+      return (p || localStorage.getItem("apiUrl") || "").replace(/\/+$/, "");
+    }
+    function setApi(url) {
+      url = (url || "").trim().replace(/\/+$/, "");
+      localStorage.setItem("apiUrl", url);
+      $("api").value = url;
+    }
+
+    async function checkHealth() {
+      const api = getApi();
+      if (!api) { $("apiStatus").textContent = "укажи URL бэкенда"; return false; }
+      try {
+        const r = await fetch(api + "/health");
+        const h = await r.json();
+        $("apiStatus").innerHTML = h.ok
+          ? `<span class="text-emerald-500">● готов</span> · ${h.n_places} мест · ${esc(h.device)}`
+          : `<span class="text-amber-500">● грузится…</span>`;
+        return h.ok;
+      } catch (e) {
+        $("apiStatus").innerHTML = `<span class="text-red-500">● недоступен</span>`;
+        return false;
+      }
+    }
+
+    async function loadRerankers() {
+      const api = getApi();
+      if (!api) return;
+      try {
+        const r = await fetch(api + "/rerankers");
+        const d = await r.json();
+        $("rr").innerHTML = d.rerankers.map((x) => `<option>${esc(x)}</option>`).join("");
+        if (d.default) $("rr").value = d.default;
+        $("rrInfo").textContent = d.info || "";
+      } catch (e) { /* тихо: покажется при поиске */ }
+    }
+
+    function card(item, reranked) {
+      const rating = item.rating != null
+        ? `★ ${item.rating}${item.reviews_count != null ? " · " + item.reviews_count + " отз." : ""}` : "";
+      const metro = item.metro ? " · " + esc(item.metro) : "";
+      const title = item.title
+        ? (item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="font-semibold hover:underline">${esc(item.title)}</a>`
+                    : `<span class="font-semibold">${esc(item.title)}</span>`)
+        : `<span class="opacity-50">pid ${item.pid} (нет метаданных)</span>`;
+      let badge = "";
+      if (reranked) {
+        const d = item.delta;
+        if (d > 0) badge = `<span class="text-emerald-500 font-semibold text-xs">↑ поднят с #${item.retriever_rank}</span>`;
+        else if (d < 0) badge = `<span class="text-red-500 text-xs">↓ с #${item.retriever_rank}</span>`;
+        else badge = `<span class="opacity-40 text-xs">= без сдвига</span>`;
+        badge += ` <span class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">score ${item.score.toFixed(2)}</span>`;
+      } else if (item.sources) {
+        const icon = { sem: "🧠 sem", bm25: "🔤 bm25", photo: "🖼 photo" };
+        badge = item.sources.map((s) => `<span class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">${icon[s] || s}</span>`).join(" ");
+      }
+      const hero = reranked && item.delta >= 5 ? "ring-2 ring-emerald-500/40" : "";
+      return `<div class="rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2 ${hero}">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${badge}
+        </div>
+        <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
+        <div class="text-xs opacity-70">${rating}${metro}</div>
+        <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
+      </div>`;
+    }
+
+    function column(title, items, reranked) {
+      return `<div><h3 class="text-sm font-semibold mb-2">${title}</h3>${items.map((x) => card(x, reranked)).join("")}</div>`;
+    }
+
+    async function search() {
+      const api = getApi();
+      const query = $("q").value.trim();
+      if (!api) { $("msg").textContent = "Сначала укажи Backend URL."; return; }
+      if (!query) { $("msg").textContent = "Введите запрос."; return; }
+      $("go").disabled = true;
+      $("msg").textContent = "Считаю каскад…";
+      $("results").innerHTML = "";
+      try {
+        const r = await fetch(api + "/search", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query, reranker: $("rr").value,
+            pool_size: +$("pool").value, top_n: +$("topn").value,
+          }),
+        });
+        const d = await r.json();
+        if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("go").disabled = false; return; }
+        $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`;
+        $("results").innerHTML =
+          column("1️⃣ Ретривер · RRF(jina+BM25+фото)", d.retriever, false) +
+          column("2️⃣ После реранкера · " + esc(d.reranker), d.reranked, true);
+      } catch (e) {
+        $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
+      } finally {
+        $("go").disabled = false;
+      }
+    }
+
+    // ---- инициализация ----
+    $("examples").innerHTML = EXAMPLES.map((e) =>
+      `<button class="ex px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:opacity-80">${esc(e)}</button>`).join("");
+    document.querySelectorAll(".ex").forEach((b) =>
+      b.addEventListener("click", () => { $("q").value = b.textContent; search(); }));
+    $("go").addEventListener("click", search);
+    $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+    $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); });
+
+    setApi(getApi());
+    checkHealth().then((ok) => { if (ok) loadRerankers(); });
+  </script>
+</body>
+</html>

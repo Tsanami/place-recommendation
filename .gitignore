@@ -59,6 +59,9 @@ data/*.csv
 data/*.json
 *.jsonl
 *.json
+# Исключение: конфиги фронтенда (иначе package.json теряется под *.json)
+!frontend-react/package.json
+!frontend-react/**/*.json
 
 # Исключение: НЕ игнорировать Python-скрипты внутри папки data/
 !data/*.py

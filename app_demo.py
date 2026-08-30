@@ -105,7 +105,7 @@ def _meta(pid):
 
 
 def _snippet(pid, n=180):
-    """Короткое описание из text_block (блок 'Описание:'), для карточки."""
+    """Короткое описание из text_block (блок 'Описание:'), СЫРОЙ текст (экранируем в HTML-рендере)."""
     r = _meta(pid)
     if r is None:
         return ""
@@ -114,7 +114,34 @@ def _snippet(pid, n=180):
     if marker in tb:
         tb = tb.split(marker, 1)[1]
     tb = " ".join(tb.split())
-    return html.escape(tb[:n]) + ("…" if len(tb) > n else "")
+    return tb[:n] + ("…" if len(tb) > n else "")
+
+
+def _card_dict(pid):
+    """Структурная карточка места (для JSON-API и как основа HTML). Всё JSON-сериализуемо."""
+    r = _meta(pid)
+    if r is None:
+        return {"pid": int(pid), "title": None}
+    rc = r.get("reviewsCount")
+    try:
+        rc = int(rc)
+    except (ValueError, TypeError):
+        rc = None
+    score = r.get("totalScore")
+    try:
+        score = round(float(score), 2)
+    except (ValueError, TypeError):
+        score = None
+    return {
+        "pid": int(pid),
+        "title": str(r.get("title", "") or ""),
+        "categories": str(r.get("categories", "") or ""),
+        "rating": score,
+        "reviews_count": rc,
+        "metro": str(r.get("metro", "") or "").split(";")[0].strip(),
+        "url": str(r.get("url", "") or ""),
+        "snippet": _snippet(pid),
+    }
 
 
 def _card_html(pid, pos, badge="", src_tags=""):
@@ -133,7 +160,7 @@ def _card_html(pid, pos, badge="", src_tags=""):
       <div class="row1"><span class="pos">#{pos}</span> <span class="title">{title_html}</span> {badge}</div>
       <div class="cats">{cats}</div>
       <div class="meta">{rating}{" · " + metro if metro else ""} {src_tags}</div>
-      <div class="snip">{_snippet(pid)}</div>
+      <div class="snip">{html.escape(_snippet(pid))}</div>
     </div>"""
 
 
@@ -158,65 +185,86 @@ CSS = """
 """
 
 
-def run_cascade(query, reranker_label, pool_size, top_n):
+def cascade_data(query, reranker_label, pool_size, top_n):
+    """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
+    Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
+    retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
+    delta, score, ...card}. delta>0 = реранкер поднял место с глубины (главный смысл каскада)."""
     boot()
     from src import retrieval as R
     query = (query or "").strip()
     if not query:
-        return CSS + "<p>Введите запрос.</p>"
+        return {"error": "empty_query"}
     pool_size, top_n = int(pool_size), int(top_n)
+    if reranker_label not in RERANKERS_UI:
+        return {"error": f"unknown_reranker: {reranker_label}"}
 
-    # ── ретривер (RRF) + провенанс по источникам ──
+    # прод-верно: реранкер видит ровно pool_size (rank_for_query(all) даёт union ~3×k)
     pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
     if not pool:
-        return CSS + "<p>Ретривер ничего не вернул по этому запросу.</p>"
-    retr_rank = {pid: i for i, pid in enumerate(pool)}      # 0-based
+        return {"error": "empty_pool"}
+    retr_rank = {pid: i for i, pid in enumerate(pool)}
     sem = set(R.semantic_search(CTX, query, pool_size))
     bm  = set(R.fulltext_search(CTX, query, pool_size))
     ph  = set(R.photo_search(CTX, query, pool_size))
 
-    def tags(pid):
-        t = []
-        if pid in sem: t.append('<span class="tag">🧠 sem</span>')
-        if pid in bm:  t.append('<span class="tag">🔤 bm25</span>')
-        if pid in ph:  t.append('<span class="tag">🖼 photo</span>')
-        return "".join(t)
+    def srcs(pid):
+        return ([s for s, grp in (("sem", sem), ("bm25", bm), ("photo", ph)) if pid in grp])
 
-    # ── реранкер ──
-    hf_id = RERANKERS_UI[reranker_label]
-    if hf_id not in _RERANKERS:
+    _, _, scorer = get_reranker(RERANKERS_UI[reranker_label])
+    scores = scorer(query, [DOC_FN(pid) for pid in pool])
+    order = np.argsort(-scores)
+
+    retriever = [dict(_card_dict(pid), rank=i + 1, sources=srcs(pid))
+                 for i, pid in enumerate(pool[:top_n])]
+    reranked = []
+    for i, idx in enumerate(order[:top_n]):
+        pid = pool[idx]
+        reranked.append(dict(_card_dict(pid), rank=i + 1,
+                             retriever_rank=retr_rank[pid] + 1,
+                             delta=retr_rank[pid] - i, score=round(float(scores[idx]), 4)))
+    return {"query": query, "reranker": reranker_label, "pool_size": pool_size,
+            "retriever": retriever, "reranked": reranked}
+
+
+def run_cascade(query, reranker_label, pool_size, top_n):
+    """Gradio-обёртка: рендерит HTML из cascade_data()."""
+    hf_id = RERANKERS_UI.get(reranker_label)
+    if hf_id and hf_id not in _RERANKERS:
         try:
             import gradio as gr
             gr.Info(f"Первая загрузка реранкера «{reranker_label}» с HF (~1-2 мин)…")
         except Exception:
             pass
-    _, _, scorer = get_reranker(hf_id)
-    docs = [DOC_FN(pid) for pid in pool]
-    scores = scorer(query, docs)
-    order = np.argsort(-scores)
-    reranked = [(pool[i], float(scores[i])) for i in order]
+    d = cascade_data(query, reranker_label, pool_size, top_n)
+    if "error" in d:
+        msg = {"empty_query": "Введите запрос.", "empty_pool": "Ретривер ничего не вернул."}.get(
+            d["error"], d["error"])
+        return CSS + f"<p>{html.escape(msg)}</p>"
 
-    # ── HTML: две колонки ──
-    left = "".join(_card_html(pid, i + 1, src_tags=tags(pid))
-                   for i, pid in enumerate(pool[:top_n]))
+    def tags(sources):
+        icon = {"sem": "🧠 sem", "bm25": "🔤 bm25", "photo": "🖼 photo"}
+        return "".join(f'<span class="tag">{icon[s]}</span>' for s in sources)
+
+    left = "".join(_card_html(c["pid"], c["rank"], src_tags=tags(c["sources"]))
+                   for c in d["retriever"])
     right = ""
-    for i, (pid, sc) in enumerate(reranked[:top_n]):
-        was = retr_rank[pid]                 # позиция у ретривера (0-based)
-        delta = was - i
+    for c in d["reranked"]:
+        delta = c["delta"]
         if delta > 0:
-            badge = f'<span class="up">↑ поднят с #{was + 1}</span>'
+            badge = f'<span class="up">↑ поднят с #{c["retriever_rank"]}</span>'
         elif delta < 0:
-            badge = f'<span class="down">↓ с #{was + 1}</span>'
+            badge = f'<span class="down">↓ с #{c["retriever_rank"]}</span>'
         else:
             badge = '<span class="same">= без сдвига</span>'
-        badge += f' <span class="tag">score {sc:.2f}</span>'
+        badge += f' <span class="tag">score {c["score"]:.2f}</span>'
         hero = ' hero' if delta >= 5 else ''
-        card = _card_html(pid, i + 1, badge=badge)
-        right += card.replace('class="card"', f'class="card{hero}"', 1)
+        right += _card_html(c["pid"], c["rank"], badge=badge).replace(
+            'class="card"', f'class="card{hero}"', 1)
 
     return CSS + f"""
     <div class="wrap">
-      <div class="col"><h3>1️⃣ Ретривер · RRF(jina+BM25+фото) · пул {pool_size}</h3>{left}</div>
+      <div class="col"><h3>1️⃣ Ретривер · RRF(jina+BM25+фото) · пул {d['pool_size']}</h3>{left}</div>
       <div class="col"><h3>2️⃣ После реранкера · {html.escape(reranker_label)}</h3>{right}</div>
     </div>
     <p style="font-size:12px;opacity:.6;margin-top:10px">

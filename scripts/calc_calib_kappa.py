@@ -119,18 +119,53 @@ def git_commit():
         return "unknown"
 
 
-def kappa_block(records, n_boot, seed):
-    """records: list (qid, judge, human). Возвращает dict с κ, n, CI."""
+def binary_kappa(j, h, thr):
+    """Плоская κ Коэна на бинаризации relevant = g≥thr (это решение и гоняет наш eval:
+    recall/MAP/precision при rel-threshold). Возвращает (κ, точность). ВАЖНО: при
+    перекошенном пуле κ занижается эффектом распространённости → смотреть и точность."""
+    a = (np.asarray(j) >= thr).astype(int)
+    b = (np.asarray(h) >= thr).astype(int)
+    if len(a) == 0:
+        return None, None
+    po = float(np.mean(a == b))
+    pa, pb = a.mean(), b.mean()
+    pe = pa * pb + (1 - pa) * (1 - pb)
+    kappa = (po - pe) / (1 - pe) if pe < 1 else float("nan")
+    return round(float(kappa), 4), round(po, 4)
+
+
+def _corr(j, h):
+    """Ранговые/линейная корреляции. Дополняют κ: корр≈κ → шум (не сдвиг);
+    корр≫κ → систематический сдвиг при сохранённом порядке. NaN при вырождении."""
+    out = {"pearson": None, "spearman": None, "kendall_tau_b": None}
+    try:
+        from scipy.stats import pearsonr, spearmanr, kendalltau
+        a, b = np.array(j), np.array(h)
+        if len(a) >= 3 and a.std() > 0 and b.std() > 0:
+            out["pearson"] = round(float(pearsonr(a, b)[0]), 4)
+            out["spearman"] = round(float(spearmanr(a, b)[0]), 4)
+            out["kendall_tau_b"] = round(float(kendalltau(a, b)[0]), 4)
+    except Exception:
+        pass
+    return out
+
+
+def kappa_block(records, n_boot, seed, bin_thr=2):
+    """records: list (qid, judge, human). Возвращает dict с κ (graded+бинарная), корреляциями, n, CI."""
     if not records:
         return {"n": 0, "kappa": None, "ci95": None, "n_queries": 0}
     j = [r[1] for r in records]
     h = [r[2] for r in records]
     lo, hi, used, degen = bootstrap_ci_by_query(records, n_boot, seed)
+    bk, bacc = binary_kappa(j, h, bin_thr)
     return {"n": len(records),
             "n_queries": len({r[0] for r in records}),
             "kappa": round(float(quad_kappa(j, h)), 4),
+            "binary_kappa": bk, "binary_acc": bacc, "binary_threshold": bin_thr,
             "exact_agree": round(float(np.mean(np.array(j) == np.array(h))), 4),
             "within1": round(float(np.mean(np.abs(np.array(j) - np.array(h)) <= 1)), 4),
+            "mean_judge": round(float(np.mean(j)), 4), "mean_human": round(float(np.mean(h)), 4),
+            "corr": _corr(j, h),
             "ci95": [round(lo, 4), round(hi, 4)],
             "boot_used": used, "boot_degenerate_frac": round(degen, 3)}
 
@@ -193,6 +228,8 @@ def main():
     ap.add_argument("--out", default=OUT_JSON)
     ap.add_argument("--n-boot", type=int, default=N_BOOT)
     ap.add_argument("--boot-seed", type=int, default=BOOT_SEED)
+    ap.add_argument("--bin-threshold", type=int, default=2,
+                    help="порог бинаризации для бинарной κ (relevant=g≥N; 2 = как в eval)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
@@ -227,16 +264,16 @@ def main():
     a_recs, b_recs = recs(A_keys), recs(B_keys)
 
     blocks = {
-        "stratum_A_headline": kappa_block(a_recs, args.n_boot, args.boot_seed),
-        "stratum_B_boundary": kappa_block(b_recs, args.n_boot, args.boot_seed),
-        "all_200": kappa_block(all_recs, args.n_boot, args.boot_seed),
+        "stratum_A_headline": kappa_block(a_recs, args.n_boot, args.boot_seed, args.bin_threshold),
+        "stratum_B_boundary": kappa_block(b_recs, args.n_boot, args.boot_seed, args.bin_threshold),
+        "all_200": kappa_block(all_recs, args.n_boot, args.boot_seed, args.bin_threshold),
     }
     # срез по стратам запросов
     by_qstrata = {}
     for qs in ("broad", "narrow", "corner"):
         rr = [r for r in all_recs if qstrata.get(r[0]) == qs]
         if rr:
-            by_qstrata[qs] = kappa_block(rr, args.n_boot, args.boot_seed)
+            by_qstrata[qs] = kappa_block(rr, args.n_boot, args.boot_seed, args.bin_threshold)
 
     # матрица спутывания (все размеченные) — человек × llama
     j_all = [r[1] for r in all_recs]
@@ -273,9 +310,14 @@ def main():
     def fmt(bl):
         if not bl or bl.get("kappa") is None:
             return "нет данных"
-        ci = bl["ci95"]
-        return (f"κ={bl['kappa']:.3f}  CI95 по запросам [{ci[0]:.3f}, {ci[1]:.3f}]  "
-                f"n={bl['n']} (запросов {bl['n_queries']}); точн={bl['exact_agree']:.0%}, ±1={bl['within1']:.0%}")
+        ci = bl["ci95"]; c = bl.get("corr", {})
+        sp = c.get("spearman")
+        corr = f" ρ={sp:.3f}" if sp is not None else ""
+        bk = bl.get("binary_kappa")
+        binp = (f" | bκ≥{bl['binary_threshold']}={bk:.3f}(acc{bl['binary_acc']:.0%})"
+                if bk is not None else "")
+        return (f"κ={bl['kappa']:.3f} CI[{ci[0]:.3f},{ci[1]:.3f}]{corr}{binp}  "
+                f"n={bl['n']}(q{bl['n_queries']}); точн={bl['exact_agree']:.0%},±1={bl['within1']:.0%}")
 
     print("\n" + "=" * 72)
     print("КАЛИБРОВКА: человек ↔ llama-70b (quadratic-weighted κ)")
