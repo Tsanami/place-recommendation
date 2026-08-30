@@ -107,6 +107,19 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True, with_model
     # ── Модель ──
     model = None
     if with_model:
+        # jina-clip remote-код при импорте тянет transformers...clip.clip_loss, убранный в новых
+        # версиях transformers → ImportError (одна из причин пина 4.44). Возвращаем символ: на
+        # ИНФЕРЕНСЕ он НЕ вызывается (только на обучении), тело неважно. Гард hasattr → на старом
+        # transformers не трогаем (там clip_loss настоящий). NB: не факт, что снимает ОТДЕЛЬНЫЙ
+        # meta-tensor crash 5.x — проверить end-to-end (encode_text/encode_image) до снятия пина.
+        import transformers.models.clip.modeling_clip as _mc
+        if not hasattr(_mc, "clip_loss"):
+            def _clip_loss(similarity):
+                lp_t = torch.diagonal(torch.nn.functional.log_softmax(similarity, dim=-1))
+                lp_i = torch.diagonal(torch.nn.functional.log_softmax(similarity, dim=0))
+                return -(lp_t + lp_i) / 2.0
+            _mc.clip_loss = _clip_loss
+            log.info("Шим transformers.clip_loss установлен (новый transformers без clip_loss)")
         model = AutoModel.from_pretrained(cfg["model_name"], trust_remote_code=True).to(device).eval()
         if device == "cuda":
             model = model.half()
