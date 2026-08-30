@@ -16,8 +16,9 @@ const initialApi = () => {
 function Card({ item, reranked }) {
   const rating = item.rating != null
     ? `★ ${item.rating}${item.reviews_count != null ? ` · ${item.reviews_count} отз.` : ''}` : ''
-  const icon = { sem: '🧠 sem', bm25: '🔤 bm25', photo: '🖼 photo' }
   const hero = reranked && item.delta >= 5 ? 'ring-2 ring-emerald-500/40' : ''
+  const geo = [item.address ? `📍 ${item.address}` : '', item.metro ? `Ⓜ ${item.metro}` : '']
+    .filter(Boolean).join(' · ')
   return (
     <div className={`rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2 ${hero}`}>
       <div className="flex items-center gap-2 flex-wrap">
@@ -27,19 +28,18 @@ function Card({ item, reranked }) {
               ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="font-semibold hover:underline">{item.title}</a>
               : <span className="font-semibold">{item.title}</span>)
           : <span className="opacity-50">pid {item.pid} (нет метаданных)</span>}
-        {reranked ? (
+        {reranked && (
           <>
             {item.delta > 0 && <span className="text-emerald-500 font-semibold text-xs">↑ поднят с #{item.retriever_rank}</span>}
             {item.delta < 0 && <span className="text-red-500 text-xs">↓ с #{item.retriever_rank}</span>}
             {item.delta === 0 && <span className="opacity-40 text-xs">= без сдвига</span>}
             <span className="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">score {item.score.toFixed(2)}</span>
           </>
-        ) : (item.sources || []).map((s) => (
-          <span key={s} className="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">{icon[s] || s}</span>
-        ))}
+        )}
       </div>
       <div className="text-xs opacity-60 mt-0.5">{item.categories}</div>
-      <div className="text-xs opacity-70">{rating}{item.metro ? ` · ${item.metro}` : ''}</div>
+      <div className="text-xs opacity-70">{rating}</div>
+      {geo && <div className="text-xs opacity-60">{geo}</div>}
       <div className="text-[13px] opacity-80 mt-1 leading-snug">{item.snippet}</div>
     </div>
   )
@@ -109,7 +109,12 @@ export default function App() {
       })
       const d = await r.json()
       if (d.error) { setMsg('Ошибка: ' + d.error); setData(null) }
-      else { setMsg(`Запрос: «${d.query}» · пул ${d.pool_size} · реранкер ${d.reranker}`); setData(d) }
+      else {
+        const t = d.timing_ms || {}
+        setMsg(`Запрос: «${d.query}» · пул ${d.pool_size} · реранкер ${d.reranker}`
+          + (t.total != null ? ` · ⏱ ${t.total} мс (ретрив ${t.retrieval} + реранк ${t.rerank})` : ''))
+        setData(d)
+      }
     } catch (e) {
       setMsg('Сеть/бэкенд недоступен: ' + e.message)
     } finally { setLoading(false) }

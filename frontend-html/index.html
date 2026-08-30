@@ -122,17 +122,17 @@
         else if (d < 0) badge = `<span class="text-red-500 text-xs">↓ с #${item.retriever_rank}</span>`;
         else badge = `<span class="opacity-40 text-xs">= без сдвига</span>`;
         badge += ` <span class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">score ${item.score.toFixed(2)}</span>`;
-      } else if (item.sources) {
-        const icon = { sem: "🧠 sem", bm25: "🔤 bm25", photo: "🖼 photo" };
-        badge = item.sources.map((s) => `<span class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">${icon[s] || s}</span>`).join(" ");
       }
+      const addr = item.address ? `📍 ${esc(item.address)}` : "";
+      const metroL = item.metro ? `${addr ? " · " : ""}Ⓜ ${esc(item.metro)}` : "";
       const hero = reranked && item.delta >= 5 ? "ring-2 ring-emerald-500/40" : "";
       return `<div class="rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2 ${hero}">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${badge}
         </div>
         <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
-        <div class="text-xs opacity-70">${rating}${metro}</div>
+        <div class="text-xs opacity-70">${rating}</div>
+        <div class="text-xs opacity-60">${addr}${metroL}</div>
         <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
       </div>`;
     }
@@ -159,7 +159,9 @@
         });
         const d = await r.json();
         if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("go").disabled = false; return; }
-        $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`;
+        const t = d.timing_ms || {};
+        $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`
+          + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>` : "");
         $("results").innerHTML =
           column("1️⃣ Ретривер · RRF(jina+BM25+фото)", d.retriever, false) +
           column("2️⃣ После реранкера · " + esc(d.reranker), d.reranked, true);

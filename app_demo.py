@@ -139,9 +139,18 @@ def _card_dict(pid):
         "rating": score,
         "reviews_count": rc,
         "metro": str(r.get("metro", "") or "").split(";")[0].strip(),
+        "address": str(r.get("address", "") or "").strip(),
         "url": str(r.get("url", "") or ""),
         "snippet": _snippet(pid),
     }
+
+
+def _title_key(pid):
+    """Ключ дедупа сетевых дублей (один текст/название, разные pid) → diversity в выдаче."""
+    r = _meta(pid)
+    if r is None:
+        return f"pid{pid}"
+    return " ".join(str(r.get("title", "")).lower().split()) or f"pid{pid}"
 
 
 def _card_html(pid, pos, badge="", src_tags=""):
@@ -185,11 +194,12 @@ CSS = """
 """
 
 
-def cascade_data(query, reranker_label, pool_size, top_n):
+def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
     delta, score, ...card}. delta>0 = реранкер поднял место с глубины (главный смысл каскада)."""
+    import time
     boot()
     from src import retrieval as R
     query = (query or "").strip()
@@ -199,7 +209,8 @@ def cascade_data(query, reranker_label, pool_size, top_n):
     if reranker_label not in RERANKERS_UI:
         return {"error": f"unknown_reranker: {reranker_label}"}
 
-    # прод-верно: реранкер видит ровно pool_size (rank_for_query(all) даёт union ~3×k)
+    # ── ретрив (замеряем латентность) ── прод-верно: [:pool_size] (rank_for_query(all) даёт ~3×k)
+    t0 = time.perf_counter()
     pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
     if not pool:
         return {"error": "empty_pool"}
@@ -207,23 +218,43 @@ def cascade_data(query, reranker_label, pool_size, top_n):
     sem = set(R.semantic_search(CTX, query, pool_size))
     bm  = set(R.fulltext_search(CTX, query, pool_size))
     ph  = set(R.photo_search(CTX, query, pool_size))
+    t1 = time.perf_counter()
 
     def srcs(pid):
-        return ([s for s, grp in (("sem", sem), ("bm25", bm), ("photo", ph)) if pid in grp])
+        return [s for s, grp in (("sem", sem), ("bm25", bm), ("photo", ph)) if pid in grp]
 
+    # ── реранк (замеряем латентность) ──
     _, _, scorer = get_reranker(RERANKERS_UI[reranker_label])
     scores = scorer(query, [DOC_FN(pid) for pid in pool])
-    order = np.argsort(-scores)
+    order = list(np.argsort(-scores))
+    t2 = time.perf_counter()
 
-    retriever = [dict(_card_dict(pid), rank=i + 1, sources=srcs(pid))
-                 for i, pid in enumerate(pool[:top_n])]
-    reranked = []
-    for i, idx in enumerate(order[:top_n]):
-        pid = pool[idx]
-        reranked.append(dict(_card_dict(pid), rank=i + 1,
-                             retriever_rank=retr_rank[pid] + 1,
-                             delta=retr_rank[pid] - i, score=round(float(scores[idx]), 4)))
+    rr_pos = {pool[idx]: p for p, idx in enumerate(order)}   # pid → позиция в ПОЛНОМ реранке (0-based)
+    score_by_pid = {pid: float(scores[i]) for i, pid in enumerate(pool)}
+
+    def collect(pids_in_order, extra):
+        """Дедуп сетевых дублей по названию (diversity), затем топ-N; rank — позиция в выдаче."""
+        out, seen = [], set()
+        for pid in pids_in_order:
+            k = _title_key(pid) if dedup else pid
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append(dict(_card_dict(pid), rank=len(out) + 1, **extra(pid)))
+            if len(out) >= top_n:
+                break
+        return out
+
+    retriever = collect(pool, lambda pid: {"sources": srcs(pid)})
+    reranked = collect((pool[idx] for idx in order),
+                       lambda pid: {"retriever_rank": retr_rank[pid] + 1,
+                                    "delta": retr_rank[pid] - rr_pos[pid],   # по ПОЛНЫМ позициям
+                                    "score": round(score_by_pid[pid], 2)})
+    timing_ms = {"retrieval": round((t1 - t0) * 1000),
+                 "rerank": round((t2 - t1) * 1000),
+                 "total": round((time.perf_counter() - t0) * 1000)}
     return {"query": query, "reranker": reranker_label, "pool_size": pool_size,
+            "dedup": bool(dedup), "timing_ms": timing_ms,
             "retriever": retriever, "reranked": reranked}
 
 
