@@ -61,8 +61,10 @@ EXAMPLES = [   # из gold (broad / narrow / corner) — показать раз
 
 # ─────────────────────── ленивая загрузка ────────────────────────
 import threading
+PHOTOS_CSV = "data/places_full_v4.csv"   # источник pid → фото (photo_1_url, get-altay, грузятся без Referer)
 CTX = None
 DOC_FN = None
+_PHOTOS = None           # pid -> URL первого фото (ленивая загрузка в boot)
 _RERANKERS = {}          # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
 _RR_LOCK = threading.Lock()   # чтобы фон-догрев и запрос не грузили один реранкер дважды
 
@@ -82,6 +84,25 @@ def boot():
     if str(dev) != "cuda":
         log.warning("device=%s (не cuda!) — запросы будут медленными, риск 504 на share-ссылке. "
                     "На Colab: Runtime → Change runtime type → GPU.", dev)
+    _load_photos()
+
+
+def _load_photos():
+    """pid → URL первого фото из PHOTOS_CSV (get-altay грузятся в <img> без Referer).
+    Мягко: нет файла → карточки просто без картинок."""
+    global _PHOTOS
+    if _PHOTOS is not None:
+        return
+    _PHOTOS = {}
+    try:
+        import pandas as pd
+        df = pd.read_csv(PHOTOS_CSV, usecols=["place_id", "photo_1_url"])
+        for pid, u in zip(df["place_id"], df["photo_1_url"]):
+            if isinstance(u, str) and u.startswith("http") and "get-vh" not in u:
+                _PHOTOS[int(pid)] = u
+        log.info("Фото-карта: %d мест из %s", len(_PHOTOS), PHOTOS_CSV)
+    except Exception as e:
+        log.warning("Фото не загружены (%s): %s — карточки без картинок", PHOTOS_CSV, e)
 
 
 def get_reranker(hf_id):
@@ -141,6 +162,7 @@ def _card_dict(pid):
         "metro": str(r.get("metro", "") or "").split(";")[0].strip(),
         "address": str(r.get("address", "") or "").strip(),
         "url": str(r.get("url", "") or ""),
+        "photo": (_PHOTOS or {}).get(int(pid), ""),
         "snippet": _snippet(pid),
     }
 

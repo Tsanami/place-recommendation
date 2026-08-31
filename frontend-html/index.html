@@ -53,7 +53,7 @@
 
     <!-- Статус / результаты -->
     <div id="msg" class="text-sm opacity-70 mb-3"></div>
-    <div id="results" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    <div id="results"></div>
   </div>
 
   <script>
@@ -107,38 +107,31 @@
       } catch (e) { /* тихо: покажется при поиске */ }
     }
 
-    function card(item, reranked) {
+    // Вариант B: продуктовая карточка (фото слева, инфо справа), без внутренностей каскада.
+    function card(item) {
       const rating = item.rating != null
         ? `★ ${item.rating}${item.reviews_count != null ? " · " + item.reviews_count + " отз." : ""}` : "";
-      const metro = item.metro ? " · " + esc(item.metro) : "";
       const title = item.title
         ? (item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="font-semibold hover:underline">${esc(item.title)}</a>`
                     : `<span class="font-semibold">${esc(item.title)}</span>`)
         : `<span class="opacity-50">pid ${item.pid} (нет метаданных)</span>`;
-      let badge = "";
-      if (reranked) {
-        const d = item.delta;
-        if (d > 0) badge = `<span class="text-emerald-500 font-semibold text-xs">↑ поднят с #${item.retriever_rank}</span>`;
-        else if (d < 0) badge = `<span class="text-red-500 text-xs">↓ с #${item.retriever_rank}</span>`;
-        else badge = `<span class="opacity-40 text-xs">= без сдвига</span>`;
-        badge += ` <span class="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">score ${item.score.toFixed(2)}</span>`;
-      }
       const addr = item.address ? `📍 ${esc(item.address)}` : "";
       const metroL = item.metro ? `${addr ? " · " : ""}Ⓜ ${esc(item.metro)}` : "";
-      const hero = reranked && item.delta >= 5 ? "ring-2 ring-emerald-500/40" : "";
-      return `<div class="rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2 ${hero}">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${badge}
+      const img = item.photo
+        ? `<img src="${esc(item.photo)}" alt="" loading="lazy" onerror="this.remove()"
+                class="w-28 h-28 object-cover rounded-lg shrink-0 bg-slate-200 dark:bg-slate-800">` : "";
+      return `<div class="flex gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2">
+        ${img}
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title}
+          </div>
+          <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
+          <div class="text-xs opacity-70">${rating}</div>
+          <div class="text-xs opacity-60">${addr}${metroL}</div>
+          <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
         </div>
-        <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
-        <div class="text-xs opacity-70">${rating}</div>
-        <div class="text-xs opacity-60">${addr}${metroL}</div>
-        <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
       </div>`;
-    }
-
-    function column(title, items, reranked) {
-      return `<div><h3 class="text-sm font-semibold mb-2">${title}</h3>${items.map((x) => card(x, reranked)).join("")}</div>`;
     }
 
     async function search() {
@@ -147,7 +140,7 @@
       if (!api) { $("msg").textContent = "Сначала укажи Backend URL."; return; }
       if (!query) { $("msg").textContent = "Введите запрос."; return; }
       $("go").disabled = true;
-      $("msg").textContent = "Считаю каскад…";
+      $("msg").textContent = "Ищу…";
       $("results").innerHTML = "";
       try {
         const r = await fetch(api + "/search", {
@@ -162,9 +155,7 @@
         const t = d.timing_ms || {};
         $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`
           + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>` : "");
-        $("results").innerHTML =
-          column("1️⃣ Ретривер · RRF(jina+BM25+фото)", d.retriever, false) +
-          column("2️⃣ После реранкера · " + esc(d.reranker), d.reranked, true);
+        $("results").innerHTML = d.reranked.map(card).join("");
       } catch (e) {
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
       } finally {

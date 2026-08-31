@@ -13,43 +13,33 @@ const initialApi = () => {
   return norm(p || localStorage.getItem('apiUrl') || '')
 }
 
-function Card({ item, reranked }) {
+// Вариант B: продуктовая карточка (фото слева, инфо справа), без внутренностей каскада.
+function Card({ item }) {
   const rating = item.rating != null
     ? `★ ${item.rating}${item.reviews_count != null ? ` · ${item.reviews_count} отз.` : ''}` : ''
-  const hero = reranked && item.delta >= 5 ? 'ring-2 ring-emerald-500/40' : ''
   const geo = [item.address ? `📍 ${item.address}` : '', item.metro ? `Ⓜ ${item.metro}` : '']
     .filter(Boolean).join(' · ')
   return (
-    <div className={`rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2 ${hero}`}>
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="opacity-40 tabular-nums">#{item.rank}</span>
-        {item.title
-          ? (item.url
-              ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="font-semibold hover:underline">{item.title}</a>
-              : <span className="font-semibold">{item.title}</span>)
-          : <span className="opacity-50">pid {item.pid} (нет метаданных)</span>}
-        {reranked && (
-          <>
-            {item.delta > 0 && <span className="text-emerald-500 font-semibold text-xs">↑ поднят с #{item.retriever_rank}</span>}
-            {item.delta < 0 && <span className="text-red-500 text-xs">↓ с #{item.retriever_rank}</span>}
-            {item.delta === 0 && <span className="opacity-40 text-xs">= без сдвига</span>}
-            <span className="text-[11px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 opacity-70">score {item.score.toFixed(2)}</span>
-          </>
-        )}
+    <div className="flex gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2">
+      {item.photo && (
+        <img src={item.photo} alt="" loading="lazy"
+             onError={(e) => { e.currentTarget.style.display = 'none' }}
+             className="w-28 h-28 object-cover rounded-lg shrink-0 bg-slate-200 dark:bg-slate-800" />
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="opacity-40 tabular-nums">#{item.rank}</span>
+          {item.title
+            ? (item.url
+                ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="font-semibold hover:underline">{item.title}</a>
+                : <span className="font-semibold">{item.title}</span>)
+            : <span className="opacity-50">pid {item.pid} (нет метаданных)</span>}
+        </div>
+        <div className="text-xs opacity-60 mt-0.5">{item.categories}</div>
+        <div className="text-xs opacity-70">{rating}</div>
+        {geo && <div className="text-xs opacity-60">{geo}</div>}
+        <div className="text-[13px] opacity-80 mt-1 leading-snug">{item.snippet}</div>
       </div>
-      <div className="text-xs opacity-60 mt-0.5">{item.categories}</div>
-      <div className="text-xs opacity-70">{rating}</div>
-      {geo && <div className="text-xs opacity-60">{geo}</div>}
-      <div className="text-[13px] opacity-80 mt-1 leading-snug">{item.snippet}</div>
-    </div>
-  )
-}
-
-function Column({ title, items, reranked }) {
-  return (
-    <div>
-      <h3 className="text-sm font-semibold mb-2">{title}</h3>
-      {items.map((it) => <Card key={it.pid} item={it} reranked={reranked} />)}
     </div>
   )
 }
@@ -177,12 +167,7 @@ export default function App() {
       </div>
 
       <div className="text-sm opacity-70 mb-3">{msg}</div>
-      {data && !data.error && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Column title="1️⃣ Ретривер · RRF(jina+BM25+фото)" items={data.retriever} reranked={false} />
-          <Column title={`2️⃣ После реранкера · ${data.reranker}`} items={data.reranked} reranked={true} />
-        </div>
-      )}
+      {data && !data.error && data.reranked.map((it) => <Card key={it.pid} item={it} />)}
     </div>
   )
 }
