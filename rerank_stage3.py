@@ -46,10 +46,16 @@ def load_reranker(name=DEFAULT_RERANKER):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     log.info("Загружаю реранкер %s%s на %s ...", name, f"@{rev}" if rev else "", device)
     tok = AutoTokenizer.from_pretrained(name, revision=rev)
-    model = AutoModelForSequenceClassification.from_pretrained(name, revision=rev).to(device).eval()
+    # SDPA-ядро внимания: то же качество (та же математика), быстрее на GPU (на T4 — memory-efficient
+    # kernel). Фолбэк на eager для старого transformers / моделей без sdpa.
+    try:
+        model = AutoModelForSequenceClassification.from_pretrained(
+            name, revision=rev, attn_implementation="sdpa").to(device).eval()
+    except (ValueError, TypeError, ImportError):
+        model = AutoModelForSequenceClassification.from_pretrained(name, revision=rev).to(device).eval()
     if device == "cuda":
         model = model.half()
-    log.info("Реранкер загружен.")
+    log.info("Реранкер загружен (attn=%s).", getattr(model.config, "_attn_implementation", "eager"))
     return tok, model
 
 

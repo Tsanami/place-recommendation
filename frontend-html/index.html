@@ -52,8 +52,25 @@
       <span id="rrInfo" class="opacity-60 text-xs"></span>
     </div>
 
-    <!-- Примеры -->
-    <div id="examples" class="flex flex-wrap gap-2 mb-4 text-xs"></div>
+    <!-- Онбординг: приветственный empty-state (прячется после первого поиска) -->
+    <div id="onboarding" class="rounded-2xl border border-slate-200 dark:border-slate-800 p-6 mb-4 text-center">
+      <div class="text-4xl">🗺️</div>
+      <h2 class="text-lg font-semibold mt-2">Опиши место словами — подберём подходящее</h2>
+      <p class="opacity-70 text-sm mt-1 max-w-xl mx-auto">
+        Поиск по местам Москвы на естественном языке (кафе, бары, парки, музеи) — по смыслу запроса,
+        а не по ключевым словам.
+      </p>
+      <div class="flex items-center justify-center gap-2 mt-4 text-xs opacity-80 flex-wrap">
+        <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">1 · опиши запрос</span>
+        <span class="opacity-50">→</span>
+        <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">2 · ретривер находит кандидатов</span>
+        <span class="opacity-50">→</span>
+        <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">3 · реранкер выбирает лучшие</span>
+      </div>
+      <p class="text-xs opacity-60 mt-5">Попробуй один из примеров:</p>
+      <div id="examples" class="flex flex-wrap gap-2 justify-center mt-2 text-xs"></div>
+      <div id="showcase" class="mt-6"></div>
+    </div>
 
     <!-- Статус / результаты -->
     <div id="msg" class="text-sm opacity-70 mb-3"></div>
@@ -61,12 +78,17 @@
   </div>
 
   <script>
-    const EXAMPLES = [
-      "уютная кофейня поработать с ноутбуком",
-      "место с панорамным видом на ночной город",
-      "бар с живой музыкой и танцами",
-      "где крутят самую годную шавуху",
-      "догфрендли кофейня пускают с большой собакой",
+    // Тематические подборки (онбординг): категории и сценарии из gold-запросов.
+    // Последняя — намеренно «трудная» (сленг/опечатки): показать, где качество проседает.
+    const COLLECTIONS = [
+      { t: "☕ Кофе и работа", c: "#d97706", q: ["тихая спешелти кофейня поработать с ноутом","вкусный матча латте на кокосовом молоке","минималистичная кофейня в скандинавском стиле","недорогой кофе с собой и сэндвич","коворкинги и пространства для работы"] },
+      { t: "🍽️ Где поесть", c: "#dc2626", q: ["где поесть стейки","грузинские рестораны","настоящая неаполитанская пицца из дровяной печи","где крутят самую годную шавуху","вегетарианская еда без мяса"] },
+      { t: "🍸 Вечер и компания", c: "#7c3aed", q: ["в бар с друзьями","камерный бар с авторскими коктейлями без вывески","бары с разливным пивом и настолками у метро","кальянные с настольными играми","где поиграть в настолки с незнакомой компанией"] },
+      { t: "❤️ Свидание и события", c: "#db2777", q: ["куда сходить с девушкой на свидание","ресторан для свидания с панорамным видом на ночной город","красивое место на годовщину с живой музыкой","где отметить день рождения с друзьями","где отметить корпоратив на 30 человек с красивым видом и играми"] },
+      { t: "🌳 На воздухе", c: "#16a34a", q: ["тихие набережные где можно посидеть с книгой","парки для прогулки с собакой","экотропы с красивым видом","места где пожарить шашлык на мангале пикник","аквапарки в москве"] },
+      { t: "🎨 Культура и досуг", c: "#2563eb", q: ["в какие музеи надо сходить","музей современного искусства с бесплатным входом","кинотеатры москва","компьютерные клубы","развлечения для туристов"] },
+      { t: "✨ Необычное / вайб", c: "#0891b2", q: ["догфрендли кофейня пускают с большой собакой","заведения с животными и котиками","кофейня с розовыми стенами и неоном","хипстерское кафе чисто пофоткаться","залипательное место с красивым интерьером"] },
+      { t: "🧪 Трудные (сленг/опечатки)", c: "#64748b", q: ["кофе с мерным молоком","матча на альтернативном молоке серф","ресторан с панарамным видам на центр","быстрый двойной чизбургер с картошкой","вайбовые места на ночь с друзьями"] },
     ];
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
@@ -164,6 +186,7 @@
         $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`
           + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "");
         $("results").innerHTML = d.reranked.map(card).join("");
+        $("onboarding").style.display = "none";   // онбординг показан только до первого поиска
       } catch (e) {
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
       } finally {
@@ -172,16 +195,56 @@
     }
 
     // ---- инициализация ----
-    $("examples").innerHTML = EXAMPLES.map((e) =>
-      `<button class="ex px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:opacity-80">${esc(e)}</button>`).join("");
-    document.querySelectorAll(".ex").forEach((b) =>
-      b.addEventListener("click", () => { $("q").value = b.textContent; search(); }));
+    $("examples").innerHTML = COLLECTIONS.map((c) => `
+      <div class="w-full mt-3">
+        <div class="text-xs font-semibold mb-1.5" style="color:${c.c}">${esc(c.t)}</div>
+        <div class="flex flex-wrap gap-2 justify-center">
+          ${c.q.map((q) => `<button class="ex px-2.5 py-1 rounded-full text-xs transition"
+             style="background:${c.c}14;border:1px solid ${c.c}33;color:${c.c}"
+             onmouseover="this.style.background='${c.c}26'" onmouseout="this.style.background='${c.c}14'"
+             >${esc(q)}</button>`).join("")}
+        </div>
+      </div>`).join("");
+    $("examples").addEventListener("click", (e) => {   // делегирование (кнопки динамические)
+      const b = e.target.closest(".ex");
+      if (b) { $("q").value = b.textContent; search(); }
+    });
     $("go").addEventListener("click", search);
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
     $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); });
 
+    // Готовые примеры выдачи (showcase.json) — статичны, работают ДО подключения бэкенда.
+    function showcaseCard(s) {
+      const badge = s.label === "good"
+        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">✓ хорошо</span>`
+        : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">⚠ спорно</span>`;
+      const items = (s.results || []).map((r) => `
+        <div class="flex gap-2 items-center">
+          ${r.photo ? `<img src="${esc(r.photo)}" alt="" loading="lazy" onerror="this.remove()" class="w-9 h-9 object-cover rounded shrink-0 bg-slate-200 dark:bg-slate-800">` : ""}
+          <div class="min-w-0">
+            <div class="truncate text-xs font-medium">${esc(r.title || "")}</div>
+            <div class="truncate text-[11px] opacity-60">${r.rating != null ? "★ " + r.rating + " · " : ""}${esc(r.categories || "")}</div>
+          </div>
+        </div>`).join("");
+      return `<div class="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+        <div class="flex items-center gap-2 mb-2 flex-wrap"><span class="text-xs font-semibold">«${esc(s.query)}»</span> ${badge}</div>
+        <div class="space-y-1.5">${items}</div>
+        ${s.note ? `<div class="text-[11px] opacity-50 mt-2">${esc(s.note)}</div>` : ""}
+      </div>`;
+    }
+    async function loadShowcase() {
+      try {
+        const data = await (await fetch("./showcase.json")).json();
+        if (!data || !data.length) return;
+        $("showcase").innerHTML =
+          `<div class="text-xs font-semibold opacity-70 mb-2 border-t border-slate-200 dark:border-slate-800 pt-4 text-center">Примеры выдачи — что находит система</div>
+           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-left">${data.map(showcaseCard).join("")}</div>`;
+      } catch (e) { /* нет файла — просто не показываем */ }
+    }
+
     setApi(getApi());
     checkHealth().then((ok) => { if (ok) loadRerankers(); });
+    loadShowcase();
   </script>
 </body>
 </html>

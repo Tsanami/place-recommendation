@@ -38,6 +38,9 @@ CONFIG = "configs/pipeline.yaml"
 DEFAULT_POOL = 50           # демо-дефолт: реранк 50 док (≈2× быстрее 100, топ-10 почти не меняется).
                             # NB: в eval (07) прод-глубина = 100; это только UI-скорость.
 DEFAULT_TOPN = 10
+RERANK_MAX_LEN = 512        # полный контекст (как в проде/eval). Можно снизить до 256 ради скорости,
+                            # но это режет качество — держим 512.
+DEMO_DOC_CHARS = 1500       # полный текст документа реранкеру (как в проде).
 
 # реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции.
 # Метки КОРОТКИЕ — иначе в узком дропдауне каретка налезает на текст (описание — в info).
@@ -72,15 +75,21 @@ _RR_LOCK = threading.Lock()   # чтобы фон-догрев и запрос �
 
 
 def boot():
-    """Однократная загрузка контекста (jina+FAISS+BM25) и doc_fn. Идемпотентно."""
+    """Однократная загрузка контекста (jina+FAISS+BM25) и doc_fn. Идемпотентно.
+    Само-восстановление после hot-reload: importlib.reload обнуляет модульные глобали
+    (DOC_FN, _PHOTOS), а модели дороги — CTX/реранкеры восстанавливают вручную, остальное чиним тут."""
     global CTX, DOC_FN
     if CTX is not None:
+        if DOC_FN is None:                       # сброшен reload'ом → пересобрать (дёшево, без моделей)
+            from rerank_stage3 import make_doc_fn
+            DOC_FN = make_doc_fn(CTX.meta_by_pid, max_chars=DEMO_DOC_CHARS)
+        _load_photos()                           # idempotent: перезагрузит карту, если reload её обнулил
         return
     from src.artifacts import load_context
     from rerank_stage3 import make_doc_fn
     log.info("Гружу контекст (jina + FAISS + BM25)...")
     CTX = load_context(CONFIG)
-    DOC_FN = make_doc_fn(CTX.meta_by_pid)
+    DOC_FN = make_doc_fn(CTX.meta_by_pid, max_chars=DEMO_DOC_CHARS)   # короче → быстрее реранк (демо)
     dev = getattr(CTX, "device", "?")
     log.info("Контекст готов: %d мест | device=%s.", len(CTX.meta_by_pid), dev)
     if str(dev) != "cuda":
@@ -122,7 +131,7 @@ def get_reranker(hf_id):
             from rerank_stage3 import load_reranker, make_rerank_scorer
             log.info("Гружу реранкер %s ...", hf_id)
             tok, model = load_reranker(hf_id)
-            scorer = make_rerank_scorer(tok, model)
+            scorer = make_rerank_scorer(tok, model, max_length=RERANK_MAX_LEN)  # 256 ток → быстрее
             try:
                 scorer("прогрев", ["прогрев"])   # первый forward = cudnn-автотюн/аллокация → делаем заранее
             except Exception:
@@ -365,7 +374,7 @@ def build_ui():
         gr.Markdown(
             "## 🗺️ Рекомендация мест Москвы — демо каскада\n"
             "Запрос на естественном языке → **ретривер** (jina-clip + BM25 + фото, слияние RRF) "
-            "→ **реранкер** (bge cross-encoder). Слева топ ретривера, справа — как его переставил реранкер."
+            "→ **реранкер** (bge cross-encoder)."
         )
         with gr.Row():
             q = gr.Textbox(label="Запрос", placeholder="напр. уютная кофейня поработать с ноутбуком",

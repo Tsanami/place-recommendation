@@ -1,12 +1,41 @@
 import { useEffect, useState, useCallback } from 'react'
 
-const EXAMPLES = [
-  'уютная кофейня поработать с ноутбуком',
-  'место с панорамным видом на ночной город',
-  'бар с живой музыкой и танцами',
-  'где крутят самую годную шавуху',
-  'догфрендли кофейня пускают с большой собакой',
+// Тематические подборки (онбординг): категории и сценарии из gold-запросов.
+// Последняя — намеренно «трудная» (сленг/опечатки): показать, где качество проседает.
+const COLLECTIONS = [
+  { t: '☕ Кофе и работа', c: '#d97706', q: ['тихая спешелти кофейня поработать с ноутом', 'вкусный матча латте на кокосовом молоке', 'минималистичная кофейня в скандинавском стиле', 'недорогой кофе с собой и сэндвич', 'коворкинги и пространства для работы'] },
+  { t: '🍽️ Где поесть', c: '#dc2626', q: ['где поесть стейки', 'грузинские рестораны', 'настоящая неаполитанская пицца из дровяной печи', 'где крутят самую годную шавуху', 'вегетарианская еда без мяса'] },
+  { t: '🍸 Вечер и компания', c: '#7c3aed', q: ['в бар с друзьями', 'камерный бар с авторскими коктейлями без вывески', 'бары с разливным пивом и настолками у метро', 'кальянные с настольными играми', 'где поиграть в настолки с незнакомой компанией'] },
+  { t: '❤️ Свидание и события', c: '#db2777', q: ['куда сходить с девушкой на свидание', 'ресторан для свидания с панорамным видом на ночной город', 'красивое место на годовщину с живой музыкой', 'где отметить день рождения с друзьями', 'где отметить корпоратив на 30 человек с красивым видом и играми'] },
+  { t: '🌳 На воздухе', c: '#16a34a', q: ['тихие набережные где можно посидеть с книгой', 'парки для прогулки с собакой', 'экотропы с красивым видом', 'места где пожарить шашлык на мангале пикник', 'аквапарки в москве'] },
+  { t: '🎨 Культура и досуг', c: '#2563eb', q: ['в какие музеи надо сходить', 'музей современного искусства с бесплатным входом', 'кинотеатры москва', 'компьютерные клубы', 'развлечения для туристов'] },
+  { t: '✨ Необычное / вайб', c: '#0891b2', q: ['догфрендли кофейня пускают с большой собакой', 'заведения с животными и котиками', 'кофейня с розовыми стенами и неоном', 'хипстерское кафе чисто пофоткаться', 'залипательное место с красивым интерьером'] },
+  { t: '🧪 Трудные (сленг/опечатки)', c: '#64748b', q: ['кофе с мерным молоком', 'матча на альтернативном молоке серф', 'ресторан с панарамным видам на центр', 'быстрый двойной чизбургер с картошкой', 'вайбовые места на ночь с друзьями'] },
 ]
+
+function ShowcaseCard({ s }) {
+  const badge = s.label === 'good'
+    ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">✓ хорошо</span>
+    : <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">⚠ спорно</span>
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-left">
+      <div className="flex items-center gap-2 mb-2 flex-wrap"><span className="text-xs font-semibold">«{s.query}»</span> {badge}</div>
+      <div className="space-y-1.5">
+        {(s.results || []).map((r, i) => (
+          <div key={i} className="flex gap-2 items-center">
+            {r.photo && <img src={r.photo} alt="" loading="lazy" onError={(e) => { e.currentTarget.remove() }}
+                             className="w-9 h-9 object-cover rounded shrink-0 bg-slate-200 dark:bg-slate-800" />}
+            <div className="min-w-0">
+              <div className="truncate text-xs font-medium">{r.title || ''}</div>
+              <div className="truncate text-[11px] opacity-60">{r.rating != null ? `★ ${r.rating} · ` : ''}{r.categories || ''}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      {s.note && <div className="text-[11px] opacity-50 mt-2">{s.note}</div>}
+    </div>
+  )
+}
 const norm = (u) => (u || '').trim().replace(/\/+$/, '')
 const initialApi = () => {
   const p = new URLSearchParams(location.search).get('api')
@@ -62,6 +91,11 @@ export default function App() {
   const [data, setData] = useState(null)
   const [msg, setMsg] = useState('')
   const [loading, setLoading] = useState(false)
+  const [showcase, setShowcase] = useState(null)
+
+  useEffect(() => {   // готовые примеры выдачи (статичны, до подключения бэкенда)
+    fetch('/showcase.json').then((r) => r.json()).then(setShowcase).catch(() => {})
+  }, [])
 
   const loadRerankers = useCallback(async (api) => {
     if (!api) return
@@ -165,12 +199,47 @@ export default function App() {
         <span className="opacity-60 text-xs">{rrInfo}</span>
       </div>
 
-      <div className="flex flex-wrap gap-2 mb-4 text-xs">
-        {EXAMPLES.map((e) => (
-          <button key={e} onClick={() => { setQuery(e); search(e) }}
-                  className="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 hover:opacity-80">{e}</button>
-        ))}
-      </div>
+      {/* Онбординг: приветственный empty-state (пока нет результатов) */}
+      {!data && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-6 mb-4 text-center">
+          <div className="text-4xl">🗺️</div>
+          <h2 className="text-lg font-semibold mt-2">Опиши место словами — подберём подходящее</h2>
+          <p className="opacity-70 text-sm mt-1 max-w-xl mx-auto">
+            Поиск по местам Москвы на естественном языке (кафе, бары, парки, музеи) — по смыслу запроса,
+            а не по ключевым словам.
+          </p>
+          <div className="flex items-center justify-center gap-2 mt-4 text-xs opacity-80 flex-wrap">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">1 · опиши запрос</span>
+            <span className="opacity-50">→</span>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">2 · ретривер находит кандидатов</span>
+            <span className="opacity-50">→</span>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">3 · реранкер выбирает лучшие</span>
+          </div>
+          <p className="text-xs opacity-60 mt-5">Тематические подборки — нажми на пример:</p>
+          <div className="text-xs mt-1">
+            {COLLECTIONS.map((c) => (
+              <div key={c.t} className="mt-3">
+                <div className="text-xs font-semibold mb-1.5" style={{ color: c.c }}>{c.t}</div>
+                <div className="flex flex-wrap gap-2 justify-center">
+                  {c.q.map((q) => (
+                    <button key={q} onClick={() => { setQuery(q); search(q) }}
+                            className="px-2.5 py-1 rounded-full text-xs transition"
+                            style={{ background: `${c.c}14`, border: `1px solid ${c.c}33`, color: c.c }}>{q}</button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          {showcase && showcase.length > 0 && (
+            <div className="mt-6">
+              <div className="text-xs font-semibold opacity-70 mb-2 border-t border-slate-200 dark:border-slate-800 pt-4">Примеры выдачи — что находит система</div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {showcase.map((s, i) => <ShowcaseCard key={i} s={s} />)}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="text-sm opacity-70 mb-3">{msg}</div>
       {data && !data.error && data.reranked.map((it) => <Card key={it.pid} item={it} />)}

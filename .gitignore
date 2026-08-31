@@ -64,6 +64,8 @@ data/*.json
 # Исключение: конфиги фронтенда (иначе package.json теряется под *.json)
 !frontend-react/package.json
 !frontend-react/**/*.json
+# showcase.json (предпосчитанные примеры выдачи для онбординга) — едет с фронтом
+!frontend-html/showcase.json
 
 # Исключение: НЕ игнорировать Python-скрипты внутри папки data/
 !data/*.py
