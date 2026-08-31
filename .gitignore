@@ -56,6 +56,8 @@ models-ft/
 results.csv
 data/apify_exports/
 data/*.csv
+# Исключение: компактная карта фото (~3МБ) — нужна демо-бэкенду на Colab, едет с репо
+!data/photo_map.csv
 data/*.json
 *.jsonl
 *.json

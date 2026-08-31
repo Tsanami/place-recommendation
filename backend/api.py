@@ -95,4 +95,10 @@ def rerankers():
 @app.post("/search")
 def search(req: SearchReq):
     label = req.reranker or list(demo.RERANKERS_UI)[0]
-    return demo.cascade_data(req.query, label, req.pool_size, req.top_n)
+    try:
+        return demo.cascade_data(req.query, label, req.pool_size, req.top_n)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()   # трейс в логи uvicorn
+        # вернуть JSON (200, с CORS) вместо голого 500 — иначе браузер видит «нет ACAP» и врёт про CORS
+        return {"error": f"server_error: {type(e).__name__}: {e}"}

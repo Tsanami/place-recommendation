@@ -62,7 +62,8 @@ EXAMPLES = [   # из gold (broad / narrow / corner) — показать раз
 
 # ─────────────────────── ленивая загрузка ────────────────────────
 import threading
-PHOTOS_CSV = "data/places_full_v4.csv"   # источник pid → фото (photo_1_url, get-altay, грузятся без Referer)
+PHOTOS_CSV = "data/photo_map.csv"        # компактная карта pid → 5 фото (~3МБ, едет с репо;
+                                         # собрана из places_full_v4.csv, который 132МБ и в git не идёт)
 CTX = None
 DOC_FN = None
 _PHOTOS = None           # pid -> URL первого фото (ленивая загрузка в boot)
@@ -121,7 +122,12 @@ def get_reranker(hf_id):
             from rerank_stage3 import load_reranker, make_rerank_scorer
             log.info("Гружу реранкер %s ...", hf_id)
             tok, model = load_reranker(hf_id)
-            _RERANKERS[hf_id] = (tok, model, make_rerank_scorer(tok, model))
+            scorer = make_rerank_scorer(tok, model)
+            try:
+                scorer("прогрев", ["прогрев"])   # первый forward = cudnn-автотюн/аллокация → делаем заранее
+            except Exception:
+                pass
+            _RERANKERS[hf_id] = (tok, model, scorer)
     return _RERANKERS[hf_id]
 
 
@@ -160,6 +166,8 @@ def _card_dict(pid):
     score = r.get("totalScore")
     try:
         score = round(float(score), 2)
+        if score != score:          # NaN (float(NaN) НЕ бросает) → иначе JSONResponse(allow_nan=False) даёт 500
+            score = None
     except (ValueError, TypeError):
         score = None
     return {
@@ -226,7 +234,7 @@ CSS = """
 """
 
 
-def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
+def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
@@ -253,9 +261,11 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
     if not pool:
         return {"error": "empty_pool"}
     retr_rank = {pid: i for i, pid in enumerate(pool)}
-    sem = set(R.semantic_search(CTX, query, pool_size))
-    bm  = set(R.fulltext_search(CTX, query, pool_size))
-    ph  = set(R.photo_search(CTX, query, pool_size))
+    sem = bm = ph = frozenset()
+    if with_sources:                       # 3 доп. поиска (для тегов источников) — вариант B их не показывает
+        sem = set(R.semantic_search(CTX, query, pool_size))
+        bm  = set(R.fulltext_search(CTX, query, pool_size))
+        ph  = set(R.photo_search(CTX, query, pool_size))
     t1 = time.perf_counter()
 
     def srcs(pid):
@@ -283,10 +293,13 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
         return out
 
     retriever = collect(pool, lambda pid: {"sources": srcs(pid)})
+    def _safe(x):                       # nan/inf → 0.0 (JSONResponse allow_nan=False иначе 500)
+        x = round(float(x), 2)
+        return x if x == x and abs(x) != float("inf") else 0.0
     reranked = collect((pool[idx] for idx in order),
                        lambda pid: {"retriever_rank": retr_rank[pid] + 1,
                                     "delta": retr_rank[pid] - rr_pos[pid],   # по ПОЛНЫМ позициям
-                                    "score": round(score_by_pid[pid], 2)})
+                                    "score": _safe(score_by_pid[pid])})
     timing_ms = {"retrieval": round((t1 - t0) * 1000),
                  "rerank": round((t2 - t1) * 1000),
                  "total": round((time.perf_counter() - t0) * 1000),
