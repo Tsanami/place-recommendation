@@ -35,7 +35,8 @@ log = logging.getLogger("demo")
 
 # ─────────────────────────── параметры ───────────────────────────
 CONFIG = "configs/pipeline.yaml"
-DEFAULT_POOL = 100          # глубина пула ретривера, подаваемого реранкеру (как в проде)
+DEFAULT_POOL = 50           # демо-дефолт: реранк 50 док (≈2× быстрее 100, топ-10 почти не меняется).
+                            # NB: в eval (07) прод-глубина = 100; это только UI-скорость.
 DEFAULT_TOPN = 10
 
 # реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции.
@@ -88,19 +89,27 @@ def boot():
 
 
 def _load_photos():
-    """pid → URL первого фото из PHOTOS_CSV (get-altay грузятся в <img> без Referer).
-    Мягко: нет файла → карточки просто без картинок."""
+    """pid → список URL фото (photo_1..5_url) из PHOTOS_CSV (get-altay грузятся в <img> без
+    Referer; get-vh = видео, пропускаем). Мягко: нет файла → карточки без картинок."""
     global _PHOTOS
     if _PHOTOS is not None:
         return
     _PHOTOS = {}
     try:
+        import re as _re
         import pandas as pd
-        df = pd.read_csv(PHOTOS_CSV, usecols=["place_id", "photo_1_url"])
-        for pid, u in zip(df["place_id"], df["photo_1_url"]):
-            if isinstance(u, str) and u.startswith("http") and "get-vh" not in u:
-                _PHOTOS[int(pid)] = u
-        log.info("Фото-карта: %d мест из %s", len(_PHOTOS), PHOTOS_CSV)
+        want = _re.compile(r"^(place_id|photo_[1-5]_url)$")
+        df = pd.read_csv(PHOTOS_CSV, usecols=lambda c: bool(want.match(c)))
+        cols = sorted(c for c in df.columns if c != "place_id")
+        for row in df[["place_id"] + cols].itertuples(index=False):
+            pid, urls = row[0], []
+            for u in row[1:]:
+                u = str(u)
+                if u.startswith("http") and "get-vh" not in u:
+                    urls.append(u)
+            if urls:
+                _PHOTOS[int(pid)] = urls
+        log.info("Фото-карта: %d мест (до 5 фото) из %s", len(_PHOTOS), PHOTOS_CSV)
     except Exception as e:
         log.warning("Фото не загружены (%s): %s — карточки без картинок", PHOTOS_CSV, e)
 
@@ -162,7 +171,8 @@ def _card_dict(pid):
         "metro": str(r.get("metro", "") or "").split(";")[0].strip(),
         "address": str(r.get("address", "") or "").strip(),
         "url": str(r.get("url", "") or ""),
-        "photo": (_PHOTOS or {}).get(int(pid), ""),
+        "photos": (_PHOTOS or {}).get(int(pid), []),          # список URL (карусель)
+        "photo": ((_PHOTOS or {}).get(int(pid)) or [""])[0],  # первое (обратная совместимость)
         "snippet": _snippet(pid),
     }
 
@@ -231,6 +241,12 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
     if reranker_label not in RERANKERS_UI:
         return {"error": f"unknown_reranker: {reranker_label}"}
 
+    # прогрев реранкера ВНЕ таймингов каскада: первый раз это скачивание ~2ГБ с HF (десятки секунд).
+    # Иначе загрузка попадала в «rerank» и давала спайки до 50с.
+    tL = time.perf_counter()
+    _, _, scorer = get_reranker(RERANKERS_UI[reranker_label])
+    load_ms = round((time.perf_counter() - tL) * 1000)
+
     # ── ретрив (замеряем латентность) ── прод-верно: [:pool_size] (rank_for_query(all) даёт ~3×k)
     t0 = time.perf_counter()
     pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
@@ -245,8 +261,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
     def srcs(pid):
         return [s for s, grp in (("sem", sem), ("bm25", bm), ("photo", ph)) if pid in grp]
 
-    # ── реранк (замеряем латентность) ──
-    _, _, scorer = get_reranker(RERANKERS_UI[reranker_label])
+    # ── реранк (замеряем латентность; модель уже прогрета выше) ──
     scores = scorer(query, [DOC_FN(pid) for pid in pool])
     order = list(np.argsort(-scores))
     t2 = time.perf_counter()
@@ -274,7 +289,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True):
                                     "score": round(score_by_pid[pid], 2)})
     timing_ms = {"retrieval": round((t1 - t0) * 1000),
                  "rerank": round((t2 - t1) * 1000),
-                 "total": round((time.perf_counter() - t0) * 1000)}
+                 "total": round((time.perf_counter() - t0) * 1000),
+                 "model_load": load_ms}   # >0 только при холодной арке (скачивание/загрузка)
     return {"query": query, "reranker": reranker_label, "pool_size": pool_size,
             "dedup": bool(dedup), "timing_ms": timing_ms,
             "retriever": retriever, "reranked": reranked}

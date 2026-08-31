@@ -6,6 +6,10 @@
     <title>Рекомендация мест — каскад</title>
     <!-- Tailwind через CDN: без postcss-конфига. Для прод — заменить на @tailwindcss/vite. -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      .hide-sb::-webkit-scrollbar { display: none; }
+      .hide-sb { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
     <div id="root"></div>

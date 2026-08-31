@@ -19,12 +19,17 @@ function Card({ item }) {
     ? `★ ${item.rating}${item.reviews_count != null ? ` · ${item.reviews_count} отз.` : ''}` : ''
   const geo = [item.address ? `📍 ${item.address}` : '', item.metro ? `Ⓜ ${item.metro}` : '']
     .filter(Boolean).join(' · ')
+  const photos = (item.photos && item.photos.length) ? item.photos : (item.photo ? [item.photo] : [])
   return (
     <div className="flex gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2">
-      {item.photo && (
-        <img src={item.photo} alt="" loading="lazy"
-             onError={(e) => { e.currentTarget.style.display = 'none' }}
-             className="w-28 h-28 object-cover rounded-lg shrink-0 bg-slate-200 dark:bg-slate-800" />
+      {photos.length > 0 && (
+        <div className="hide-sb flex gap-1 overflow-x-auto snap-x shrink-0 w-28 rounded-lg">
+          {photos.map((u, i) => (
+            <img key={i} src={u} alt="" loading="lazy"
+                 onError={(e) => { e.currentTarget.remove() }}
+                 className="w-28 h-28 object-cover rounded-lg snap-start shrink-0 bg-slate-200 dark:bg-slate-800" />
+          ))}
+        </div>
       )}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 flex-wrap">
@@ -101,8 +106,9 @@ export default function App() {
       if (d.error) { setMsg('Ошибка: ' + d.error); setData(null) }
       else {
         const t = d.timing_ms || {}
+        const load = t.model_load ? ` +прогрев ${(t.model_load / 1000).toFixed(1)}с` : ''
         setMsg(`Запрос: «${d.query}» · пул ${d.pool_size} · реранкер ${d.reranker}`
-          + (t.total != null ? ` · ⏱ ${t.total} мс (ретрив ${t.retrieval} + реранк ${t.rerank})` : ''))
+          + (t.total != null ? ` · ⏱ ${t.total} мс (ретрив ${t.retrieval} + реранк ${t.rerank})${load}` : ''))
         setData(d)
       }
     } catch (e) {

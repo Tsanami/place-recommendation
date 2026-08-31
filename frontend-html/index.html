@@ -6,6 +6,10 @@
   <title>Рекомендация мест — каскад retrieve→rerank</title>
   <!-- Tailwind через CDN: ноль сборки. Для прод-версии заменить на билд-плагин. -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .hide-sb::-webkit-scrollbar { display: none; }
+    .hide-sb { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen">
   <div class="max-w-6xl mx-auto px-4 py-6">
@@ -117,11 +121,14 @@
         : `<span class="opacity-50">pid ${item.pid} (нет метаданных)</span>`;
       const addr = item.address ? `📍 ${esc(item.address)}` : "";
       const metroL = item.metro ? `${addr ? " · " : ""}Ⓜ ${esc(item.metro)}` : "";
-      const img = item.photo
-        ? `<img src="${esc(item.photo)}" alt="" loading="lazy" onerror="this.remove()"
-                class="w-28 h-28 object-cover rounded-lg shrink-0 bg-slate-200 dark:bg-slate-800">` : "";
+      const photos = (item.photos && item.photos.length) ? item.photos : (item.photo ? [item.photo] : []);
+      const gallery = photos.length
+        ? `<div class="hide-sb flex gap-1 overflow-x-auto snap-x shrink-0 w-28 rounded-lg">
+             ${photos.map((u) => `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()"
+                 class="w-28 h-28 object-cover rounded-lg snap-start shrink-0 bg-slate-200 dark:bg-slate-800">`).join("")}
+           </div>` : "";
       return `<div class="flex gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2">
-        ${img}
+        ${gallery}
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
             <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title}
@@ -153,8 +160,9 @@
         const d = await r.json();
         if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("go").disabled = false; return; }
         const t = d.timing_ms || {};
+        const load = t.model_load ? ` <span class="text-amber-500">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
         $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`
-          + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>` : "");
+          + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "");
         $("results").innerHTML = d.reranked.map(card).join("");
       } catch (e) {
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
