@@ -33,9 +33,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 import app_demo as demo
+
+_FRONTEND = Path(__file__).resolve().parents[1] / "frontend-html"   # single-file UI отдаём с бэкенда
 
 
 def _preload_and_warm():
@@ -72,8 +75,20 @@ class SearchReq(BaseModel):
 
 
 @app.get("/")
-def root():
-    return {"service": "places retrieve→rerank", "endpoints": ["/health", "/rerankers", "/search"]}
+def index():
+    """UI с того же origin → одна ссылка (туннель) отдаёт и фронт, и API; CORS/Backend URL не нужны."""
+    f = _FRONTEND / "index.html"
+    if f.exists():
+        return FileResponse(str(f))
+    return JSONResponse({"service": "places retrieve→rerank",
+                         "note": "frontend-html/index.html не найден — есть только API",
+                         "endpoints": ["/health", "/rerankers", "/search"]})
+
+
+@app.get("/showcase.json")
+def showcase():
+    f = _FRONTEND / "showcase.json"
+    return FileResponse(str(f)) if f.exists() else JSONResponse([])
 
 
 @app.get("/health")

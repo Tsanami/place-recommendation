@@ -24,8 +24,8 @@
 
     <!-- Настройка бэкенда (эфемерный Colab-URL) -->
     <div class="mb-4 rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-wrap gap-2 items-center">
-      <span class="text-xs font-semibold opacity-70">Backend URL:</span>
-      <input id="api" type="text" placeholder="https://xxxx.trycloudflare.com"
+      <span class="text-xs font-semibold opacity-70">Backend URL <span class="font-normal opacity-60">(необязательно — если фронт открыт отдельно)</span>:</span>
+      <input id="api" type="text" placeholder="пусто = тот же сервер"
              class="flex-1 min-w-[240px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm" />
       <button id="apiBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-sm hover:bg-slate-700">Подключить</button>
       <span id="apiStatus" class="text-xs opacity-70"></span>
@@ -110,10 +110,13 @@
       return ` · 🧭 ${km < 1 ? Math.round(km * 1000) + " м" : km.toFixed(1) + " км"}`;
     }
 
-    // ---- API URL: из ?api= или localStorage ----
-    function getApi() {
-      const p = new URLSearchParams(location.search).get("api");
-      return (p || localStorage.getItem("apiUrl") || "").replace(/\/+$/, "");
+    // ---- API base ----
+    // Явный URL (?api= / localStorage) → он. Иначе: открыто по http(s) → "" = ТОТ ЖЕ origin
+    // (фронт отдаётся бэкендом = одна ссылка-туннель); file:// → null (нужен явный URL).
+    function apiBase() {
+      const explicit = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "").replace(/\/+$/, "");
+      if (explicit) return explicit;
+      return location.protocol.startsWith("http") ? "" : null;
     }
     function setApi(url) {
       url = (url || "").trim().replace(/\/+$/, "");
@@ -122,13 +125,14 @@
     }
 
     async function checkHealth() {
-      const api = getApi();
-      if (!api) { $("apiStatus").textContent = "укажи URL бэкенда"; return false; }
+      const api = apiBase();
+      if (api === null) { $("apiStatus").textContent = "открой по http(s) или укажи URL"; return false; }
       try {
         const r = await fetch(api + "/health");
         const h = await r.json();
+        const where = api === "" ? " (тот же сервер)" : "";
         $("apiStatus").innerHTML = h.ok
-          ? `<span class="text-emerald-500">● готов</span> · ${h.n_places} мест · ${esc(h.device)}`
+          ? `<span class="text-emerald-500">● готов${where}</span> · ${h.n_places} мест · ${esc(h.device)}`
           : `<span class="text-amber-500">● грузится…</span>`;
         return h.ok;
       } catch (e) {
@@ -138,8 +142,8 @@
     }
 
     async function loadRerankers() {
-      const api = getApi();
-      if (!api) return;
+      const api = apiBase();
+      if (api === null) return;
       try {
         const r = await fetch(api + "/rerankers");
         const d = await r.json();
@@ -180,9 +184,9 @@
     }
 
     async function search() {
-      const api = getApi();
+      const api = apiBase();
       const query = $("q").value.trim();
-      if (!api) { $("msg").textContent = "Сначала укажи Backend URL."; return; }
+      if (api === null) { $("msg").textContent = "Открой по http(s) или укажи Backend URL."; return; }
       if (!query) { $("msg").textContent = "Введите запрос."; return; }
       $("go").disabled = true;
       $("msg").textContent = "Ищу…";
@@ -270,7 +274,9 @@
       } catch (e) { /* нет файла — просто не показываем */ }
     }
 
-    setApi(getApi());
+    // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
+    const _exp = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "");
+    if (_exp) $("api").value = _exp;
     checkHealth().then((ok) => { if (ok) loadRerankers(); });
     loadShowcase();
   </script>
