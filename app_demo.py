@@ -67,9 +67,11 @@ EXAMPLES = [   # из gold (broad / narrow / corner) — показать раз
 import threading
 PHOTOS_CSV = "data/photo_map.csv"        # компактная карта pid → 5 фото (~3МБ, едет с репо;
                                          # собрана из places_full_v4.csv, который 132МБ и в git не идёт)
+GEO_CSV = "data/geo_map.csv"             # компактная карта pid → (lat,lng), ~0.2МБ, для расстояния
 CTX = None
 DOC_FN = None
-_PHOTOS = None           # pid -> URL первого фото (ленивая загрузка в boot)
+_PHOTOS = None           # pid -> список URL фото (ленивая загрузка в boot)
+_GEO = None              # pid -> (lat, lng)
 _RERANKERS = {}          # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
 _RR_LOCK = threading.Lock()   # чтобы фон-догрев и запрос не грузили один реранкер дважды
 
@@ -84,6 +86,7 @@ def boot():
             from rerank_stage3 import make_doc_fn
             DOC_FN = make_doc_fn(CTX.meta_by_pid, max_chars=DEMO_DOC_CHARS)
         _load_photos()                           # idempotent: перезагрузит карту, если reload её обнулил
+        _load_geo()
         return
     from src.artifacts import load_context
     from rerank_stage3 import make_doc_fn
@@ -96,6 +99,7 @@ def boot():
         log.warning("device=%s (не cuda!) — запросы будут медленными, риск 504 на share-ссылке. "
                     "На Colab: Runtime → Change runtime type → GPU.", dev)
     _load_photos()
+    _load_geo()
 
 
 def _load_photos():
@@ -122,6 +126,27 @@ def _load_photos():
         log.info("Фото-карта: %d мест (до 5 фото) из %s", len(_PHOTOS), PHOTOS_CSV)
     except Exception as e:
         log.warning("Фото не загружены (%s): %s — карточки без картинок", PHOTOS_CSV, e)
+
+
+def _load_geo():
+    """pid → (lat, lng) из GEO_CSV — для расстояния до пользователя. Мягко: нет файла → без гео."""
+    global _GEO
+    if _GEO is not None:
+        return
+    _GEO = {}
+    try:
+        import pandas as pd
+        df = pd.read_csv(GEO_CSV, usecols=["place_id", "lat", "lng"])
+        for pid, lat, lng in df.itertuples(index=False):
+            try:
+                lat, lng = float(lat), float(lng)
+            except (ValueError, TypeError):
+                continue
+            if lat == lat and lng == lng:            # не NaN
+                _GEO[int(pid)] = (round(lat, 6), round(lng, 6))
+        log.info("Гео-карта: %d мест из %s", len(_GEO), GEO_CSV)
+    except Exception as e:
+        log.warning("Гео не загружено (%s): %s — карточки без расстояния", GEO_CSV, e)
 
 
 def get_reranker(hf_id):
@@ -190,6 +215,8 @@ def _card_dict(pid):
         "url": str(r.get("url", "") or ""),
         "photos": (_PHOTOS or {}).get(int(pid), []),          # список URL (карусель)
         "photo": ((_PHOTOS or {}).get(int(pid)) or [""])[0],  # первое (обратная совместимость)
+        "lat": ((_GEO or {}).get(int(pid)) or (None, None))[0],   # для расстояния (фронт считает haversine)
+        "lng": ((_GEO or {}).get(int(pid)) or (None, None))[1],
         "snippet": _snippet(pid),
     }
 

@@ -18,7 +18,7 @@
       <h1 class="text-2xl font-bold">🗺️ Рекомендация мест Москвы</h1>
       <p class="text-sm opacity-70 mt-1">
         Запрос → <b>ретривер</b> (jina-clip + BM25 + фото, слияние RRF) →
-        <b>реранкер</b> (bge cross-encoder). Слева топ ретривера, справа — как его переставил реранкер.
+        <b>реранкер</b> (bge cross-encoder).
       </p>
     </header>
 
@@ -49,6 +49,7 @@
         <input id="topn" type="number" value="10" min="3" max="20"
                class="w-16 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
       </label>
+      <button id="geo" class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">📍 расстояние от меня</button>
       <span id="rrInfo" class="opacity-60 text-xs"></span>
     </div>
 
@@ -93,6 +94,21 @@
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    // ---- гео: координаты юзера остаются в браузере, расстояние считаем локально ----
+    let USER = null;   // {lat,lng} после разрешения геолокации
+    let LAST = null;   // последняя выдача (для пересчёта расстояний после включения гео)
+    function haversine(la1, lo1, la2, lo2) {
+      const R = 6371, d = Math.PI / 180;
+      const dLa = (la2 - la1) * d, dLo = (lo2 - lo1) * d;
+      const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * d) * Math.cos(la2 * d) * Math.sin(dLo / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(a));
+    }
+    function distLabel(item) {
+      if (!USER || item.lat == null || item.lng == null) return "";
+      const km = haversine(USER.lat, USER.lng, item.lat, item.lng);
+      return ` · 🧭 ${km < 1 ? Math.round(km * 1000) + " м" : km.toFixed(1) + " км"}`;
+    }
 
     // ---- API URL: из ?api= или localStorage ----
     function getApi() {
@@ -157,7 +173,7 @@
           </div>
           <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
           <div class="text-xs opacity-70">${rating}</div>
-          <div class="text-xs opacity-60">${addr}${metroL}</div>
+          <div class="text-xs opacity-60">${addr}${metroL}${distLabel(item)}</div>
           <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
         </div>
       </div>`;
@@ -185,7 +201,8 @@
         const load = t.model_load ? ` <span class="text-amber-500">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
         $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`
           + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "");
-        $("results").innerHTML = d.reranked.map(card).join("");
+        LAST = d.reranked;
+        $("results").innerHTML = LAST.map(card).join("");
         $("onboarding").style.display = "none";   // онбординг показан только до первого поиска
       } catch (e) {
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
@@ -212,6 +229,17 @@
     $("go").addEventListener("click", search);
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
     $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); });
+    $("geo").addEventListener("click", () => {
+      if (!navigator.geolocation) { $("geo").textContent = "📍 гео недоступно"; return; }
+      $("geo").textContent = "📍 определяю…";
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          USER = { lat: p.coords.latitude, lng: p.coords.longitude };
+          $("geo").textContent = "📍 расстояние: вкл";
+          if (LAST) $("results").innerHTML = LAST.map(card).join("");   // пересчитать с расстоянием
+        },
+        () => { $("geo").textContent = "📍 доступ отклонён"; });
+    });
 
     // Готовые примеры выдачи (showcase.json) — статичны, работают ДО подключения бэкенда.
     function showcaseCard(s) {
@@ -237,7 +265,7 @@
         const data = await (await fetch("./showcase.json")).json();
         if (!data || !data.length) return;
         $("showcase").innerHTML =
-          `<div class="text-xs font-semibold opacity-70 mb-2 border-t border-slate-200 dark:border-slate-800 pt-4 text-center">Примеры выдачи — что находит система</div>
+          `<div class="text-xs font-semibold opacity-70 mb-2 border-t border-slate-200 dark:border-slate-800 pt-4 text-center">Примеры выдачи</div>
            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-left">${data.map(showcaseCard).join("")}</div>`;
       } catch (e) { /* нет файла — просто не показываем */ }
     }

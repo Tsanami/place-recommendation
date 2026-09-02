@@ -1,0 +1,150 @@
+[
+ {
+  "query": "уютная кофейня поработать с ноутбуком",
+  "label": "good",
+  "note": "широкий запрос — уверенно находит",
+  "results": [
+   {
+    "title": "Coffee Way",
+    "rating": 5.0,
+    "reviews_count": 61,
+    "photo": "https://avatars.mds.yandex.net/get-altay/12548008/2a0000018f11e3d9f01c2bf0c09962fcb5ec/XXXL",
+    "categories": "Кофейня",
+    "address": "1-й Стрелковый пер., 1, Мытищи",
+    "metro": "nan",
+    "url": "https://yandex.ru/maps/org/97466048454/"
+   },
+   {
+    "title": "8 Зёрен",
+    "rating": 4.9,
+    "reviews_count": 24,
+    "photo": "https://avatars.mds.yandex.net/get-altay/18804755/2a0000019e202f37e91f33759a2b423f65f8/XXXL",
+    "categories": "Кофейня",
+    "address": "ул. Сергея Жадобкина, 5, корп. 2, село Николо-Урюпино",
+    "metro": "nan",
+    "url": "https://yandex.ru/maps/org/87929636210/"
+   },
+   {
+    "title": "Завари Кофе",
+    "rating": 4.9,
+    "reviews_count": 30,
+    "photo": "https://avatars.mds.yandex.net/get-altay/19693520/2a0000019bf9fc3bc1721455518657db1eb0/XXXL",
+    "categories": "Кофейня; магазин кофе; кофе с собой",
+    "address": "Салтыковская ул., 6/2к3, Москва",
+    "metro": "Улица Дмитриевского (2,27 км)",
+    "url": "https://yandex.ru/maps/org/16037512311/"
+   }
+  ]
+ },
+ {
+  "query": "настоящая неаполитанская пицца из дровяной печи",
+  "label": "good",
+  "note": "узкий запрос — ловит по деталям",
+  "results": [
+   {
+    "title": "Пицца в городе Д",
+    "rating": 4.7,
+    "reviews_count": 125,
+    "photo": "https://avatars.mds.yandex.net/get-altay/19547455/2a0000019ce68672dc70e0c6bb19efc5b397/XXXL",
+    "categories": "Пиццерия; кофейня; быстрое питание",
+    "address": "Лихачёвское ш., 1, корп. 4",
+    "metro": "nan",
+    "url": "https://yandex.ru/maps/org/203711245835/"
+   },
+   {
+    "title": "Пицца Паоло",
+    "rating": 5.0,
+    "reviews_count": 135,
+    "photo": "https://avatars.mds.yandex.net/get-altay/16873746/2a0000019961647077d6adda783ac45ec8c9/XXXL",
+    "categories": "Пиццерия; кофейня; кафе",
+    "address": "Парковая ул., 44, корп. 1",
+    "metro": "nan",
+    "url": "https://yandex.ru/maps/org/132060051282/"
+   },
+   {
+    "title": "Пиццерия паб",
+    "rating": 4.2,
+    "reviews_count": 179,
+    "photo": "https://avatars.mds.yandex.net/get-altay/14885978/2a000001986503f4de687609621bebb87075/XXXL",
+    "categories": "Пиццерия; паб",
+    "address": "Комсомольская площадь, 6, Москва",
+    "metro": "Комсомольская (209 м)",
+    "url": "https://yandex.ru/maps/org/1753570082/"
+   }
+  ]
+ },
+ {
+  "query": "ресторан с панарамным видам на центр",
+  "label": "bad",
+  "note": "опечатки — качество проседает",
+  "results": [
+   {
+    "title": "O2 Терраса",
+    "rating": 4.9,
+    "reviews_count": 574,
+    "photo": "https://avatars.mds.yandex.net/get-altay/12595784/2a0000018ec7ab2babd623403d955eaa57db/XXXL",
+    "categories": "Ресторан; бар",
+    "address": "Тверская ул., 3, Москва",
+    "metro": "Охотный Ряд (95 м)",
+    "url": "https://yandex.ru/maps/org/1211536708/"
+   },
+   {
+    "title": "City Space",
+    "rating": 4.9,
+    "reviews_count": 851,
+    "photo": "https://avatars.mds.yandex.net/get-altay/20249436/2a0000019d2eb44179b41c33eba02c251faf/XXXL",
+    "categories": "Бар; ресторан",
+    "address": "Космодамианская наб., 52, стр. 6, Москва",
+    "metro": "Павелецкая (570 м)",
+    "url": "https://yandex.ru/maps/org/141571391125/"
+   },
+   {
+    "title": "Консерватория",
+    "rating": 4.7,
+    "reviews_count": 224,
+    "photo": "https://avatars.mds.yandex.net/get-altay/15043309/2a0000019854e8736c1e1d2d27adfe6c0044/XXXL",
+    "categories": "Ресторан; кондитерская; бар",
+    "address": "Неглинная ул., 4, Москва",
+    "metro": "Театральная (330 м)",
+    "url": "https://yandex.ru/maps/org/1228374087/"
+   }
+  ]
+ },
+ {
+  "query": "матча на альтернативном молоке серф",
+  "label": "bad",
+  "note": "сленг — модель путается",
+  "results": [
+   {
+    "title": "ТоаКоа",
+    "rating": 4.4,
+    "reviews_count": 44,
+    "photo": "https://avatars.mds.yandex.net/get-altay/1032555/2a00000161bee1cacef3eac19b81fc3b0754/XXXL",
+    "categories": "Кофейня; кафе",
+    "address": "Никитский бул., 5, Москва",
+    "metro": "Арбатская (292 м)",
+    "url": "https://yandex.ru/maps/org/224992016645/"
+   },
+   {
+    "title": "Семейная Кофейня",
+    "rating": 4.2,
+    "reviews_count": 14,
+    "photo": "https://avatars.mds.yandex.net/get-altay/16617364/2a00000197d043ad483aa8899a4bf4eb9499/XXXL",
+    "categories": "Кофейня; пекарня",
+    "address": "Английский бул., 1, д. Красный Посёлок",
+    "metro": "nan",
+    "url": "https://yandex.ru/maps/org/34179538332/"
+   },
+   {
+    "title": "Surf Coffee x Yellow",
+    "rating": 5.0,
+    "reviews_count": 502,
+    "photo": "https://avatars.mds.yandex.net/get-altay/10829645/2a0000018bc946cda810bb391644dd710c9c/XXXL",
+    "categories": "Кофейня",
+    "address": "Заводская ул., с16, посёлок Вешки",
+    "metro": "Алтуфьево (4,1 км)",
+    "url": "https://yandex.ru/maps/org/122284920531/"
+   }
+  ]
+ }
+]

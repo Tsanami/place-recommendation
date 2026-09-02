@@ -37,16 +37,27 @@ function ShowcaseCard({ s }) {
   )
 }
 const norm = (u) => (u || '').trim().replace(/\/+$/, '')
+function haversine(la1, lo1, la2, lo2) {   // км между двумя точками
+  const R = 6371, d = Math.PI / 180
+  const dLa = (la2 - la1) * d, dLo = (lo2 - lo1) * d
+  const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * d) * Math.cos(la2 * d) * Math.sin(dLo / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(a))
+}
 const initialApi = () => {
   const p = new URLSearchParams(location.search).get('api')
   return norm(p || localStorage.getItem('apiUrl') || '')
 }
 
 // Вариант B: продуктовая карточка (фото слева, инфо справа), без внутренностей каскада.
-function Card({ item }) {
+function Card({ item, user }) {
   const rating = item.rating != null
     ? `★ ${item.rating}${item.reviews_count != null ? ` · ${item.reviews_count} отз.` : ''}` : ''
-  const geo = [item.address ? `📍 ${item.address}` : '', item.metro ? `Ⓜ ${item.metro}` : '']
+  let dist = ''
+  if (user && item.lat != null && item.lng != null) {
+    const km = haversine(user.lat, user.lng, item.lat, item.lng)
+    dist = `🧭 ${km < 1 ? Math.round(km * 1000) + ' м' : km.toFixed(1) + ' км'}`
+  }
+  const geo = [item.address ? `📍 ${item.address}` : '', item.metro ? `Ⓜ ${item.metro}` : '', dist]
     .filter(Boolean).join(' · ')
   const photos = (item.photos && item.photos.length) ? item.photos : (item.photo ? [item.photo] : [])
   return (
@@ -92,10 +103,20 @@ export default function App() {
   const [msg, setMsg] = useState('')
   const [loading, setLoading] = useState(false)
   const [showcase, setShowcase] = useState(null)
+  const [userCoords, setUserCoords] = useState(null)   // {lat,lng} после разрешения гео (остаётся в браузере)
+  const [geoLabel, setGeoLabel] = useState('📍 расстояние от меня')
 
   useEffect(() => {   // готовые примеры выдачи (статичны, до подключения бэкенда)
     fetch('/showcase.json').then((r) => r.json()).then(setShowcase).catch(() => {})
   }, [])
+
+  const askGeo = () => {
+    if (!navigator.geolocation) { setGeoLabel('📍 гео недоступно'); return }
+    setGeoLabel('📍 определяю…')
+    navigator.geolocation.getCurrentPosition(
+      (p) => { setUserCoords({ lat: p.coords.latitude, lng: p.coords.longitude }); setGeoLabel('📍 расстояние: вкл') },
+      () => setGeoLabel('📍 доступ отклонён'))
+  }
 
   const loadRerankers = useCallback(async (api) => {
     if (!api) return
@@ -196,6 +217,7 @@ export default function App() {
           <input type="number" min="3" max="20" value={topN}
                  onChange={(e) => setTopN(e.target.value)} className={`${inp} w-16`} />
         </label>
+        <button onClick={askGeo} className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">{geoLabel}</button>
         <span className="opacity-60 text-xs">{rrInfo}</span>
       </div>
 
@@ -242,7 +264,7 @@ export default function App() {
       )}
 
       <div className="text-sm opacity-70 mb-3">{msg}</div>
-      {data && !data.error && data.reranked.map((it) => <Card key={it.pid} item={it} />)}
+      {data && !data.error && data.reranked.map((it) => <Card key={it.pid} item={it} user={userCoords} />)}
     </div>
   )
 }
