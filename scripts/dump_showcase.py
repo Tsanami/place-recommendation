@@ -31,7 +31,7 @@ OUT_PATHS = ["frontend-html/showcase.json", "frontend-react/public/showcase.json
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--reranker", default="v2-glm", help="метка из RERANKERS_UI")
+    ap.add_argument("--reranker", default="v3-glm", help="метка из RERANKERS_UI")
     ap.add_argument("--topk", type=int, default=3)
     args = ap.parse_args()
 

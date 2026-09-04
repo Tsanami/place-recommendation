@@ -82,6 +82,9 @@ data/*.json
 !data/calib_200.jsonl
 !data/calib_200_key.jsonl
 !data/human_labels.jsonl
+# Обогащённый якорь (brief=text_block[:1500]) + его ручная разметка — тоже невосполнимо
+!data/calib_200_rich.jsonl
+!data/human_labels_rich.jsonl
 
 # === Результаты экспериментов и логов ===
 outputs_results/*

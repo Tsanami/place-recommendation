@@ -45,13 +45,11 @@ DEMO_DOC_CHARS = 1500       # полный текст документа рер�
 # реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции.
 # Метки КОРОТКИЕ — иначе в узком дропдауне каретка налезает на текст (описание — в info).
 RERANKERS_UI = {
-    "v2-glm":       "Tsanami/bge-reranker-msk-ft@v2-glm",
-    "frozen":       "BAAI/bge-reranker-v2-m3",
-    "v1":           "Tsanami/bge-reranker-msk-ft@v1",
-    "v2-bm25gold":  "Tsanami/bge-reranker-msk-ft@v2-bm25gold",
-    "v2-qwen":      "Tsanami/bge-reranker-msk-ft@v2-qwen",
+    "v3-glm":   "Tsanami/bge-reranker-msk-ft@v3-glm",     # первый = дефолт (лучший на gold)
+    "v3-qwen":  "Tsanami/bge-reranker-msk-ft@v3-qwen",
+    "frozen":   "BAAI/bge-reranker-v2-m3",
 }
-RERANKER_INFO = "v2-glm — лучший на gold · frozen — база · v1/v2-* — арки абляции негативов"
+RERANKER_INFO = "v3-glm — лучший на gold (MAP@10 0.89) · v3-qwen — на qwen-негативах · frozen — база"
 
 EXAMPLES = [   # из gold (broad / narrow / corner) — показать разные типы запросов
     "уютная кофейня поработать с ноутбуком",

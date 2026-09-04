@@ -6,12 +6,19 @@ annotate_calib.py — СЛЕПАЯ разметка калибровочного
   • Показываем ТОЛЬКО {query, карточка}. НЕ показываем: ранг, режим, скор, метку llama, СТРАТУ.
     (метка/страта физически лежат в отдельном key-файле, сюда не подаются.)
   • Порядок пар рандомизирован (seed) — из последовательности не считывается ранг ретривера.
-  • Материал карточки уже усечён при отборе до того, что видел LLM-судья (neuro 400, 2 отзыва).
+  • Материал карточки = ровно то, что видит LLM-судья:
+      - ОБОГАЩЁННЫЙ режим (calib_200_rich.jsonl, поле brief=text_block[:1500]) — как реранкер;
+      - ТОНКИЙ режим (calib_200.jsonl, только card: neuro 400 + 2 отзыва) — старый.
+    Чтобы κ была ЧИСТОЙ, человек и судья должны видеть ОДНО. Пересуживаем на обогащённой карточке
+    → размечать надо тоже обогащённую (calib_200_rich.jsonl → human_labels_rich.jsonl).
   • В начале — критерии из gold_criteria.md (та же инструкция, что у LLM).
   • Инкрементальная запись + resume: перезапуск продолжает с непройденных.
 
-Вход:   data/calib_200.jsonl  {qid, pid, query, card}
+Вход:   data/calib_200.jsonl {qid,pid,query,card}  ИЛИ  data/calib_200_rich.jsonl (+brief)
 Выход:  data/human_labels.jsonl {qid, pid, label, ts}   (по строке на пару, сразу на диск)
+
+Обогащённая переразметка (для чистой κ после пересуда на богатой карточке):
+    python scripts/annotate_calib.py --in data/calib_200_rich.jsonl --out data/human_labels_rich.jsonl
 
 Клавиши: 0/1/2/3 — оценка; ? — критерии; k — карточка ещё раз; s — отложить в конец;
          stats — сколько сделано; q — выход (resume при перезапуске).
@@ -60,26 +67,33 @@ def append_jsonl(path, rec):
         f.flush()
 
 
-def render_card(query, card, progress):
-    """БЕЗ pre-label, БЕЗ страты, БЕЗ ранга/режима/скора."""
+def render_card(query, card, progress, brief=None):
+    """БЕЗ pre-label, БЕЗ страты, БЕЗ ранга/режима/скора.
+    Если задан brief (text_block[:1500] из calib_200_rich.jsonl) — показываем ЕГО:
+    это РОВНО то, что видит и LLM-судья, и реранкер (обогащённая карточка). Иначе —
+    тонкие поля из card (старый режим calib_200.jsonl: neuro + 2 отзыва)."""
     lines = ["=" * 72, f"[{progress}]  ЗАПРОС: {query}", "-" * 72]
-    lines.append(f"Название:   {card.get('title', '—') or '—'}")
-    cats = card.get("categories") or []
-    if isinstance(cats, str):
-        cats = [cats]
-    lines.append(f"Категории:  {', '.join(cats) if cats else '—'}")
-    ns = (card.get("neurosummary") or "").strip()
-    lines.append(f"Описание:   {ns if ns else '— (нет neurosummary)'}")
-    reviews = card.get("reviews") or []
-    if reviews:
-        lines.append("Отзывы:")
-        for r in reviews[:MAX_REVIEWS_SHOWN]:
-            r = " ".join(str(r).split())
-            if len(r) > REVIEW_CHARS:
-                r = r[:REVIEW_CHARS] + "…"
-            lines.append(f"  • {r}")
+    if brief:
+        lines.append("КАРТОЧКА (как видит модель):")
+        lines.append(str(brief).strip())
     else:
-        lines.append("Отзывы:     — (нет отзывов)")
+        lines.append(f"Название:   {card.get('title', '—') or '—'}")
+        cats = card.get("categories") or []
+        if isinstance(cats, str):
+            cats = [cats]
+        lines.append(f"Категории:  {', '.join(cats) if cats else '—'}")
+        ns = (card.get("neurosummary") or "").strip()
+        lines.append(f"Описание:   {ns if ns else '— (нет neurosummary)'}")
+        reviews = card.get("reviews") or []
+        if reviews:
+            lines.append("Отзывы:")
+            for r in reviews[:MAX_REVIEWS_SHOWN]:
+                r = " ".join(str(r).split())
+                if len(r) > REVIEW_CHARS:
+                    r = r[:REVIEW_CHARS] + "…"
+                lines.append(f"  • {r}")
+        else:
+            lines.append("Отзывы:     — (нет отзывов)")
     lines.append("-" * 72)
     lines.append("Оценка 0-3 | ? критерии | k карточка | s отложить | stats | q выход")
     return "\n".join(lines)
@@ -139,7 +153,7 @@ def main():
         rec = queue[i]
         qid, pid = rec["qid"], int(rec["pid"])
         progress = f"{len(labels) + 1}/{total}"
-        print("\n" + render_card(rec["query"], rec.get("card") or {}, progress))
+        print("\n" + render_card(rec["query"], rec.get("card") or {}, progress, rec.get("brief")))
         while True:
             ans = input("> ").strip().lower()
             if ans in ("0", "1", "2", "3"):
@@ -151,7 +165,7 @@ def main():
             elif ans == "?":
                 print(criteria)
             elif ans == "k":
-                print(render_card(rec["query"], rec.get("card") or {}, progress))
+                print(render_card(rec["query"], rec.get("card") or {}, progress, rec.get("brief")))
             elif ans == "s":
                 queue.append(queue.pop(i))
                 print("[i] Отложено в конец")
