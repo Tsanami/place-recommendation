@@ -39,8 +39,11 @@ vLLM-судья `judge_local_kaggle.py` (A100/T4) ест ПЛОСКИЙ форм
   # тонкий (старое поведение):
   python scripts/gold_pool_to_tasks.py --pool ... --queries ... --out judge_tasks_gold_thin.jsonl
 """
-import json, argparse
+import json, argparse, sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # корень репо → src.textblock
+from src.textblock import compact_text_block                    # общая с rerank_stage3.doc_fn (материал = у реранкера)
 
 # DOC_MAX_CHARS дублирует rerank_stage3.DOC_MAX_CHARS (~512 токенов). Держать синхронным:
 # судья ДОЛЖЕН видеть ровно то, что скорит реранкер (doc_fn = text_block[:DOC_MAX_CHARS]).
@@ -79,10 +82,15 @@ def build_textblock_map(meta_csv, max_chars):
     """pid → text_block[:max_chars]. РОВНО как rerank_stage3.doc_fn:
     meta.set_index('place_id'); str(text_block)[:max_chars] (без чистки пробелов)."""
     import pandas as pd
-    df = pd.read_csv(meta_csv)
-    df = df.set_index("place_id")
+    from src.textblock import load_extra_map
+    extra = load_extra_map()                    # та же карта Часы/Аспекты, что у rerank_stage3.doc_fn
+    if extra:
+        print(f"обогащение Часы/Аспекты: карта {len(extra)} мест")
+    df = pd.read_csv(meta_csv).set_index("place_id")
     tb = df["text_block"]
-    return {int(pid): str(v)[:max_chars] for pid, v in tb.items()}
+    # compact_text_block(extra=...) == то, что применяет rerank_stage3.doc_fn → судья видит РОВНО вход реранкера
+    return {int(pid): compact_text_block(str(v), max_chars=max_chars, extra=extra.get(int(pid)))
+            for pid, v in tb.items()}
 
 
 def main():

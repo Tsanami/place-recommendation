@@ -62,21 +62,35 @@ _DEFAULT_SCALE = """Шкала релевантности:
 Оценивай по сути запроса, а не по красоте описания. Отсутствие данных ≠ нерелевантность."""
 
 
-def build_judge_prompt(query, briefs, criteria=None):
-    """Тот же промпт, что в 08_llm_judge.py (шкала/criteria + карточки)."""
+def build_judge_prompt(query, briefs, criteria=None, cot=False):
+    """Тот же промпт, что в 08_llm_judge.py (шкала/criteria + карточки).
+    cot=True → CoT-режим: судья возвращает батч per-place объектов
+    {idx:{parsing,reasoning,score}} по «Формату ответа» из gold_criteria.md
+    (разбор ДО балла). cot=False → плоский {idx:score} (байт-в-байт как раньше)."""
     places = "\n".join(f"[{i}] {b}" for i, b in enumerate(briefs))
     scale = criteria.strip() if criteria else _DEFAULT_SCALE
-    return (f"Ты — асессор релевантности для поиска мест. Оцени, насколько каждое место "
+    head = (f"Ты — асессор релевантности для поиска мест. Оцени, насколько каждое место "
             f"подходит под запрос пользователя.\n\n"
-            f"Запрос: «{query}»\n\nМеста:\n{places}\n\n{scale}\n"
-            f"Верни ТОЛЬКО JSON-объект {{индекс: оценка}} для всех мест, без пояснений и markdown.\n"
-            f'Пример: {{"0": 3, "1": 0, "2": 2}}')
+            f"Запрос: «{query}»\n\nМеста:\n{places}\n\n{scale}\n")
+    if cot:
+        n = len(briefs)
+        return head + (
+            f"Оцени ВСЕ {n} мест. Верни ОДИН JSON-объект: ключ верхнего уровня — индекс места "
+            f"(строка '0'..'{n-1}'), значение — объект разбора ЭТОГО места "
+            f'{{"parsing":..., "reasoning":..., "score":N}} по «Формату ответа» выше. '
+            f"Никакого текста вне JSON.\n"
+            f'Пример: {{"0": {{"parsing":"тип: кофейня; подтип: нет; удобства:[тихо]",'
+            f'"reasoning":"тип подтв; тихо молчит","score":2}}, '
+            f'"1": {{"parsing":"...","reasoning":"...","score":0}}}}')
+    return head + (
+        "Верни ТОЛЬКО JSON-объект {индекс: оценка} для всех мест, без пояснений и markdown.\n"
+        'Пример: {"0": 3, "1": 0, "2": 2}')
 
 
-def parse_grades(text, n):
-    """Достаёт {индекс: оценка 0-3} из ответа (как в 08_llm_judge.py)."""
+def _load_json(text):
+    """Снять markdown-обёртку, вытащить {...}, распарсить. dict или None."""
     if not text:
-        return {}
+        return None
     t = re.sub(r"^```(?:json)?\s*", "", text.strip())
     t = re.sub(r"\s*```$", "", t).strip()
     m = re.search(r"\{.*\}", t, re.DOTALL)
@@ -85,15 +99,47 @@ def parse_grades(text, n):
     try:
         d = json.loads(t)
     except Exception:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def parse_grades(text, n):
+    """{индекс: оценка 0-3}. Понимает и плоский {idx:int}, и CoT {idx:{...,"score":int}}
+    → защита от регресса формата (как в 08_llm_judge.py)."""
+    d = _load_json(text)
+    if d is None:
         return {}
     out = {}
     for k, v in d.items():
         try:
-            idx, g = int(k), int(v)
+            idx = int(k)
         except (ValueError, TypeError):
             continue
-        if 0 <= idx < n and 0 <= g <= 3:
+        if not (0 <= idx < n):
+            continue
+        g = v.get("score") if isinstance(v, dict) else v
+        try:
+            g = int(g)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= g <= 3:
             out[idx] = g
+    return out
+
+
+def parse_cot(text, n):
+    """CoT-разбор {idx: {parsing, reasoning, score}} — для аудита (почему такой балл)."""
+    d = _load_json(text)
+    if d is None:
+        return {}
+    out = {}
+    for k, v in d.items():
+        try:
+            idx = int(k)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= idx < n and isinstance(v, dict):
+            out[idx] = v
     return out
 
 
@@ -120,10 +166,20 @@ def main():
     ap.add_argument("--cuda-graphs", action="store_true",
                     help="ВКЛючить CUDA-графы (быстрее в 2-4×). Влезает при запасе VRAM — "
                          "т.е. с AWQ на одной карте. Для fp16 TP=2 НЕ ставить (ловит OOM).")
+    ap.add_argument("--cot", action="store_true",
+                    help="CoT-режим: судья возвращает {idx:{parsing,reasoning,score}} (разбор ДО балла); "
+                         "reasoning пишется в сайдкар <out>.cot.jsonl. Дороже по токенам → снизь --chunk "
+                         "(~6-8) и подними --max-tokens (~2000-3000).")
+    ap.add_argument("--max-tokens", type=int, default=MAX_TOKENS,
+                    help=f"лимит выходных токенов (дефолт {MAX_TOKENS}; для --cot ставь 2000-3000).")
     args = ap.parse_args()
 
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria and Path(args.criteria).exists() else None
-    log.info("Критерий: %s", "gold_criteria.md" if criteria else "дефолтная шкала")
+    log.info("Критерий: %s | режим: %s | max_tokens=%d", "gold_criteria.md" if criteria else "дефолтная шкала",
+             "CoT (разбор→score)" if args.cot else "плоский {idx:score}", args.max_tokens)
+    if args.cot and args.max_tokens < 1500:
+        log.warning("CoT с max_tokens=%d — мало на %d карточек, ответ обрежется → нули. Ставь 2000-3000.",
+                    args.max_tokens, args.chunk)
 
     # группируем задачи по запросу, сохраняя порядок ранга
     tasks = read_jsonl(args.tasks)
@@ -145,7 +201,7 @@ def main():
         need = [(pid, brief) for pid, brief in items if (q, pid) not in done]
         for i in range(0, len(need), args.chunk):
             chunk = need[i:i + args.chunk]
-            prompts.append(build_judge_prompt(q, [b for _, b in chunk], criteria))
+            prompts.append(build_judge_prompt(q, [b for _, b in chunk], criteria, cot=args.cot))
             meta.append((q, [pid for pid, _ in chunk]))
     if not prompts:
         log.info("Все пары уже оценены — нечего судить.")
@@ -157,8 +213,9 @@ def main():
     llm = LLM(model=args.model, dtype=DTYPE, tensor_parallel_size=args.tensor_parallel,
               max_model_len=args.max_model_len, gpu_memory_utilization=GPU_UTIL,
               enforce_eager=not args.cuda_graphs, trust_remote_code=True)
-    sp = SamplingParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
+    sp = SamplingParams(temperature=TEMPERATURE, max_tokens=args.max_tokens)
     messages = [[{"role": "user", "content": p}] for p in prompts]
+    cot_out = (args.out + ".cot.jsonl") if args.cot else None   # сайдкар аудита: parsing/reasoning
 
     # Гоним батчами промптов: (1) прогресс виден в логах коммита (терминал не нужен),
     # (2) кэш пишется по ходу → переживает обрыв сессии, resume не потеряет сделанное.
@@ -168,14 +225,26 @@ def main():
         batch_msg = messages[bs:bs + args.batch_prompts]
         batch_meta = meta[bs:bs + args.batch_prompts]
         outs = llm.chat(batch_msg, sp, use_tqdm=True)   # модель уже в памяти — без перезагрузки
-        with open(args.out, "a", encoding="utf-8") as f:
+        f = open(args.out, "a", encoding="utf-8")
+        cf = open(cot_out, "a", encoding="utf-8") if cot_out else None
+        try:
             for (q, pids), out in zip(batch_meta, outs):
                 text = out.outputs[0].text if out.outputs else ""
                 idx_g = parse_grades(text, len(pids))
+                objs = parse_cot(text, len(pids)) if args.cot else {}
                 for j, pid in enumerate(pids):
                     g = idx_g.get(j, 0)       # не оценил → 0 (консервативно)
                     f.write(json.dumps({"q": q, "pid": int(pid), "g": int(g)}) + "\n")
+                    if cf is not None:
+                        o = objs.get(j, {})
+                        cf.write(json.dumps({"q": q, "pid": int(pid), "g": int(g),
+                                             "parsing": o.get("parsing", ""),
+                                             "reasoning": o.get("reasoning", "")}, ensure_ascii=False) + "\n")
                     written += 1
+        finally:
+            f.close()
+            if cf is not None:
+                cf.close()
         gpu = ""
         try:
             import torch

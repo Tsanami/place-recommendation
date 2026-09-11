@@ -134,13 +134,16 @@ _DEFAULT_SCALE = """Шкала релевантности:
 
 Оценивай по сути запроса, а не по красоте описания. Отсутствие данных ≠ нерелевантность."""
 
-def build_judge_prompt(query, briefs, criteria=None):
+def build_judge_prompt(query, briefs, criteria=None, cot=False):
     """criteria — внешняя инструкция релевантности (напр. gold_criteria.md) для
-    единой шкалы train==eval. Если None — дефолтная шкала (промпт байт-в-байт как раньше)."""
+    единой шкалы train==eval. Если None — дефолтная шкала.
+    cot=True → CoT-режим: батч per-place объектов {idx:{parsing,reasoning,score}} по
+    «Формату ответа» из gold_criteria.md (разбор ДО балла); синхронно с judge_local_kaggle.py.
+    cot=False — промпт байт-в-байт как раньше (плоский {idx:score})."""
     lines = [f"[{i}] {b}" for i, b in enumerate(briefs)]
     places = "\n".join(lines)
     scale = criteria.strip() if criteria else _DEFAULT_SCALE
-    return f"""Ты — асессор релевантности для поиска мест. Оцени, насколько каждое место \
+    head = f"""Ты — асессор релевантности для поиска мест. Оцени, насколько каждое место \
 подходит под запрос пользователя.
 
 Запрос: «{query}»
@@ -149,8 +152,20 @@ def build_judge_prompt(query, briefs, criteria=None):
 {places}
 
 {scale}
-Верни ТОЛЬКО JSON-объект {{индекс: оценка}} для всех мест, без пояснений и markdown.
-Пример: {{"0": 3, "1": 0, "2": 2}}"""
+"""
+    if cot:
+        n = len(briefs)
+        return head + (
+            f"Оцени ВСЕ {n} мест. Верни ОДИН JSON-объект: ключ верхнего уровня — индекс места "
+            f"(строка '0'..'{n-1}'), значение — объект разбора ЭТОГО места "
+            f'{{"parsing":..., "reasoning":..., "score":N}} по «Формату ответа» выше. '
+            f"Никакого текста вне JSON.\n"
+            f'Пример: {{"0": {{"parsing":"тип: кофейня; подтип: нет; удобства:[тихо]",'
+            f'"reasoning":"тип подтв; тихо молчит","score":2}}, '
+            f'"1": {{"parsing":"...","reasoning":"...","score":0}}}}')
+    return head + (
+        "Верни ТОЛЬКО JSON-объект {индекс: оценка} для всех мест, без пояснений и markdown.\n"
+        'Пример: {"0": 3, "1": 0, "2": 2}')
 
 def parse_grades(text, n):
     import re
@@ -169,10 +184,17 @@ def parse_grades(text, n):
     out = {}
     for k, v in d.items():
         try:
-            idx, g = int(k), int(v)
+            idx = int(k)
         except (ValueError, TypeError):
             continue
-        if 0 <= idx < n and 0 <= g <= 3:
+        if not (0 <= idx < n):
+            continue
+        g = v.get("score") if isinstance(v, dict) else v   # CoT: {..,"score":N}; плоский: N
+        try:
+            g = int(g)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= g <= 3:
             out[idx] = g
     return out
 
@@ -392,7 +414,7 @@ def run_gold_mode(args, api_key):
         # work — стек; при 413 чанк дробится пополам и возвращается в стек.
         work = [need[i:i + args.chunk] for i in range(0, len(need), args.chunk)]
         if args.dry_run:
-            p0 = build_judge_prompt(query, [card_brief(c) for _, c in work[0]], criteria=criteria)
+            p0 = build_judge_prompt(query, [card_brief(c) for _, c in work[0]], criteria=criteria, cot=args.cot)
             log.info("[dry-run] %s «%s» — новых пар: %d → %d промптов, первый: %d симв",
                      qid, query, len(need), len(work), len(p0))
             if judged == 0:
@@ -405,9 +427,10 @@ def run_gold_mode(args, api_key):
         while work:
             chunk = work.pop(0)
             briefs = [card_brief(card) for _, card in chunk]
-            prompt = build_judge_prompt(query, briefs, criteria=criteria)
+            prompt = build_judge_prompt(query, briefs, criteria=criteria, cot=args.cot)
             try:
-                text = groq_call(prompt, api_key)
+                text = groq_call(prompt, api_key,
+                                 max_tokens=(args.max_tokens or 3000) if args.cot else args.max_tokens)
             except RequestTooLargeError:
                 if len(chunk) == 1:                    # одна карточка > лимита — маловероятно
                     log.warning("Карточка pid=%s > TPM-лимита → 0", chunk[0][0])
@@ -460,6 +483,11 @@ def main():
                     help="мест в одном промпте судьи (30+ не влезает в TPM-лимит Groq → 413)")
     ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (для смоук-теста)")
     ap.add_argument("--dry-run", action="store_true", help="gold: собрать промпты, НЕ звать Groq")
+    ap.add_argument("--cot", action="store_true",
+                    help="CoT-режим: судья возвращает {idx:{parsing,reasoning,score}} (разбор ДО балла), "
+                         "парсер берёт score. Синхронно с judge_local_kaggle.py --cot. Для CoT снизь --chunk (~6-8).")
+    ap.add_argument("--max-tokens", type=int, default=None,
+                    help="лимит выходных токенов (max_completion_tokens). Для --cot ставь 2000-3000, иначе JSON обрежется.")
     args = ap.parse_args()
 
     load_env()                                   # подхватить .env (GROQ_API_KEY и пр.)

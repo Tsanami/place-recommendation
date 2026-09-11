@@ -20,9 +20,14 @@
     scorer = make_rerank_scorer(tok, model)
     metrics = evaluate_rerank(evalset, retrieve_fn, doc_fn, scorer, pool_size=100)
 """
+import os
 import re
+import sys
 import logging
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # корень репо → src.textblock
+from src.textblock import compact_text_block, load_extra_map     # схлопывание фич + Часы/Аспекты (общая с судьёй)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -87,13 +92,19 @@ def make_rerank_scorer(tokenizer, model, batch=64, max_length=512, sigmoid=True)
 # ════════════════════════════════════════════════════════════════
 # Документ для реранкера (компактное представление места)
 # ════════════════════════════════════════════════════════════════
-def make_doc_fn(meta_by_pid, max_chars=DOC_MAX_CHARS):
-    """doc_fn(pid)->str: усечённый text_block (важное в начале не теряется)."""
+def make_doc_fn(meta_by_pid, max_chars=DOC_MAX_CHARS, extra_map=None):
+    """doc_fn(pid)->str: компактный text_block (схлопнутые фичи) + Вариант-1 обогащение
+    Часы/Аспекты из data/aspects_hours_map.csv (если есть). extra_map=None → авто-загрузка;
+    {} → без обогащения. Карта общая с судьёй (gold_pool_to_tasks) → материал совпадает."""
+    extra = extra_map if extra_map is not None else load_extra_map()
+    if extra:
+        log.info("doc_fn: обогащение Часы/Аспекты активно (%d мест в карте)", len(extra))
+
     def doc_fn(pid):
         if pid not in meta_by_pid.index:
             return ""
         tb = str(meta_by_pid.loc[pid].get("text_block", ""))
-        return tb[:max_chars]
+        return compact_text_block(tb, max_chars=max_chars, extra=extra.get(pid))  # фичи↓ + Часы/Аспекты
     return doc_fn
 
 

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
 # GOLD-судья 0-3 на кластере: Qwen2.5-72B-Instruct-AWQ через vLLM (1×A100 80GB).
-# Пересуживает ВЕСЬ gold-пул на gold_criteria.md → judge_cache_goldcrit_qwen72b.jsonl.
+# Пересуживает ВЕСЬ gold-пул на gold_criteria.md.
+#
+# CoT ПО УМОЛЧАНИЮ (COT=1): судья возвращает {idx:{parsing,reasoning,score}} — разбор
+# тип/подтип/удобства ДО балла (см. «Формат ответа» в gold_criteria.md). Бьёт по шуму
+# судьи на 2↔3. Финал → judge_cache_goldcrit_qwen72b_cot.jsonl; reasoning → сайдкар
+# <OUT_BYTEXT>.cot.jsonl (аудит «почему такой балл»). COT=0 → старый плоский {idx:score}.
 #
 # Отличие от judge_qwen72b_a100.sbatch (train): БЕЗ build_triplets — это eval.
 # Вход — плоские задачи judge_tasks_gold.jsonl (из scripts/gold_pool_to_tasks.py),
@@ -23,7 +28,7 @@
 #SBATCH --job-name=judge-gold-72b
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:a100:1
-#SBATCH --time=02:00:00
+#SBATCH --time=04:00:00
 #SBATCH --output=slurm-%x-%j.out
 #SBATCH --error=slurm-%x-%j.err
 
@@ -36,15 +41,30 @@ REPO="${REPO:-$HOME/vk-job}"
 TASKS="${TASKS:-$REPO/judge_tasks_gold.jsonl}"                       # из gold_pool_to_tasks.py
 QUERIES="${QUERIES:-$REPO/outputs_results/gold_queries.jsonl}"       # qid↔query для ремапа
 CRITERIA="${CRITERIA:-$REPO/gold_criteria.md}"                       # ЦЕЛЬ: пересуд на этой рубрике
-OUT_BYTEXT="${OUT_BYTEXT:-$REPO/judge_gold_qwen72b_bytext.jsonl}"    # промежуточный (q=текст, resume)
-OUT="${OUT:-$REPO/judge_cache_goldcrit_qwen72b.jsonl}"              # финал (q=qid, ест 07 --gold-judge)
+
+# CoT-режим по умолчанию ВКЛ (судья разбирает тип/подтип/удобства ДО балла — «Формат ответа» в рубрике).
+# COT=0 → старый плоский {idx:score}. При смене режима МЕНЯЙ имена кэшей (не мешать CoT и не-CoT оценки!).
+COT="${COT:-1}"
+if [[ "$COT" == "1" ]]; then
+  OUT_BYTEXT="${OUT_BYTEXT:-$REPO/judge_gold_qwen72b_cot_bytext.jsonl}"       # промежуточный (q=текст, resume)
+  OUT="${OUT:-$REPO/judge_cache_goldcrit_qwen72b_cot.jsonl}"                  # финал (q=qid, ест 07 --gold-judge)
+  CHUNK="${CHUNK:-8}"                                               # CoT: меньше карточек/промпт (индексы не путаются)
+  MAX_TOKENS="${MAX_TOKENS:-3000}"                                  # CoT: per-place разбор → нужен запас, иначе обрыв→нули
+  COT_FLAG="--cot"
+else
+  OUT_BYTEXT="${OUT_BYTEXT:-$REPO/judge_gold_qwen72b_bytext.jsonl}"
+  OUT="${OUT:-$REPO/judge_cache_goldcrit_qwen72b.jsonl}"
+  CHUNK="${CHUNK:-15}"
+  MAX_TOKENS="${MAX_TOKENS:-512}"
+  COT_FLAG=""
+fi
 
 VENV="${VENV:-$HOME/venvs/vllm}"                                    # venv c vllm (НЕ FlagEmbedding)
 MODEL="${MODEL:-Qwen/Qwen2.5-72B-Instruct-AWQ}"                     # int4 ~40 ГБ → влезает в A100 80GB
-CHUNK="${CHUNK:-15}"                                                # 72B сильный → 15 карточек/промпт
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-16384}"                             # обогащённый brief (text_block[:1500])
                                                                    # → худший промпт ~8.4К ток; 16384 с запасом
-BATCH_PROMPTS="${BATCH_PROMPTS:-2000}"
+BATCH_PROMPTS="${BATCH_PROMPTS:-150}"              # писать кэш каждые N промптов: ранняя диагностика
+                                                  # (CoT-нули видно сразу) + resume при обрыве (не 1 llm.chat на всё)
 OFFLINE="${OFFLINE:-0}"
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -107,7 +127,7 @@ cd "$REPO"
 # ─────────────────────────────────────────────────────────────────────────
 # СУДЕЙСТВО (vLLM 72B-AWQ, TP=1, CUDA-графы вкл; resume по OUT_BYTEXT)
 # ─────────────────────────────────────────────────────────────────────────
-echo "[$(date '+%F %T')] Запуск судьи (vLLM $MODEL, chunk=$CHUNK)..."
+echo "[$(date '+%F %T')] Запуск судьи (vLLM $MODEL, chunk=$CHUNK, CoT=$COT, max_tokens=$MAX_TOKENS)..."
 python scripts/judge_local_kaggle.py \
   --tasks "$TASKS" \
   --out "$OUT_BYTEXT" \
@@ -117,7 +137,9 @@ python scripts/judge_local_kaggle.py \
   --cuda-graphs \
   --max-model-len "$MAX_MODEL_LEN" \
   --chunk "$CHUNK" \
-  --batch-prompts "$BATCH_PROMPTS"
+  --max-tokens "$MAX_TOKENS" \
+  --batch-prompts "$BATCH_PROMPTS" \
+  $COT_FLAG
 
 echo "[$(date '+%F %T')] Судейство готово: $OUT_BYTEXT ($(wc -l < "$OUT_BYTEXT") оценок, q=текст)"
 

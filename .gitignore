@@ -59,6 +59,8 @@ data/*.csv
 # Исключение: компактная карта фото (~3МБ) — нужна демо-бэкенду на Colab, едет с репо
 !data/photo_map.csv
 !data/geo_map.csv
+# Карта Часы/Аспекты (Вариант 1 обогащения) — нужна демо/судье на кластере, едет с репо
+!data/aspects_hours_map.csv
 data/*.json
 *.jsonl
 *.json
@@ -85,6 +87,7 @@ data/*.json
 # Обогащённый якорь (brief=text_block[:1500]) + его ручная разметка — тоже невосполнимо
 !data/calib_200_rich.jsonl
 !data/human_labels_rich.jsonl
+data/aspects_hours_map.csv
 
 # === Результаты экспериментов и логов ===
 outputs_results/*
