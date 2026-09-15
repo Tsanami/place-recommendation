@@ -17,7 +17,7 @@ app_demo.py — живой Gradio-демо каскада retrieve→rerank «Р
 
 Переиспользует src.artifacts / src.retrieval / rerank_stage3 — та же логика, что в проде.
 """
-import os, sys, html, argparse, logging
+import os, sys, html, json, argparse, logging
 from pathlib import Path
 
 # ловушки macOS (на Colab/cuda безвредно): двойной libomp faiss+torch → SIGSEGV
@@ -51,15 +51,26 @@ RERANKERS_UI = {
 }
 RERANKER_INFO = "v3-glm — лучший на gold (MAP@10 0.89) · v3-qwen — на qwen-негативах · frozen — база"
 
-EXAMPLES = [   # из gold (broad / narrow / corner) — показать разные типы запросов
-    "уютная кофейня поработать с ноутбуком",
-    "место с панорамным видом на ночной город",
-    "куда сходить с девушкой на свидание",
-    "бар с живой музыкой и танцами",
-    "тихие набережные где посидеть с книгой",
-    "где крутят самую годную шавуху",          # сленг/опечатки — corner
-    "догфрендли кофейня пускают с большой собакой",
+EXAMPLES = [   # ДОСЛОВНО из gold (broad / narrow / corner) — иначе оценки судьи не приклеятся
+    "кафешки где можно поработать с ноутбуком",                     # g018 broad
+    "ресторан для свидания с панорамным видом на ночной город",     # g047 narrow
+    "куда сходить с девушкой на свидание",                          # gold
+    "бары с разливным пивом и настолками у метро",                  # g026 narrow
+    "тихие набережные где можно посидеть с книгой",                 # g023 broad
+    "где крутят самую годную шавуху",                               # сленг — corner
+    "догфрендли кофейня пускают с большой собакой",                 # corner
 ]
+
+# ── оценки судьи для режима «метрика в моменте» (только gold-запросы, 67 шт.) ──
+# Первый существующий кэш побеждает. Формат {q, pid, g}; q = ТЕКСТ запроса (bytext)
+# ИЛИ qid (финальный кэш) — оба понимаем. Llama выше Qwen: судья ближе к человеку (κ 0.69 vs 0.47).
+JUDGE_CACHES = [
+    "judge_files/judge_cache_goldcrit_llama_cot.jsonl",   # Llama-3.3-70B CoT (появится после пересуда)
+    "judge_files/judge_gold_llama_cot_bytext.jsonl",
+    "judge_files/judge_gold_qwen72b_cot_bytext.jsonl",    # Qwen72B CoT full-pool (текущий)
+    "judge_gold_qwen72b_cot_bytext.jsonl",
+]
+GOLD_QUERIES = "outputs_results/gold_queries.jsonl"       # qid↔текст (для кэшей с q=qid)
 
 # ─────────────────────── ленивая загрузка ────────────────────────
 import threading
@@ -145,6 +156,56 @@ def _load_geo():
         log.info("Гео-карта: %d мест из %s", len(_GEO), GEO_CSV)
     except Exception as e:
         log.warning("Гео не загружено (%s): %s — карточки без расстояния", GEO_CSV, e)
+
+
+_JUDGE = None            # норм. текст запроса -> {pid: g} (лениво из JUDGE_CACHES)
+_JUDGE_SRC = None        # имя файла-источника (показываем в UI — чтобы знать, чей судья)
+
+
+def _norm_q(q):
+    return " ".join(str(q).lower().split())
+
+
+def _load_judge():
+    """Оценки судьи gold full-pool → {норм. текст: {pid: g}}. Мягко: нет кэша → режим недоступен."""
+    global _JUDGE, _JUDGE_SRC
+    if _JUDGE is not None:
+        return _JUDGE
+    _JUDGE = {}
+    try:
+        qid2text = {}
+        if os.path.exists(GOLD_QUERIES):
+            for ln in open(GOLD_QUERIES, encoding="utf-8"):
+                if ln.strip():
+                    r = json.loads(ln)
+                    qid2text[r["qid"]] = r["query"]
+        path = next((p for p in JUDGE_CACHES if os.path.exists(p)), None)
+        if path is None:
+            log.warning("Оценки судьи: ни один из JUDGE_CACHES не найден — режим выключен")
+            return _JUDGE
+        for ln in open(path, encoding="utf-8"):
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            text = qid2text.get(r["q"], r["q"])          # q=qid → текст; иначе уже текст
+            _JUDGE.setdefault(_norm_q(text), {})[int(r["pid"])] = int(r["g"])
+        _JUDGE_SRC = os.path.basename(path)
+        log.info("Оценки судьи: %d запросов, источник %s", len(_JUDGE), path)
+    except Exception as e:
+        log.warning("Оценки судьи не загружены: %s", e)
+    return _JUDGE
+
+
+def _judge_metrics(items, thr=2):
+    """Метрики «в моменте» по показанному списку: prec@N (g≥thr), ср. оценка, число плохих.
+    Считаем ТОЛЬКО по оценённым (непокрытое ≠ 0 в UI — показываем coverage честно)."""
+    gs = [it["judge_g"] for it in items if it.get("judge_g") is not None]
+    if not gs:
+        return None
+    return {"prec": round(sum(g >= thr for g in gs) / len(gs), 3),
+            "mean_g": round(sum(gs) / len(gs), 2),
+            "bad": sum(g <= 1 for g in gs),               # плохие кандидаты в топе — сигнал для дебага
+            "judged": len(gs), "shown": len(items)}
 
 
 def get_reranker(hf_id):
@@ -264,15 +325,30 @@ CSS = """
 .same{opacity:.5;font-size:12px}
 .tag{font-size:11px;padding:1px 5px;border-radius:6px;border:1px solid #8884;margin-left:3px;opacity:.8}
 .hero{outline:2px solid #16a34a55}
+.g{font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;margin-left:3px}
+.g0{color:#dc2626;background:#dc262622}
+.g1{color:#d97706;background:#d9770622}
+.g2{color:#0d9488;background:#0d948822}
+.g3{color:#16a34a;background:#16a34a22}
+.gq{color:#888;background:#8883;font-weight:500}
+.jm{font-size:12px;opacity:.85;margin:-4px 0 8px}
+.jm b{color:#0d9488}
 </style>
 """
 
 
-def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False):
+def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False,
+                 sort_by="relevance", judge=False):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
-    delta, score, ...card}. delta>0 = реранкер поднял место с глубины (главный смысл каскада)."""
+    delta, score, ...card}. delta>0 = реранкер поднял место с глубины (главный смысл каскада).
+
+    sort_by: relevance|rating|reviews — принцип ранжирования ВЫДАЧИ (правой колонки).
+      Применяется к топ-N шортлисту ПО РЕЛЕВАНТНОСТИ (не ко всему пулу!) — иначе «по рейтингу»
+      вытащит нерелевантные, но высокорейтинговые места. Релевантность остаётся видимой (score/delta).
+    judge=True: приклеить оценки судьи (gold full-pool) к карточкам + метрики prec@N/ср.оценка.
+      Работает только если запрос ДОСЛОВНО из gold (67 шт.); иначе judge.matched=False."""
     import time
     boot()
     from src import retrieval as R
@@ -334,16 +410,49 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                        lambda pid: {"retriever_rank": retr_rank[pid] + 1,
                                     "delta": retr_rank[pid] - rr_pos[pid],   # по ПОЛНЫМ позициям
                                     "score": _safe(score_by_pid[pid])})
+
+    # ── сортировка выдачи: пересортировка топ-N шортлиста (релевантность уже отобрала кандидатов)
+    if sort_by == "rating":            # None → в конец; tie-break по числу отзывов
+        reranked.sort(key=lambda it: (it["rating"] is None, -(it["rating"] or 0),
+                                      -(it["reviews_count"] or 0)))
+    elif sort_by == "reviews":
+        reranked.sort(key=lambda it: (it["reviews_count"] is None, -(it["reviews_count"] or 0)))
+    if sort_by != "relevance":
+        for i, it in enumerate(reranked):
+            it["rank"] = i + 1         # rank = позиция в ВЫДАЧЕ; релевантность видна в score/delta
+
+    # ── оценки судьи (метрика в моменте): только для дословных gold-запросов
+    judge_block = None
+    if judge:
+        grades = _load_judge().get(_norm_q(query))
+        if grades is not None:
+            for it in retriever:
+                it["judge_g"] = grades.get(it["pid"])
+            for it in reranked:
+                it["judge_g"] = grades.get(it["pid"])
+            judge_block = {"matched": True, "source": _JUDGE_SRC,
+                           "metrics": {"retriever": _judge_metrics(retriever),
+                                       "reranked": _judge_metrics(reranked)}}
+        else:
+            judge_block = {"matched": False, "source": _JUDGE_SRC}
+
     timing_ms = {"retrieval": round((t1 - t0) * 1000),
                  "rerank": round((t2 - t1) * 1000),
                  "total": round((time.perf_counter() - t0) * 1000),
                  "model_load": load_ms}   # >0 только при холодной арке (скачивание/загрузка)
-    return {"query": query, "reranker": reranker_label, "pool_size": pool_size,
-            "dedup": bool(dedup), "timing_ms": timing_ms,
-            "retriever": retriever, "reranked": reranked}
+    out = {"query": query, "reranker": reranker_label, "pool_size": pool_size,
+           "dedup": bool(dedup), "sort_by": sort_by, "timing_ms": timing_ms,
+           "retriever": retriever, "reranked": reranked}
+    if judge_block is not None:
+        out["judge"] = judge_block
+    return out
 
 
-def run_cascade(query, reranker_label, pool_size, top_n):
+SORT_UI = {"релевантность": "relevance", "рейтинг": "rating", "кол-во отзывов": "reviews"}
+
+
+def run_cascade(query, reranker_label, pool_size, top_n,
+                sort_label="релевантность", judge_on=False):
     """Gradio-обёртка: рендерит HTML из cascade_data()."""
     hf_id = RERANKERS_UI.get(reranker_label)
     if hf_id and hf_id not in _RERANKERS:
@@ -352,7 +461,8 @@ def run_cascade(query, reranker_label, pool_size, top_n):
             gr.Info(f"Первая загрузка реранкера «{reranker_label}» с HF (~1-2 мин)…")
         except Exception:
             pass
-    d = cascade_data(query, reranker_label, pool_size, top_n)
+    d = cascade_data(query, reranker_label, pool_size, top_n,
+                     sort_by=SORT_UI.get(sort_label, "relevance"), judge=bool(judge_on))
     if "error" in d:
         msg = {"empty_query": "Введите запрос.", "empty_pool": "Ретривер ничего не вернул."}.get(
             d["error"], d["error"])
@@ -362,9 +472,29 @@ def run_cascade(query, reranker_label, pool_size, top_n):
         icon = {"sem": "🧠 sem", "bm25": "🔤 bm25", "photo": "🖼 photo"}
         return "".join(f'<span class="tag">{icon[s]}</span>' for s in sources)
 
-    left = "".join(_card_html(c["pid"], c["rank"], src_tags=tags(c["sources"]))
-                   for c in d["retriever"])
-    right = ""
+    jd = d.get("judge") or {}
+    matched = jd.get("matched") is True
+
+    def gchip(c):
+        """Чип оценки судьи (только когда режим вкл. и запрос из gold)."""
+        if not matched:
+            return ""
+        g = c.get("judge_g")
+        if g is None:
+            return '<span class="g gq">судья ?</span>'   # пара вне размеченного пула (см. подсказку)
+        return f'<span class="g g{g}">судья {g}</span>'
+
+    def mline(m):
+        if not m:
+            return ""
+        return (f'<div class="jm">судья: prec@{m["shown"]} <b>{m["prec"]:.2f}</b>'
+                f' · ср. оценка {m["mean_g"]} · плохих (g≤1): {m["bad"]}'
+                f' · оценено {m["judged"]}/{m["shown"]}</div>')
+
+    left = (mline((jd.get("metrics") or {}).get("retriever")) if matched else "")
+    left += "".join(_card_html(c["pid"], c["rank"], badge=gchip(c), src_tags=tags(c["sources"]))
+                    for c in d["retriever"])
+    right = (mline((jd.get("metrics") or {}).get("reranked")) if matched else "")
     for c in d["reranked"]:
         delta = c["delta"]
         if delta > 0:
@@ -373,16 +503,29 @@ def run_cascade(query, reranker_label, pool_size, top_n):
             badge = f'<span class="down">↓ с #{c["retriever_rank"]}</span>'
         else:
             badge = '<span class="same">= без сдвига</span>'
-        badge += f' <span class="tag">score {c["score"]:.2f}</span>'
+        badge += f' <span class="tag">score {c["score"]:.2f}</span>' + gchip(c)
         hero = ' hero' if delta >= 5 else ''
         right += _card_html(c["pid"], c["rank"], badge=badge).replace(
             'class="card"', f'class="card{hero}"', 1)
 
+    sort_note = "" if d["sort_by"] == "relevance" else f' · сортировка: {html.escape(sort_label)}'
+    notes = []
+    if judge_on and not matched:
+        notes.append("Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример ниже "
+                     "(они дословно из gold)." if jd else
+                     "Оценки судьи недоступны: judge-кэш не найден (см. JUDGE_CACHES).")
+    if matched:
+        notes.append(f"Оценки судьи 0-3 из {html.escape(str(jd.get('source')))} (gold full-pool). "
+                     "«судья ?» = пара вне размеченного пула (пул судился на глубине 100 — "
+                     "поставь глубину 100 для полного покрытия).")
+    notes_html = "".join(f'<p style="font-size:12px;opacity:.7;margin-top:6px">{n}</p>' for n in notes)
+
     return CSS + f"""
     <div class="wrap">
       <div class="col"><h3>1️⃣ Ретривер · RRF(jina+BM25+фото) · пул {d['pool_size']}</h3>{left}</div>
-      <div class="col"><h3>2️⃣ После реранкера · {html.escape(reranker_label)}</h3>{right}</div>
+      <div class="col"><h3>2️⃣ После реранкера · {html.escape(reranker_label)}{sort_note}</h3>{right}</div>
     </div>
+    {notes_html}
     <p style="font-size:12px;opacity:.6;margin-top:10px">
       Бейдж «↑ поднят с #N» — с какой позиции ретривера реранкер вытащил место в топ (зелёная рамка = подъём ≥5).
       Теги 🧠/🔤/🖼 — какие источники нашли место до слияния RRF.</p>
@@ -410,10 +553,20 @@ def build_ui():
                              info=RERANKER_INFO, scale=2)
             pool = gr.Slider(30, 200, DEFAULT_POOL, step=10, label="Глубина пула ретривера", scale=1)
             topn = gr.Slider(5, 20, DEFAULT_TOPN, step=1, label="Показать топ-N", scale=1)
-        gr.Examples(EXAMPLES, inputs=q, label="Примеры (broad / narrow / corner)")
+        with gr.Row():
+            sort = gr.Radio(list(SORT_UI), value=list(SORT_UI)[0], label="Сортировка выдачи",
+                            info="рейтинг/отзывы пересортируют топ-N по релевантности (не весь пул)",
+                            scale=2)
+            judge = gr.Checkbox(value=False, label="Оценки судьи (gold)",
+                                info="для примеров из gold: оценка 0-3 на карточке + prec@N — дебаг плохих кандидатов",
+                                scale=1)
+        gr.Examples(EXAMPLES, inputs=q, label="Примеры (дословно из gold: broad / narrow / corner)")
         out = gr.HTML()
-        btn.click(run_cascade, [q, rr, pool, topn], out)
-        q.submit(run_cascade, [q, rr, pool, topn], out)
+        inputs = [q, rr, pool, topn, sort, judge]
+        btn.click(run_cascade, inputs, out)
+        q.submit(run_cascade, inputs, out)
+        sort.change(run_cascade, inputs, out)     # смена принципа ранжирования — сразу пересчёт
+        judge.change(run_cascade, inputs, out)
     return demo
 
 

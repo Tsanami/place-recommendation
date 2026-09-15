@@ -72,6 +72,8 @@ class SearchReq(BaseModel):
     reranker: str | None = None                 # метка арки; None → дефолтная
     pool_size: int = demo.DEFAULT_POOL
     top_n: int = demo.DEFAULT_TOPN
+    sort_by: str = "relevance"                  # relevance|rating|reviews — принцип ранжирования выдачи
+    judge: bool = False                         # приклеить оценки судьи (только gold-запросы) + метрики
 
 
 @app.get("/")
@@ -111,7 +113,8 @@ def rerankers():
 def search(req: SearchReq):
     label = req.reranker or list(demo.RERANKERS_UI)[0]
     try:
-        return demo.cascade_data(req.query, label, req.pool_size, req.top_n)
+        return demo.cascade_data(req.query, label, req.pool_size, req.top_n,
+                                 sort_by=req.sort_by, judge=req.judge)
     except Exception as e:
         import traceback
         traceback.print_exc()   # трейс в логи uvicorn
