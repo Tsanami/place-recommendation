@@ -196,16 +196,47 @@ def _load_judge():
     return _JUDGE
 
 
-def _judge_metrics(items, thr=2):
-    """Метрики «в моменте» по показанному списку: prec@N (g≥thr), ср. оценка, число плохих.
-    Считаем ТОЛЬКО по оценённым (непокрытое ≠ 0 в UI — показываем coverage честно)."""
+def _judge_metrics(items, thr=2, all_grades=None):
+    """Метрики «в моменте» по показанному списку (те же, что в 07_eval_gold):
+    prec@N, бинарный nDCG@N (relevant = g≥thr), graded nDCG@N, MAP@N, success@1, mrr,
+    ср. оценка, число плохих. Плюс recall@N — от ВСЕХ релевантных в размеченном пуле
+    (all_grades = {pid: g} по всему пулу 100) — видно «нашли 8 из 34 релевантных».
+    Считаем ТОЛЬКО по оценённым (непокрытое ≠ 0 в UI — coverage показываем честно)."""
+    import math
     gs = [it["judge_g"] for it in items if it.get("judge_g") is not None]
     if not gs:
         return None
-    return {"prec": round(sum(g >= thr for g in gs) / len(gs), 3),
-            "mean_g": round(sum(gs) / len(gs), 2),
-            "bad": sum(g <= 1 for g in gs),               # плохие кандидаты в топе — сигнал для дебага
-            "judged": len(gs), "shown": len(items)}
+    n = len(gs)
+    rel = [g >= thr for g in gs]
+
+    def dcg(vals):
+        return sum(v / math.log2(i + 2) for i, v in enumerate(vals))
+
+    ndcg_bin = dcg([1.0 if r else 0.0 for r in rel]) / (dcg([1.0] * n) or 1)
+    ndcg_gr = dcg([(2 ** g - 1) / 7 for g in gs]) / (dcg([(2 ** g - 1) / 7
+                  for g in sorted(gs, reverse=True)]) or 1)
+    hits = 0
+    ap = 0.0
+    for i, r in enumerate(rel):
+        if r:
+            hits += 1
+            ap += hits / (i + 1)
+    m = {"prec": round(sum(rel) / n, 3),
+         "ndcg_bin": round(ndcg_bin, 3),
+         "ndcg_graded": round(ndcg_gr, 3),
+         "map": round(ap / max(hits, 1), 3) if hits else 0.0,
+         "mrr": round(next((1 / (i + 1) for i, r in enumerate(rel) if r), 0.0), 3),
+         "success1": int(bool(rel and rel[0])),
+         "mean_g": round(sum(gs) / n, 2),
+         "bad": sum(g <= 1 for g in gs),          # плохие кандидаты в топе — сигнал для дебага
+         "perfect": sum(g == 3 for g in gs),      # идеальные попадания
+         "judged": n, "shown": len(items)}
+    if all_grades:                                 # потолок: сколько релевантных ВСЕГО в пуле
+        total_rel = sum(1 for g in all_grades.values() if g >= thr)
+        m["total_rel"] = total_rel
+        m["recall"] = round(sum(rel) / total_rel, 3) if total_rel else None
+        m["pool_judged"] = len(all_grades)
+    return m
 
 
 def get_reranker(hf_id):
@@ -431,8 +462,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
             for it in reranked:
                 it["judge_g"] = grades.get(it["pid"])
             judge_block = {"matched": True, "source": _JUDGE_SRC,
-                           "metrics": {"retriever": _judge_metrics(retriever),
-                                       "reranked": _judge_metrics(reranked)}}
+                           "metrics": {"retriever": _judge_metrics(retriever, all_grades=grades),
+                                       "reranked": _judge_metrics(reranked, all_grades=grades)}}
         else:
             judge_block = {"matched": False, "source": _JUDGE_SRC}
 

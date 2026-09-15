@@ -49,6 +49,16 @@
         <input id="topn" type="number" value="10" min="3" max="20"
                class="w-16 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
       </label>
+      <label class="flex items-center gap-1">сортировка:
+        <select id="sort" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
+          <option value="relevance">по релевантности</option>
+          <option value="rating">по рейтингу</option>
+          <option value="reviews">по кол-ву отзывов</option>
+        </select>
+      </label>
+      <label class="flex items-center gap-1" title="Оценки судьи 0-3 на карточках + prec@N. Работает для запросов из gold-набора (примеры ниже).">
+        <input id="judge" type="checkbox" class="accent-indigo-600" /> оценки судьи
+      </label>
       <button id="geo" class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">📍 расстояние от меня</button>
       <span id="rrInfo" class="opacity-60 text-xs"></span>
     </div>
@@ -98,6 +108,58 @@
     // ---- гео: координаты юзера остаются в браузере, расстояние считаем локально ----
     let USER = null;   // {lat,lng} после разрешения геолокации
     let LAST = null;   // последняя выдача (для пересчёта расстояний после включения гео)
+    let JUDGED = false;   // пришли ли оценки судьи для этого запроса (режим вкл + запрос из gold)
+
+    // Панель метрик «в моменте» по оценкам судьи: качество выдачи (реранкер) против исходной (ретривер).
+    // Те же метрики, что в офлайн-eval (07_eval_gold), но на текущем запросе — видно вклад реранкера.
+    function judgeLine(d) {
+      if (!d.judge) return "";
+      if (!d.judge.matched)
+        return `<div class="text-xs mt-1 opacity-70">Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример ниже.</div>`;
+      const mm = d.judge.metrics || {};
+      const m = mm.reranked, base = mm.retriever;
+      if (!m) return "";
+      const dlt = (cur, prev) => {               // вклад реранкера относительно ретривера
+        if (prev == null || cur == null) return "";
+        const x = +(cur - prev).toFixed(3);
+        if (Math.abs(x) < 1e-9) return ` <span class="opacity-40">=</span>`;
+        const c = x > 0 ? "text-green-600 dark:text-green-400" : "text-red-500";
+        return ` <span class="${c}">${x > 0 ? "+" : ""}${x}</span>`;
+      };
+      const cell = (label, val, prev, hint) => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/60" title="${hint}">
+          <div class="text-[10px] uppercase tracking-wide opacity-55">${label}</div>
+          <div class="font-mono text-[13px] font-semibold">${val}${dlt(
+              typeof val === "number" ? val : null, prev)}</div>
+        </div>`;
+      const recall = m.recall != null
+        ? cell("recall@" + m.shown, m.recall, base ? base.recall : null,
+               `найдено ${Math.round(m.recall * m.total_rel)} из ${m.total_rel} релевантных (g≥2) во всём пуле ${m.pool_judged}`)
+        : "";
+      return `<div class="mt-2">
+        <div class="flex flex-wrap gap-1.5 items-stretch text-slate-700 dark:text-slate-300">
+          ${cell("prec@" + m.shown, m.prec, base ? base.prec : null, "доля релевантных (g≥2) в выдаче")}
+          ${cell("nDCG@" + m.shown, m.ndcg_bin, base ? base.ndcg_bin : null, "бинарный nDCG: релевантные должны стоять выше")}
+          ${cell("graded nDCG", m.ndcg_graded, base ? base.ndcg_graded : null, "graded nDCG по оценкам 0-3 (различает 2 и 3)")}
+          ${cell("MAP", m.map, base ? base.map : null, "средняя точность по позициям релевантных")}
+          ${cell("MRR", m.mrr, base ? base.mrr : null, "1/позиция первого релевантного")}
+          ${recall}
+          ${cell("ср. оценка", m.mean_g, base ? base.mean_g : null, "средний балл судьи по выдаче")}
+          <div class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/60" title="идеальных (g=3) и плохих (g≤1) кандидатов в выдаче">
+            <div class="text-[10px] uppercase tracking-wide opacity-55">состав</div>
+            <div class="font-mono text-[13px] font-semibold">
+              <span class="text-green-600 dark:text-green-400">${m.perfect}×3</span>
+              <span class="opacity-40">/</span>
+              <span class="text-red-500">${m.bad}×≤1</span>
+            </div>
+          </div>
+        </div>
+        <div class="text-[11px] opacity-55 mt-1">
+          зелёное/красное — вклад реранкера относительно ретривера · оценено ${m.judged}/${m.shown} карточек
+          · судья: ${esc(d.judge.source || "")}
+        </div>
+      </div>`;
+    }
     function haversine(la1, lo1, la2, lo2) {
       const R = 6371, d = Math.PI / 180;
       const dLa = (la2 - la1) * d, dLo = (lo2 - lo1) * d;
@@ -153,6 +215,39 @@
       } catch (e) { /* тихо: покажется при поиске */ }
     }
 
+    // Чип оценки судьи (0-3) — только когда режим включён и запрос нашёлся в gold.
+    const G_COLOR = ["bg-red-500/15 text-red-600 dark:text-red-400",
+                     "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+                     "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+                     "bg-green-500/15 text-green-600 dark:text-green-400"];
+    const G_LABEL = ["не подходит", "слабо связано", "релевантно", "идеально"];
+    function judgeChip(item) {
+      if (!JUDGED) return "";
+      if (item.judge_g == null)
+        return `<span class="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70" title="пара вне размеченного пула (пул судился на глубине 100)">судья ?</span>`;
+      return `<span class="text-[11px] font-bold px-1.5 py-0.5 rounded-md ${G_COLOR[item.judge_g]}"
+                    title="${G_LABEL[item.judge_g]} (оценка судьи 0-3)">судья ${item.judge_g}</span>`;
+    }
+
+    // Диагностическая строка карточки: скор кросс-энкодера + с какой глубины поднят реранкером.
+    // Видно, «за что» модель поставила место сюда — основной материал для дебага плохих кандидатов.
+    function debugRow(item) {
+      const bits = [];
+      if (item.score != null)
+        bits.push(`<span class="px-1.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono"
+                     title="скор кросс-энкодера (sigmoid, 0-1): уверенность реранкера в релевантности">CE ${item.score.toFixed(2)}</span>`);
+      if (item.retriever_rank != null) {
+        const d = item.delta || 0;
+        const cls = d > 0 ? "text-green-600 dark:text-green-400"
+                  : d < 0 ? "text-red-500" : "opacity-50";
+        const txt = d > 0 ? `↑ поднят с #${item.retriever_rank}`
+                  : d < 0 ? `↓ опущен с #${item.retriever_rank}` : `= ретривер #${item.retriever_rank}`;
+        bits.push(`<span class="${cls}" title="позиция до реранкинга → насколько реранкер сдвинул место">${txt}</span>`);
+      }
+      if (!bits.length) return "";
+      return `<div class="text-[11px] mt-1 flex items-center gap-2 flex-wrap">${bits.join("")}</div>`;
+    }
+
     // Вариант B: продуктовая карточка (фото слева, инфо справа), без внутренностей каскада.
     function card(item) {
       const rating = item.rating != null
@@ -173,12 +268,13 @@
         ${gallery}
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title}
+            <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${judgeChip(item)}
           </div>
           <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
           <div class="text-xs opacity-70">${rating}</div>
           <div class="text-xs opacity-60">${addr}${metroL}${distLabel(item)}</div>
           <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
+          ${debugRow(item)}
         </div>
       </div>`;
     }
@@ -197,14 +293,19 @@
           body: JSON.stringify({
             query, reranker: $("rr").value,
             pool_size: +$("pool").value, top_n: +$("topn").value,
+            sort_by: $("sort").value, judge: $("judge").checked,
           }),
         });
         const d = await r.json();
         if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("go").disabled = false; return; }
         const t = d.timing_ms || {};
         const load = t.model_load ? ` <span class="text-amber-500">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
-        $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}`
-          + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "");
+        JUDGED = !!(d.judge && d.judge.matched);
+        const sortNote = d.sort_by && d.sort_by !== "relevance"
+          ? ` · сортировка: ${d.sort_by === "rating" ? "рейтинг" : "кол-во отзывов"}` : "";
+        $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}${sortNote}`
+          + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "")
+          + judgeLine(d);
         LAST = d.reranked;
         $("results").innerHTML = LAST.map(card).join("");
         $("onboarding").style.display = "none";   // онбординг показан только до первого поиска
@@ -232,6 +333,9 @@
     });
     $("go").addEventListener("click", search);
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+    // смена принципа ранжирования / режима оценок — сразу пересчёт (если запрос уже введён)
+    $("sort").addEventListener("change", () => { if ($("q").value.trim()) search(); });
+    $("judge").addEventListener("change", () => { if ($("q").value.trim()) search(); });
     $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); });
     $("geo").addEventListener("click", () => {
       if (!navigator.geolocation) { $("geo").textContent = "📍 гео недоступно"; return; }
