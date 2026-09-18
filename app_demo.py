@@ -239,6 +239,91 @@ def _judge_metrics(items, thr=2, all_grades=None):
     return m
 
 
+# ─────────────── драфт-фильтрация (этап 1: UI-контролы, без LLM) ───────────────
+# Пост-фильтр ПО ПУЛУ после реранка: recall ретривера не трогаем, скрытое не исчезает,
+# а уходит в filtered_out с причинами. Правило рубрики «молчит ≠ опровергнуто»:
+# нет данных по фильтруемому полю → место НЕ скрываем, помечаем filter_unknown.
+FILTERED_OUT_CAP = 20     # сколько скрытых карточек вернуть фронту (для секции «Скрыто фильтром»)
+
+
+def _haversine_km(lat1, lng1, lat2, lng2):
+    import math
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _filter_eval(item, f):
+    """Оценка карточки против активных фильтров.
+    → (ok, reasons, unknown): ok=False только при ЯВНОМ нарушении; отсутствие данных → unknown."""
+    reasons, unknown = [], []
+    cat = (f.get("category") or "").strip().lower()
+    if cat:
+        cats = str(item.get("categories") or "").lower()
+        if not cats:
+            unknown.append("категория неизвестна")
+        elif cat not in cats:                       # подстрока по полю категорий («кофейня» ловит «кафе; кофейня»)
+            reasons.append(f"не «{f['category']}»")
+    mr = f.get("min_rating")
+    if mr:
+        r = item.get("rating")
+        if r is None:
+            unknown.append("рейтинг неизвестен")
+        elif r < float(mr):
+            reasons.append(f"рейтинг {r} < {mr}")
+    dist = f.get("max_dist_km")
+    if dist and f.get("user_lat") is not None and f.get("user_lng") is not None:
+        lat, lng = item.get("lat"), item.get("lng")
+        if lat is None or lng is None:
+            unknown.append("гео неизвестно")
+        else:
+            km = _haversine_km(float(f["user_lat"]), float(f["user_lng"]), lat, lng)
+            if km > float(dist):
+                reasons.append(f"{km:.1f} км > {dist} км")
+    return (not reasons), reasons, unknown
+
+
+def _norm_filters(filters):
+    """Валидация фильтров из запроса → dict только с активными полями (или None)."""
+    if not isinstance(filters, dict):
+        return None
+    f = {}
+    if str(filters.get("category") or "").strip():
+        f["category"] = str(filters["category"]).strip()
+    for k in ("min_rating", "max_dist_km", "user_lat", "user_lng"):
+        v = filters.get(k)
+        if v is None or v == "":
+            continue
+        try:
+            f[k] = float(v)
+        except (TypeError, ValueError):
+            pass
+    if "max_dist_km" in f and ("user_lat" not in f or "user_lng" not in f):
+        f.pop("max_dist_km")                        # радиус без координат пользователя не имеет смысла
+    return f or None
+
+
+_CATEGORIES = None       # топ категорий корпуса (для дропдауна фильтра), лениво
+
+
+def top_categories(n=40):
+    """[{name, count}] — самые частые категории корпуса (поле categories = «Кафе; кофейня»)."""
+    global _CATEGORIES
+    if _CATEGORIES is None:
+        from collections import Counter
+        boot()
+        c = Counter()
+        for cats in CTX.meta_by_pid.get("categories", []):
+            for t in str(cats or "").split(";"):
+                t = t.strip().lower()
+                if t:
+                    c[t] += 1
+        _CATEGORIES = [{"name": k, "count": v} for k, v in c.most_common(200)]
+    return _CATEGORIES[:n]
+
+
 def get_reranker(hf_id):
     """Кэшированная загрузка реранкера по HF-id[@revision] (потокобезопасно)."""
     with _RR_LOCK:
@@ -369,7 +454,7 @@ CSS = """
 
 
 def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False,
-                 sort_by="relevance", judge=False):
+                 sort_by="relevance", judge=False, filters=None):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
@@ -379,7 +464,11 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
       Применяется к топ-N шортлисту ПО РЕЛЕВАНТНОСТИ (не ко всему пулу!) — иначе «по рейтингу»
       вытащит нерелевантные, но высокорейтинговые места. Релевантность остаётся видимой (score/delta).
     judge=True: приклеить оценки судьи (gold full-pool) к карточкам + метрики prec@N/ср.оценка.
-      Работает только если запрос ДОСЛОВНО из gold (67 шт.); иначе judge.matched=False."""
+      Работает только если запрос ДОСЛОВНО из gold (67 шт.); иначе judge.matched=False.
+    filters: драфт-фильтрация (этап 1) — {category, min_rating, max_dist_km, user_lat, user_lng}.
+      ПОСТ-фильтр по пулу в порядке реранка: прошедшие добирают топ-N (бэкфилл из глубины),
+      скрытые → filtered_out с причинами (прозрачность: фильтр ничего не «испаряет»);
+      нет данных по полю → НЕ скрываем, помечаем filter_unknown («молчит ≠ опровергнуто»)."""
     import time
     boot()
     from src import retrieval as R
@@ -437,10 +526,38 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     def _safe(x):                       # nan/inf → 0.0 (JSONResponse allow_nan=False иначе 500)
         x = round(float(x), 2)
         return x if x == x and abs(x) != float("inf") else 0.0
-    reranked = collect((pool[idx] for idx in order),
-                       lambda pid: {"retriever_rank": retr_rank[pid] + 1,
-                                    "delta": retr_rank[pid] - rr_pos[pid],   # по ПОЛНЫМ позициям
-                                    "score": _safe(score_by_pid[pid])})
+    def _extra_re(pid):
+        return {"retriever_rank": retr_rank[pid] + 1,
+                "delta": retr_rank[pid] - rr_pos[pid],   # по ПОЛНЫМ позициям
+                "score": _safe(score_by_pid[pid])}
+
+    f = _norm_filters(filters)
+    filtered_out = []
+    if f is None:
+        reranked = collect((pool[idx] for idx in order), _extra_re)
+    else:
+        # фильтр-проход по ПОЛНОМУ реранк-порядку: прошедшие → топ-N (бэкфилл из глубины пула),
+        # явно нарушившие → filtered_out (кап), нет данных → пропускаем с пометкой
+        reranked, seen = [], set()
+        for idx in order:
+            pid = pool[idx]
+            k = _title_key(pid) if dedup else pid
+            if k in seen:
+                continue
+            seen.add(k)
+            item = dict(_card_dict(pid), **_extra_re(pid))
+            ok, reasons, unknown = _filter_eval(item, f)
+            if ok:
+                if unknown:
+                    item["filter_unknown"] = unknown
+                item["rank"] = len(reranked) + 1
+                reranked.append(item)
+                if len(reranked) >= top_n:
+                    break
+            elif len(filtered_out) < FILTERED_OUT_CAP:
+                item["rank"] = rr_pos[pid] + 1          # где стояло бы без фильтра (позиция реранка)
+                item["filter_reasons"] = reasons
+                filtered_out.append(item)
 
     # ── сортировка выдачи: пересортировка топ-N шортлиста (релевантность уже отобрала кандидатов)
     if sort_by == "rating":            # None → в конец; tie-break по числу отзывов
@@ -461,6 +578,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                 it["judge_g"] = grades.get(it["pid"])
             for it in reranked:
                 it["judge_g"] = grades.get(it["pid"])
+            for it in filtered_out:                     # видно, если фильтр скрыл релевантное (g=3!)
+                it["judge_g"] = grades.get(it["pid"])
             judge_block = {"matched": True, "source": _JUDGE_SRC,
                            "metrics": {"retriever": _judge_metrics(retriever, all_grades=grades),
                                        "reranked": _judge_metrics(reranked, all_grades=grades)}}
@@ -474,6 +593,9 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     out = {"query": query, "reranker": reranker_label, "pool_size": pool_size,
            "dedup": bool(dedup), "sort_by": sort_by, "timing_ms": timing_ms,
            "retriever": retriever, "reranked": reranked}
+    if f is not None:
+        out["filters"] = f
+        out["filtered_out"] = filtered_out
     if judge_block is not None:
         out["judge"] = judge_block
     return out

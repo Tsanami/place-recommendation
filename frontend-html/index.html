@@ -62,6 +62,32 @@
       <button id="geo" class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">📍 расстояние от меня</button>
       <span id="rrInfo" class="opacity-60 text-xs"></span>
     </div>
+    <!-- драфт-фильтрация (этап 1): пост-фильтр по пулу, скрытое не исчезает — секция «Скрыто фильтром» -->
+    <div class="flex flex-wrap gap-3 items-center mb-2 text-sm">
+      <span class="text-xs font-semibold opacity-60">Фильтры:</span>
+      <label class="flex items-center gap-1">категория
+        <select id="fcat" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 max-w-[180px]">
+          <option value="">все</option>
+        </select>
+      </label>
+      <label class="flex items-center gap-1">рейтинг
+        <select id="frating" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
+          <option value="">любой</option>
+          <option value="4">4.0+</option>
+          <option value="4.5">4.5+</option>
+          <option value="4.8">4.8+</option>
+        </select>
+      </label>
+      <label class="flex items-center gap-1" title="нужна геолокация — кнопка «📍 расстояние от меня»">радиус
+        <select id="fdist" disabled class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 disabled:opacity-40">
+          <option value="">любой</option>
+          <option value="1">1 км</option>
+          <option value="2">2 км</option>
+          <option value="5">5 км</option>
+          <option value="10">10 км</option>
+        </select>
+      </label>
+    </div>
 
     <!-- Онбординг: приветственный empty-state (прячется после первого поиска) -->
     <div id="onboarding" class="rounded-2xl border border-slate-200 dark:border-slate-800 p-6 mb-4 text-center">
@@ -248,6 +274,51 @@
       return `<div class="text-[11px] mt-1 flex items-center gap-2 flex-wrap">${bits.join("")}</div>`;
     }
 
+    // ---- драфт-фильтрация (этап 1) ----
+    function activeFilters() {
+      const f = {};
+      if ($("fcat").value) f.category = $("fcat").value;
+      if ($("frating").value) f.min_rating = +$("frating").value;
+      if ($("fdist").value && USER) {
+        f.max_dist_km = +$("fdist").value;
+        f.user_lat = USER.lat; f.user_lng = USER.lng;
+      }
+      return Object.keys(f).length ? f : null;
+    }
+
+    async function loadCategories() {
+      const api = apiBase();
+      if (api === null) return;
+      try {
+        const d = await (await fetch(api + "/categories")).json();
+        $("fcat").innerHTML = '<option value="">все</option>' +
+          (d.categories || []).map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.count})</option>`).join("");
+      } catch (e) { /* тихо: фильтр по категории просто останется пустым */ }
+    }
+
+    // Чипы фильтра на карточке: красные — почему скрыта, серые — «данных нет, не скрываем»
+    function filterChips(item) {
+      const out = [];
+      for (const r of item.filter_reasons || [])
+        out.push(`<span class="text-[11px] px-1.5 py-0.5 rounded-md bg-red-500/10 text-red-600 dark:text-red-400">${esc(r)}</span>`);
+      for (const u of item.filter_unknown || [])
+        out.push(`<span class="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70" title="нет данных по полю — место НЕ скрыто (молчит ≠ опровергнуто)">${esc(u)}</span>`);
+      return out.join(" ");
+    }
+
+    // Свёрнутая секция скрытых фильтром мест — прозрачность: фильтр ничего не «испаряет».
+    function filteredSection(d) {
+      const fo = d.filtered_out || [];
+      if (!fo.length) return "";
+      return `<details class="mt-3 rounded-xl border border-red-200 dark:border-red-900/40">
+        <summary class="cursor-pointer select-none px-4 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400">
+          Скрыто фильтром: ${fo.length}${fo.length >= 20 ? "+" : ""} — развернуть
+          <span class="font-normal opacity-60">(#N = позиция, где место стояло бы без фильтра)</span>
+        </summary>
+        <div class="px-3 pb-3 opacity-80">${fo.map(card).join("")}</div>
+      </details>`;
+    }
+
     // Вариант B: продуктовая карточка (фото слева, инфо справа), без внутренностей каскада.
     function card(item) {
       const rating = item.rating != null
@@ -268,7 +339,7 @@
         ${gallery}
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${judgeChip(item)}
+            <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${judgeChip(item)} ${filterChips(item)}
           </div>
           <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
           <div class="text-xs opacity-70">${rating}</div>
@@ -294,6 +365,7 @@
             query, reranker: $("rr").value,
             pool_size: +$("pool").value, top_n: +$("topn").value,
             sort_by: $("sort").value, judge: $("judge").checked,
+            filters: activeFilters(),
           }),
         });
         const d = await r.json();
@@ -307,7 +379,7 @@
           + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "")
           + judgeLine(d);
         LAST = d.reranked;
-        $("results").innerHTML = LAST.map(card).join("");
+        $("results").innerHTML = LAST.map(card).join("") + filteredSection(d);
         $("onboarding").style.display = "none";   // онбординг показан только до первого поиска
       } catch (e) {
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
@@ -333,10 +405,10 @@
     });
     $("go").addEventListener("click", search);
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
-    // смена принципа ранжирования / режима оценок — сразу пересчёт (если запрос уже введён)
-    $("sort").addEventListener("change", () => { if ($("q").value.trim()) search(); });
-    $("judge").addEventListener("change", () => { if ($("q").value.trim()) search(); });
-    $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); });
+    // смена принципа ранжирования / режима оценок / фильтров — сразу пересчёт (если запрос уже введён)
+    for (const id of ["sort", "judge", "fcat", "frating", "fdist"])
+      $(id).addEventListener("change", () => { if ($("q").value.trim()) search(); });
+    $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); await loadCategories(); });
     $("geo").addEventListener("click", () => {
       if (!navigator.geolocation) { $("geo").textContent = "📍 гео недоступно"; return; }
       $("geo").textContent = "📍 определяю…";
@@ -344,6 +416,7 @@
         (p) => {
           USER = { lat: p.coords.latitude, lng: p.coords.longitude };
           $("geo").textContent = "📍 расстояние: вкл";
+          $("fdist").disabled = false;                                  // радиус-фильтр теперь доступен
           if (LAST) $("results").innerHTML = LAST.map(card).join("");   // пересчитать с расстоянием
         },
         () => { $("geo").textContent = "📍 доступ отклонён"; });
@@ -381,7 +454,7 @@
     // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
     const _exp = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "");
     if (_exp) $("api").value = _exp;
-    checkHealth().then((ok) => { if (ok) loadRerankers(); });
+    checkHealth().then((ok) => { if (ok) { loadRerankers(); loadCategories(); } });
     loadShowcase();
   </script>
 </body>

@@ -74,6 +74,8 @@ class SearchReq(BaseModel):
     top_n: int = demo.DEFAULT_TOPN
     sort_by: str = "relevance"                  # relevance|rating|reviews — принцип ранжирования выдачи
     judge: bool = False                         # приклеить оценки судьи (только gold-запросы) + метрики
+    filters: dict | None = None                 # драфт-фильтрация: {category, min_rating, max_dist_km,
+                                                #   user_lat, user_lng}; валидируется в _norm_filters
 
 
 @app.get("/")
@@ -109,12 +111,18 @@ def rerankers():
             "loaded": list(demo._RERANKERS)}
 
 
+@app.get("/categories")
+def categories(n: int = 40):
+    """Топ категорий корпуса — для дропдауна драфт-фильтра на фронте."""
+    return {"categories": demo.top_categories(n)}
+
+
 @app.post("/search")
 def search(req: SearchReq):
     label = req.reranker or list(demo.RERANKERS_UI)[0]
     try:
         return demo.cascade_data(req.query, label, req.pool_size, req.top_n,
-                                 sort_by=req.sort_by, judge=req.judge)
+                                 sort_by=req.sort_by, judge=req.judge, filters=req.filters)
     except Exception as e:
         import traceback
         traceback.print_exc()   # трейс в логи uvicorn
