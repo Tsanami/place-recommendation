@@ -3,126 +3,313 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Рекомендация мест — каскад retrieve→rerank</title>
+  <title>Места — гид по Москве</title>
+
+  <!-- Шрифты: Unbounded (логотип/заголовки) + Onest (текст). Оба с кириллицей. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;500;700&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Карта: Leaflet + тайлы OSM. CSS до Tailwind — препойнты Tailwind по специфичности не перебьют. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
   <!-- Tailwind через CDN: ноль сборки. Для прод-версии заменить на билд-плагин. -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cream: "#FAF8F5",      // тёплый off-white — фон
+            ink:   "#1A1A1A",      // почти чёрный — текст
+            terra: "#E4572E",      // единственный акцент: CTA, активные состояния, пины
+          },
+          fontFamily: {
+            display: ['Unbounded', 'system-ui', 'sans-serif'],
+            sans:    ['Onest', 'system-ui', 'sans-serif'],
+          },
+          borderRadius: { card: "20px", photo: "16px" },
+        },
+      },
+    };
+  </script>
+
   <style>
+    :root { --dock-h: 76px; }
+
+    html { scroll-behavior: smooth; }
+    body {
+      background: #FAF8F5; color: #1A1A1A;
+      font-family: 'Onest', system-ui, sans-serif;
+      overflow-x: hidden;                  /* dev-панель в закрытом состоянии уезжает за правый край */
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-display { font-family: 'Unbounded', system-ui, sans-serif; }
     .hide-sb::-webkit-scrollbar { display: none; }
     .hide-sb { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Обрезка текста: свои классы, чтобы не зависеть от наличия line-clamp-плагина в CDN-сборке */
+    .clamp-1, .clamp-2, .clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+    .clamp-1 { -webkit-line-clamp: 1; } .clamp-2 { -webkit-line-clamp: 2; } .clamp-3 { -webkit-line-clamp: 3; }
+
+    /* ───────── Док поиска: один и тот же элемент плавно ужимается в sticky-хедер ─────────
+       Никакого переноса DOM — состояние переключает класс body.searched, анимируют CSS-переходы. */
+    .dock { position: sticky; top: 0; z-index: 30; transition: background .35s ease, box-shadow .35s ease; }
+    .dock-inner {
+      display: flex; flex-direction: column; align-items: center; gap: 22px;
+      padding: 13vh 20px 44px; max-width: 1400px; margin: 0 auto;
+      transition: padding .45s cubic-bezier(.4,0,.2,1), gap .45s cubic-bezier(.4,0,.2,1);
+    }
+    body.searched .dock {
+      background: rgba(250,248,245,.86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 1px 0 rgba(26,26,26,.07);
+    }
+    body.searched .dock-inner { flex-direction: row; gap: 16px; padding: 13px 20px; }
+
+    .logo { font-size: clamp(40px, 7vw, 60px); line-height: 1; letter-spacing: -.03em;
+            transition: font-size .45s cubic-bezier(.4,0,.2,1); white-space: nowrap; }
+    body.searched .logo { font-size: 19px; }
+    .logo .dot { color: #E4572E; }
+
+    #slogan { opacity: 1; max-height: 70px; transition: opacity .3s ease, max-height .45s ease, margin .45s ease; }
+    /* в доке слоган не просто прячется: без flex:0 0 0 он остаётся флекс-элементом
+       и продолжает отъедать ширину у поля ввода (на 375px от текста запроса оставалось 17px) */
+    body.searched #slogan { opacity: 0; max-height: 0; margin: 0; overflow: hidden; flex: 0 0 0; width: 0; }
+
+    .searchwrap { width: 100%; max-width: 680px; height: 64px; transition: height .45s cubic-bezier(.4,0,.2,1), max-width .45s cubic-bezier(.4,0,.2,1); }
+    body.searched .searchwrap { height: 48px; max-width: none; flex: 1 1 auto; }
+    .searchwrap input { height: 100%; }
+    body.searched .search-btn-text { display: none; }   /* в доке у кнопки остаётся только иконка */
+    /* ...а вместе с текстом кнопки ужимаются и паддинги поля — иначе на 375px под текст
+       запроса не остаётся ширины (pl-14 + pr-32 = 184px при поле ~190px) */
+    body.searched .searchwrap input { padding-left: 44px; padding-right: 60px; }
+    body.searched .searchwrap .s-icon { left: 14px; }
+    @media (max-width: 640px) {
+      body.searched .logo { font-size: 17px; }
+      body.searched .searchwrap input { padding-left: 38px; padding-right: 54px; font-size: 15px; }
+      body.searched .searchwrap .s-icon { left: 11px; width: 16px; height: 16px; }
+      body.searched .dock-inner { gap: 10px; padding: 10px 14px; }
+    }
+
+    body.searched #hero { display: none; }
+    body:not(.searched) #app { display: none; }
+
+    /* ───────── Карточка ───────── */
+    .card {
+      background: #fff; border-radius: 20px; overflow: hidden;
+      transition: transform .22s ease, box-shadow .22s ease;
+    }
+    .card:hover { transform: translateY(-3px); box-shadow: 0 14px 34px -12px rgba(26,26,26,.22); }
+    .card.card-active { box-shadow: 0 0 0 2px #E4572E, 0 14px 34px -12px rgba(228,87,46,.35); }
+    .ph { position: relative; aspect-ratio: 4 / 3; border-radius: 16px; overflow: hidden; background: #F0EBE4; }
+    .ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
+              transition: transform .5s ease; }
+    .card:hover .ph img { transform: scale(1.04); }
+    /* фолбэк лежит ПОД фото: если картинка не загрузилась — onerror снимает её, фолбэк проступает */
+    .ph-fallback { position: absolute; inset: 0; display: grid; place-items: center; font-size: 56px; opacity: .55; z-index: 0; }
+
+    .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: #F1ECE5; color: #6B6259;
+           white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+    .why { background: #FBF2EE; border-radius: 12px; }
+
+    /* ───────── Dev Mode: не display:none (иначе нет анимации) и без сдвига B2C-вёрстки ───────── */
+    .dev-info {
+      opacity: 0; transform: translateY(-4px) scale(.96); pointer-events: none;
+      transition: opacity .25s ease, transform .25s ease;
+    }
+    body.dev .dev-info { opacity: 1; transform: none; pointer-events: auto; }
+    /* блочные dev-панели: высота едет через grid-rows 0fr→1fr, место в потоке не резервируется */
+    .dev-block { display: grid; grid-template-rows: 0fr; opacity: 0;
+                 transition: grid-template-rows .35s cubic-bezier(.4,0,.2,1), opacity .25s ease; }
+    body.dev .dev-block { grid-template-rows: 1fr; opacity: 1; }
+    .dev-block > * { overflow: hidden; min-height: 0; }
+
+    .ce-badge { background: rgba(26,26,26,.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #fff; }
+
+    /* ───────── Карта ───────── */
+    #map { height: 100%; width: 100%; border-radius: 20px; background: #EDE7DF; z-index: 0; }
+    .leaflet-container { font-family: 'Onest', system-ui, sans-serif; }
+    .pin {
+      width: 30px; height: 30px; border-radius: 999px; background: #E4572E; color: #fff;
+      display: grid; place-items: center; font-size: 12px; font-weight: 700;
+      box-shadow: 0 2px 8px rgba(26,26,26,.35); border: 2px solid #fff;
+      transition: transform .18s ease, background .18s ease;
+    }
+    .pin-active .pin { transform: scale(1.35); background: #1A1A1A; z-index: 500; }
+    .pin-wrap { background: none; border: none; }
+
+    /* мобилка: колонка карты превращается в полноэкранный оверлей по кнопке «Карта» */
+    @media (max-width: 1023px) {
+      #mapCol { position: fixed; inset: 0; z-index: 50; display: none; padding: 12px; background: #FAF8F5; }
+      body.map-open #mapCol { display: block; }
+      body.map-open { overflow: hidden; }
+      #map { border-radius: 16px; }
+    }
+    @media (min-width: 1024px) { #mapClose, #mapBtn { display: none !important; } }
+
+    /* скелетоны */
+    @keyframes shimmer { 0% { opacity: .55 } 50% { opacity: 1 } 100% { opacity: .55 } }
+    .sk { background: #EFE9E1; border-radius: 8px; animation: shimmer 1.4s ease-in-out infinite; }
+
     /* dev-сайдбар закреплён кликом по язычку (иначе выезжает только по наведению) */
     #devbar.pinned { transform: translateX(0) !important; }
-    /* панель в закрытом состоянии уезжает за правый край — скрываем от неё гор. скролл */
-    body { overflow-x: hidden; }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen">
-  <div class="max-w-6xl mx-auto px-4 py-6">
-    <!-- Заголовок -->
-    <header class="mb-5">
-      <h1 id="brand" title="Наверх"
-          class="text-2xl font-bold inline-block cursor-pointer select-none hover:opacity-75 transition-opacity">🗺️ Рекомендация мест Москвы</h1>
-    </header>
 
-    <!-- Поиск -->
-    <div class="flex flex-wrap gap-2 items-center mb-3">
-      <input id="q" type="text" placeholder="напр. уютная кофейня поработать с ноутбуком" autofocus
-             class="flex-1 min-w-[260px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
-      <button id="go" class="px-5 py-2 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-500 disabled:opacity-50">Искать</button>
+<body>
+  <!-- ═══════════ ДОК ПОИСКА: экран 1 — по центру, после поиска — sticky-хедер ═══════════ -->
+  <div class="dock">
+    <div class="dock-inner">
+      <h1 id="brand" title="Рекомендация мест Москвы — наверх"
+          class="logo font-display font-bold cursor-pointer select-none">Места<span class="dot">.</span></h1>
+
+      <p id="slogan" class="text-[17px] sm:text-[19px] text-ink/55 text-center max-w-xl">
+        Опиши словами, куда хочешь — найдём место в Москве
+      </p>
+
+      <form id="searchForm" class="searchwrap relative" autocomplete="off">
+        <svg class="s-icon absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-ink/35 pointer-events-none transition-all"
+             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+        </svg>
+        <input id="q" type="text" placeholder="уютная кофейня поработать с ноутбуком" autofocus
+               class="w-full pl-14 pr-32 rounded-full bg-white text-[16px] placeholder:text-ink/30
+                      outline-none ring-1 ring-ink/10 focus:ring-2 focus:ring-terra transition-shadow
+                      shadow-[0_2px_20px_-8px_rgba(26,26,26,.18)]" />
+        <button id="go" type="submit"
+                class="absolute right-2 top-1/2 -translate-y-1/2 h-[calc(100%-16px)] px-5 rounded-full
+                       bg-terra text-white font-semibold text-[15px] flex items-center gap-2
+                       hover:bg-[#cf4a24] active:scale-[.98] disabled:opacity-50 transition">
+          <span class="search-btn-text">Найти</span>
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14M13 6l6 6-6 6" />
+          </svg>
+        </button>
+      </form>
     </div>
-    <!-- Фильтры и сортировка (пользовательские). Dev-настройки — в правом сайдбаре. -->
-    <div class="flex flex-wrap gap-3 items-center mb-2 text-sm">
-      <label class="flex items-center gap-1">категория
-        <select id="fcat" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 max-w-[180px]">
-          <option value="">все</option>
-        </select>
-      </label>
-      <label class="flex items-center gap-1">рейтинг
-        <select id="frating" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
-          <option value="">любой</option>
-          <option value="4">4.0+</option>
-          <option value="4.5">4.5+</option>
-          <option value="4.8">4.8+</option>
-        </select>
-      </label>
-      <label class="flex items-center gap-1">сортировка
-        <select id="sort" class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
+  </div>
+
+  <!-- ═══════════ ЭКРАН 1: примеры ═══════════ -->
+  <section id="hero" class="max-w-3xl mx-auto px-5 pb-24 text-center">
+    <div id="chips" class="flex flex-wrap gap-2.5 justify-center"></div>
+
+    <button id="moreEx" class="mt-7 text-[13px] text-ink/45 hover:text-terra transition">
+      ещё примеры запросов ↓
+    </button>
+    <div id="more" class="hidden mt-6 text-left">
+      <div id="examples"></div>
+      <div id="showcase" class="mt-8"></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ ЭКРАН 2: выдача + карта ═══════════ -->
+  <main id="app" class="max-w-[1400px] mx-auto px-5 pb-20 pt-5">
+
+    <!-- строка статуса + пользовательские фильтры -->
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-3 mb-4">
+      <div id="msg" class="text-[15px] text-ink/60 min-w-0"></div>
+      <div class="flex items-center gap-2 text-[13px] w-full overflow-x-auto hide-sb
+                  lg:w-auto lg:ml-auto lg:flex-wrap lg:overflow-visible">
+        <select id="sort" class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition outline-none cursor-pointer">
           <option value="relevance">по релевантности</option>
           <option value="rating">по рейтингу</option>
           <option value="reviews">по кол-ву отзывов</option>
         </select>
-      </label>
-      <label class="flex items-center gap-1" title="нужна геолокация — кнопка «📍 расстояние от меня»">радиус
-        <select id="fdist" disabled class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 disabled:opacity-40">
-          <option value="">любой</option>
+        <select id="fcat" class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition outline-none cursor-pointer max-w-[190px]">
+          <option value="">все категории</option>
+        </select>
+        <select id="frating" class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition outline-none cursor-pointer">
+          <option value="">любой рейтинг</option>
+          <option value="4">4.0+</option>
+          <option value="4.5">4.5+</option>
+          <option value="4.8">4.8+</option>
+        </select>
+        <select id="fdist" disabled title="нужна геолокация — кнопка «рядом со мной»"
+                class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 transition outline-none cursor-pointer disabled:opacity-40 disabled:cursor-default">
+          <option value="">любой радиус</option>
           <option value="1">1 км</option>
           <option value="2">2 км</option>
           <option value="5">5 км</option>
           <option value="10">10 км</option>
         </select>
-      </label>
-      <button id="geo" class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">📍 расстояние от меня</button>
+        <button id="geo" class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition">📍 рядом со мной</button>
+      </div>
     </div>
 
-    <!-- Онбординг: приветственный empty-state (прячется после первого поиска) -->
-    <div id="onboarding" class="rounded-2xl border border-slate-200 dark:border-slate-800 p-6 mb-4 text-center">
-      <div class="text-4xl">🗺️</div>
-      <h2 class="text-lg font-semibold mt-2">Опиши место словами — подберём подходящее</h2>
-      <p class="opacity-70 text-sm mt-1 max-w-xl mx-auto">
-        Поиск по местам Москвы на естественном языке (кафе, бары, парки, музеи) — по смыслу запроса,
-        а не по ключевым словам.
-      </p>
-      <p class="text-xs opacity-60 mt-5">Попробуй один из примеров:</p>
-      <div id="examples" class="flex flex-wrap gap-2 justify-center mt-2 text-xs"></div>
-      <div id="showcase" class="mt-6"></div>
+    <!-- dev: панель метрик судьи (над выдачей) -->
+    <div id="metrics" class="dev-block"><div></div></div>
+    <!-- dev: техстрока (пул / реранкер / тайминги) -->
+    <div id="msgDev" class="dev-block"><div></div></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_400px] gap-6 items-start mt-1">
+      <div class="min-w-0">
+        <div id="results" class="grid grid-cols-1 sm:grid-cols-2 gap-5"></div>
+        <div id="pager"></div>
+        <div id="filtered"></div>
+      </div>
+
+      <div id="mapCol" class="lg:sticky lg:top-[92px] lg:h-[calc(100vh-120px)]">
+        <div class="relative h-full min-h-[320px]">
+          <div id="map"></div>
+          <button id="mapClose" class="absolute right-3 top-3 z-[400] w-10 h-10 rounded-full bg-white shadow-lg text-xl leading-none">×</button>
+        </div>
+      </div>
     </div>
 
-    <!-- Статус / результаты -->
-    <div id="msg" class="text-sm opacity-70 mb-3"></div>
-    <div id="results"></div>
-  </div>
+    <button id="mapBtn" class="lg:hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 px-5 py-3 rounded-full
+                               bg-ink text-white text-sm font-semibold shadow-xl flex items-center gap-2">
+      🗺 Карта
+    </button>
+  </main>
 
-  <!-- Dev-сайдбар: язычок у правого края, выезжает по наведению, клик по язычку — закрепить -->
-  <div id="devbar" class="fixed top-0 right-0 h-full z-40 flex items-center
+  <!-- ═══════════ Dev-сайдбар: язычок у правого края, наведение — выезд, клик — закрепить ═══════════ -->
+  <div id="devbar" class="fixed top-0 right-0 h-full z-[60] flex items-center
                           translate-x-80 hover:translate-x-0 transition-transform duration-200">
     <button id="devTab" title="Настройки разработчика · клик — закрепить"
-            class="shrink-0 px-1.5 py-8 rounded-l-xl border border-r-0 border-slate-300 dark:border-slate-700
-                   bg-white dark:bg-slate-900 shadow-lg text-slate-400 hover:text-indigo-600">
+            class="shrink-0 px-1.5 py-8 rounded-l-xl bg-white shadow-lg text-ink/35 hover:text-terra">
       <span id="devArrow" class="text-lg leading-none">‹</span>
     </button>
-    <aside class="w-80 h-full overflow-y-auto p-4 space-y-4 text-sm
-                  border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-      <div class="font-semibold text-xs uppercase tracking-wide opacity-60">Настройки разработчика</div>
+    <aside class="w-80 h-full overflow-y-auto p-4 space-y-4 text-sm bg-white shadow-2xl">
+      <div class="font-semibold text-xs uppercase tracking-wide text-ink/45">Настройки разработчика</div>
+
+      <label class="flex items-center gap-2 p-2.5 rounded-xl bg-cream cursor-pointer"
+             title="Показать технические элементы: CE-скор, подъём реранкером, оценки судьи, панель метрик">
+        <input id="devmode" type="checkbox" class="accent-[#E4572E]" />
+        <span class="font-semibold">Dev Mode</span>
+        <span class="text-xs text-ink/45 ml-auto">техданные в UI</span>
+      </label>
 
       <label class="block">Реранкер
-        <select id="rr" class="mt-1 w-full px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></select>
+        <select id="rr" class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none"></select>
       </label>
 
       <div class="flex gap-2">
         <label class="flex-1">пул
           <input id="pool" type="number" value="100" min="20" max="200" step="10"
-                 class="mt-1 w-full px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700" />
+                 class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none" />
         </label>
         <label class="flex-1" title="сколько мест достать всего (листаются по 10)">результатов
           <input id="topn" type="number" value="30" min="5" max="100" step="5"
-                 class="mt-1 w-full px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700" />
+                 class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none" />
         </label>
       </div>
 
       <label class="flex items-center gap-2" title="Оценки судьи 0-3 на карточках + метрики. Работает для запросов из gold-набора.">
-        <input id="judge" type="checkbox" class="accent-indigo-600" /> оценки судьи
+        <input id="judge" type="checkbox" class="accent-[#E4572E]" /> оценки судьи
       </label>
 
       <label class="flex items-center gap-2" title="Рисовать из fixtures.json без бэкенда — для итераций по UI. Включается автоматически, если бэкенд недоступен.">
         <input id="offline" type="checkbox" class="accent-amber-500" /> офлайн (демо-данные)
       </label>
-      <div id="offlineInfo" class="text-xs opacity-60 -mt-2"></div>
+      <div id="offlineInfo" class="text-xs text-ink/45 -mt-2"></div>
 
-      <div class="pt-3 border-t border-slate-200 dark:border-slate-800">
-        <div class="text-xs font-semibold opacity-60 mb-1">Backend URL</div>
+      <div class="pt-3 border-t border-ink/10">
+        <div class="text-xs font-semibold text-ink/45 mb-1">Backend URL</div>
         <input id="api" type="text" placeholder="пусто = тот же сервер"
-               class="w-full px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs" />
-        <button id="apiBtn" class="mt-2 w-full px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs hover:bg-slate-700">Подключить</button>
-        <div id="apiStatus" class="text-xs opacity-70 mt-2 leading-relaxed"></div>
+               class="w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 text-xs outline-none" />
+        <button id="apiBtn" class="mt-2 w-full px-3 py-1.5 rounded-lg bg-ink text-white text-xs hover:bg-ink/105 transition">Подключить</button>
+        <div id="apiStatus" class="text-xs text-ink/60 mt-2 leading-relaxed"></div>
       </div>
     </aside>
   </div>
@@ -131,15 +318,32 @@
     // Тематические подборки (онбординг): категории и сценарии из gold-запросов.
     // Последняя — намеренно «трудная» (сленг/опечатки): показать, где качество проседает.
     const COLLECTIONS = [
-      { t: "☕ Кофе и работа", c: "#d97706", q: ["тихая спешелти кофейня поработать с ноутом","вкусный матча латте на кокосовом молоке","минималистичная кофейня в скандинавском стиле","недорогой кофе с собой и сэндвич","коворкинги и пространства для работы"] },
-      { t: "🍽️ Где поесть", c: "#dc2626", q: ["где поесть стейки","грузинские рестораны","настоящая неаполитанская пицца из дровяной печи","где крутят самую годную шавуху","азиатская кухня"] },
-      { t: "🍸 Вечер и компания", c: "#7c3aed", q: ["в бар с друзьями","камерный бар с авторскими коктейлями без вывески","бары с разливным пивом и настолками у метро","кальянные с настольными играми","где поиграть в настолки с незнакомой компанией"] },
-      { t: "❤️ Свидание и события", c: "#db2777", q: ["куда сходить с девушкой на свидание","ресторан для свидания с панорамным видом на ночной город","красивое место на годовщину с живой музыкой","где отпраздновать день рождения с друзьями","где отметить корпоратив на 30 человек с красивым видом и играми"] },
-      { t: "🌳 На воздухе", c: "#16a34a", q: ["тихие набережные где можно посидеть с книгой","парки для прогулки с собакой","экотропы с красивым видом","места где пожарить шашлык на мангале пикник","аквапарки в москве"] },
-      { t: "🎨 Культура и досуг", c: "#2563eb", q: ["в какие музеи надо сходить","музей современного искусства с бесплатным входом","кинотеатры москва","компьютерные клубы","развлечения для туристов"] },
-      { t: "✨ Необычное / вайб", c: "#0891b2", q: ["догфрендли кофейня пускают с большой собакой","заведения с животными и котиками","кофейня с розовыми стенами и неоном","хипстерское кафе чисто пофоткаться","залипательное место с красивым интерьером"] },
-      { t: "🧪 Трудные (сленг/опечатки)", c: "#64748b", q: ["кофе с мерным молоком","матча на альтернативном молоке серф","ресторан с панарамным видам на центр","быстрый двойной чизбургер с картошкой","вайбовые места на ночь с друзьями","вегитерианская еда без меса"] },
+      { t: "Кофе и работа", c: "#d97706", q: ["тихая спешелти кофейня поработать с ноутом","вкусный матча латте на кокосовом молоке","минималистичная кофейня в скандинавском стиле","недорогой кофе с собой и сэндвич","коворкинги и пространства для работы"] },
+      { t: "Где поесть", c: "#dc2626", q: ["где поесть стейки","грузинские рестораны","настоящая неаполитанская пицца из дровяной печи","где крутят самую годную шавуху","азиатская кухня"] },
+      { t: "Вечер и компания", c: "#7c3aed", q: ["в бар с друзьями","камерный бар с авторскими коктейлями без вывески","бары с разливным пивом и настолками у метро","кальянные с настольными играми","где поиграть в настолки с незнакомой компанией"] },
+      { t: "Свидание и события", c: "#db2777", q: ["куда сходить с девушкой на свидание","ресторан для свидания с панорамным видом на ночной город","красивое место на годовщину с живой музыкой","где отпраздновать день рождения с друзьями","где отметить корпоратив на 30 человек с красивым видом и играми"] },
+      { t: "На воздухе", c: "#16a34a", q: ["тихие набережные где можно посидеть с книгой","парки для прогулки с собакой","экотропы с красивым видом","места где пожарить шашлык на мангале пикник","аквапарки в москве"] },
+      { t: "Культура и досуг", c: "#2563eb", q: ["в какие музеи надо сходить","музей современного искусства с бесплатным входом","кинотеатры москва","компьютерные клубы","развлечения для туристов"] },
+      { t: "Необычное / вайб", c: "#0891b2", q: ["догфрендли кофейня пускают с большой собакой","заведения с животными и котиками","кофейня с розовыми стенами и неоном","хипстерское кафе чисто пофоткаться","залипательное место с красивым интерьером"] },
+      { t: "Трудные (сленг/опечатки)", c: "#64748b", q: ["кофе с мерным молоком","матча на альтернативном молоке серф","ресторан с панарамным видам на центр","быстрый двойной чизбургер с картошкой","вайбовые места на ночь с друзьями","вегитерианская еда без меса"] },
     ];
+
+    // 6 чипов первого экрана — ДОСЛОВНО из COLLECTIONS (иначе оценки судьи не приклеятся: ключ — точный текст).
+    const HERO_CHIPS = [
+      "тихая спешелти кофейня поработать с ноутом",
+      "ресторан для свидания с панорамным видом на ночной город",
+      "парки для прогулки с собакой",
+      "камерный бар с авторскими коктейлями без вывески",
+      "музей современного искусства с бесплатным входом",
+      "где крутят самую годную шавуху",
+    ];
+    // страховка от расхождения: чип, которого нет в подборках, не найдётся и в gold
+    (() => {
+      const all = new Set(COLLECTIONS.flatMap((c) => c.q));
+      const bad = HERO_CHIPS.filter((q) => !all.has(q));
+      if (bad.length) console.warn("Чипы не из списка примеров (оценок судьи не будет):", bad);
+    })();
+
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -160,14 +364,14 @@
       no_cache: "Кэш судьи не найден на бэкенде — положи judge_files/judge_cache_goldcrit_llama_cot.jsonl (и перезапусти, если качал давно)",
       no_query_map: "Нет outputs_results/gold_queries.jsonl на бэкенде — кэш ключуется по qid, сопоставить с запросом нечем",
       error: "Оценки судьи не загрузились — смотри лог бэкенда",
-      not_gold: "Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример ниже",
+      not_gold: "Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример с первого экрана",
     };
     function judgeLine(d) {
       if (!d.judge) return "";
       if (!d.judge.matched) {
         const why = JUDGE_REASON[d.judge.reason] || JUDGE_REASON.not_gold;
-        const cls = d.judge.reason && d.judge.reason !== "not_gold" ? "text-amber-600 dark:text-amber-400" : "opacity-70";
-        return `<div class="text-xs mt-1 ${cls}">${esc(why)}</div>`;
+        const cls = d.judge.reason && d.judge.reason !== "not_gold" ? "text-amber-600" : "text-ink/55";
+        return `<div class="text-xs px-4 py-3 rounded-2xl bg-white ${cls}">${esc(why)}</div>`;
       }
       const mm = d.judge.metrics || {};
       const m = mm.reranked, base = mm.retriever;
@@ -175,13 +379,13 @@
       const dlt = (cur, prev) => {               // вклад реранкера относительно ретривера
         if (prev == null || cur == null) return "";
         const x = +(cur - prev).toFixed(3);
-        if (Math.abs(x) < 1e-9) return ` <span class="opacity-40">=</span>`;
-        const c = x > 0 ? "text-green-600 dark:text-green-400" : "text-red-500";
+        if (Math.abs(x) < 1e-9) return ` <span class="text-ink/30">=</span>`;
+        const c = x > 0 ? "text-green-600" : "text-red-500";
         return ` <span class="${c}">${x > 0 ? "+" : ""}${x}</span>`;
       };
       const cell = (label, val, prev, hint) => `
-        <div class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/60" title="${hint}">
-          <div class="text-[10px] uppercase tracking-wide opacity-55">${label}</div>
+        <div class="px-2.5 py-1.5 rounded-xl bg-cream" title="${hint}">
+          <div class="text-[10px] uppercase tracking-wide text-ink/45">${label}</div>
           <div class="font-mono text-[13px] font-semibold">${val}${dlt(
               typeof val === "number" ? val : null, prev)}</div>
         </div>`;
@@ -189,8 +393,8 @@
         ? cell("recall@" + m.shown, m.recall, base ? base.recall : null,
                `найдено ${Math.round(m.recall * m.total_rel)} из ${m.total_rel} релевантных (g≥2) во всём пуле ${m.pool_judged}`)
         : "";
-      return `<div class="mt-2">
-        <div class="flex flex-wrap gap-1.5 items-stretch text-slate-700 dark:text-slate-300">
+      return `<div class="px-4 py-3 rounded-2xl bg-white">
+        <div class="flex flex-wrap gap-1.5 items-stretch text-ink/80">
           ${cell("prec@" + m.shown, m.prec, base ? base.prec : null, "доля релевантных (g≥2) в выдаче")}
           ${cell("nDCG@" + m.shown, m.ndcg_bin, base ? base.ndcg_bin : null, "бинарный nDCG: релевантные должны стоять выше")}
           ${cell("graded nDCG", m.ndcg_graded, base ? base.ndcg_graded : null, "graded nDCG по оценкам 0-3 (различает 2 и 3)")}
@@ -198,16 +402,16 @@
           ${cell("MRR", m.mrr, base ? base.mrr : null, "1/позиция первого релевантного")}
           ${recall}
           ${cell("ср. оценка", m.mean_g, base ? base.mean_g : null, "средний балл судьи по выдаче")}
-          <div class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/60" title="идеальных (g=3) и плохих (g≤1) кандидатов в выдаче">
-            <div class="text-[10px] uppercase tracking-wide opacity-55">состав</div>
+          <div class="px-2.5 py-1.5 rounded-xl bg-cream" title="идеальных (g=3) и плохих (g≤1) кандидатов в выдаче">
+            <div class="text-[10px] uppercase tracking-wide text-ink/45">состав</div>
             <div class="font-mono text-[13px] font-semibold">
-              <span class="text-green-600 dark:text-green-400">${m.perfect}×3</span>
-              <span class="opacity-40">/</span>
+              <span class="text-green-600">${m.perfect}×3</span>
+              <span class="text-ink/30">/</span>
               <span class="text-red-500">${m.bad}×≤1</span>
             </div>
           </div>
         </div>
-        <div class="text-[11px] opacity-55 mt-1">
+        <div class="text-[11px] text-ink/45 mt-1.5">
           зелёное/красное — вклад реранкера относительно ретривера · оценено ${m.judged}/${m.shown} карточек
           · судья: ${esc(d.judge.source || "")}
         </div>
@@ -243,8 +447,8 @@
     function judgeStatusHtml(j) {
       if (!j) return "";
       return j.available
-        ? ` · <span class="text-teal-600 dark:text-teal-400" title="источник: ${esc(j.source || "")}">судья: ${j.n_queries} q</span>`
-        : ` · <span class="text-amber-600 dark:text-amber-400" title="${esc(JUDGE_REASON[j.reason] || "")}">судья: нет данных</span>`;
+        ? ` · <span class="text-teal-600" title="источник: ${esc(j.source || "")}">судья: ${j.n_queries} q</span>`
+        : ` · <span class="text-amber-600" title="${esc(JUDGE_REASON[j.reason] || "")}">судья: нет данных</span>`;
     }
 
     // Чекбокс оценок ведём от бэкенда: доступно → включаем по умолчанию (это дебаг-режим,
@@ -263,6 +467,14 @@
       }
     }
 
+    // В офлайне роль /health играет сама фикстура: оценки судьи в ней уже посчитаны.
+    function fixtureJudgeStatus() {
+      if (!FIXTURES) return null;
+      const n = Object.values(FIXTURES).filter((v) => v.judge && v.judge.matched).length;
+      return n ? { available: true, source: "fixtures.json", n_queries: n }
+               : { available: false, reason: "no_cache" };
+    }
+
     async function checkHealth() {
       const api = apiBase();
       if (api === null) { $("apiStatus").textContent = "открой по http(s) или укажи URL"; return false; }
@@ -277,8 +489,11 @@
         return h.ok;
       } catch (e) {
         $("apiStatus").innerHTML = `<span class="text-red-500">● недоступен</span>`
-          + (FIXTURES ? ` · <span class="text-amber-600 dark:text-amber-400">офлайн: демо-данные</span>` : "");
-        if (FIXTURES) { OFFLINE = true; $("offline").checked = true; }   // бэкенда нет → рисуем фикстуры
+          + (FIXTURES ? ` · <span class="text-amber-600">офлайн: демо-данные</span>` : "");
+        if (FIXTURES) {                                   // бэкенда нет → рисуем фикстуры
+          OFFLINE = true; $("offline").checked = true;
+          applyJudgeAvailability(fixtureJudgeStatus());   // оценки судьи лежат прямо в фикстурах
+        }
         return false;
       }
     }
@@ -295,36 +510,36 @@
     }
 
     // Чип оценки судьи (0-3) — только когда режим включён и запрос нашёлся в gold.
-    const G_COLOR = ["bg-red-500/15 text-red-600 dark:text-red-400",
-                     "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-                     "bg-teal-500/15 text-teal-600 dark:text-teal-400",
-                     "bg-green-500/15 text-green-600 dark:text-green-400"];
+    const G_COLOR = ["bg-red-500/85", "bg-amber-500/85", "bg-teal-600/85", "bg-green-600/85"];
     const G_LABEL = ["не подходит", "слабо связано", "релевантно", "идеально"];
     function judgeChip(item) {
       if (!JUDGED) return "";
       if (item.judge_g == null)
-        return `<span class="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70" title="пара вне размеченного пула (пул судился на глубине 100)">судья ?</span>`;
-      return `<span class="text-[11px] font-bold px-1.5 py-0.5 rounded-md ${G_COLOR[item.judge_g]}"
+        return `<span class="text-[11px] px-1.5 py-0.5 rounded-md text-white bg-ink/50 backdrop-blur"
+                      title="пара вне размеченного пула (пул судился на глубине 100)">судья ?</span>`;
+      return `<span class="text-[11px] font-bold px-1.5 py-0.5 rounded-md text-white backdrop-blur ${G_COLOR[item.judge_g]}"
                     title="${G_LABEL[item.judge_g]} (оценка судьи 0-3)">судья ${item.judge_g}</span>`;
     }
 
     // Диагностическая строка карточки: скор кросс-энкодера + с какой глубины поднят реранкером.
     // Видно, «за что» модель поставила место сюда — основной материал для дебага плохих кандидатов.
+    // В новой вёрстке это бейдж ПОВЕРХ фото (absolute) — B2C-вёрстку не двигает.
     function debugRow(item) {
       const bits = [];
       if (item.score != null)
-        bits.push(`<span class="px-1.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono"
-                     title="скор кросс-энкодера (sigmoid, 0-1): уверенность реранкера в релевантности">CE ${item.score.toFixed(2)}</span>`);
+        bits.push(`<span title="скор кросс-энкодера (sigmoid, 0-1): уверенность реранкера в релевантности"
+                     class="font-mono">CE ${item.score.toFixed(2)}</span>`);
       if (item.retriever_rank != null) {
         const d = item.delta || 0;
-        const cls = d > 0 ? "text-green-600 dark:text-green-400"
-                  : d < 0 ? "text-red-500" : "opacity-50";
-        const txt = d > 0 ? `↑ поднят с #${item.retriever_rank}`
-                  : d < 0 ? `↓ опущен с #${item.retriever_rank}` : `= ретривер #${item.retriever_rank}`;
+        const cls = d > 0 ? "text-green-300" : d < 0 ? "text-red-300" : "text-white/60";
+        const txt = d > 0 ? `↑ с #${item.retriever_rank}`
+                  : d < 0 ? `↓ с #${item.retriever_rank}` : `= #${item.retriever_rank}`;
         bits.push(`<span class="${cls}" title="позиция до реранкинга → насколько реранкер сдвинул место">${txt}</span>`);
       }
       if (!bits.length) return "";
-      return `<div class="text-[11px] mt-1 flex items-center gap-2 flex-wrap">${bits.join("")}</div>`;
+      return `<div class="dev-info ce-badge absolute right-2 top-2 z-10 px-2 py-1 rounded-lg text-[11px] flex items-center gap-1.5">
+                ${bits.join('<span class="text-white/35">·</span>')}
+              </div>`;
     }
 
     // ---- драфт-фильтрация (этап 1) ----
@@ -344,18 +559,32 @@
       if (api === null) return;
       try {
         const d = await (await fetch(api + "/categories")).json();
-        $("fcat").innerHTML = '<option value="">все</option>' +
+        $("fcat").innerHTML = '<option value="">все категории</option>' +
           (d.categories || []).map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.count})</option>`).join("");
       } catch (e) { /* тихо: фильтр по категории просто останется пустым */ }
+    }
+
+    // Офлайн: бэкенда нет, но фильтр по категории должен работать — собираем список из фикстур.
+    function categoriesFromFixtures() {
+      if (!FIXTURES || $("fcat").options.length > 1) return;
+      const cnt = {};
+      for (const v of Object.values(FIXTURES))
+        for (const it of v.reranked || [])
+          for (const c of splitCats(it.categories)) cnt[c] = (cnt[c] || 0) + 1;
+      const list = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 60);
+      if (list.length)
+        $("fcat").innerHTML = '<option value="">все категории</option>' +
+          list.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} (${c})</option>`).join("");
     }
 
     // Чипы фильтра на карточке: красные — почему скрыта, серые — «данных нет, не скрываем»
     function filterChips(item) {
       const out = [];
       for (const r of item.filter_reasons || [])
-        out.push(`<span class="text-[11px] px-1.5 py-0.5 rounded-md bg-red-500/10 text-red-600 dark:text-red-400">${esc(r)}</span>`);
+        out.push(`<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-500/10 text-red-600">${esc(r)}</span>`);
       for (const u of item.filter_unknown || [])
-        out.push(`<span class="text-[11px] px-1.5 py-0.5 rounded-md bg-slate-500/15 opacity-70" title="нет данных по полю — место НЕ скрыто (молчит ≠ опровергнуто)">${esc(u)}</span>`);
+        out.push(`<span class="text-[11px] px-2 py-0.5 rounded-full bg-ink/10 text-ink/50"
+                        title="нет данных по полю — место НЕ скрыто (молчит ≠ опровергнуто)">${esc(u)}</span>`);
       return out.join(" ");
     }
 
@@ -363,68 +592,205 @@
     function filteredSection(d) {
       const fo = d.filtered_out || [];
       if (!fo.length) return "";
-      return `<details class="mt-3 rounded-xl border border-red-200 dark:border-red-900/40">
-        <summary class="cursor-pointer select-none px-4 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400">
-          Скрыто фильтром: ${fo.length}${fo.length >= 20 ? "+" : ""} — развернуть
-          <span class="font-normal opacity-60">(#N = позиция, где место стояло бы без фильтра)</span>
+      return `<details class="mt-6 rounded-2xl bg-white overflow-hidden">
+        <summary class="cursor-pointer select-none px-5 py-3.5 text-sm font-semibold text-ink/70">
+          Скрыто фильтром: ${fo.length}${fo.length >= 20 ? "+" : ""}
+          <span class="font-normal text-ink/40">— развернуть (#N = позиция без фильтра)</span>
         </summary>
-        <div class="px-3 pb-3 opacity-80">${fo.map(card).join("")}</div>
+        <div class="px-4 pb-4 grid grid-cols-1 sm:grid-cols-2 gap-5 opacity-70">${fo.map(card).join("")}</div>
       </details>`;
     }
 
-    // Вариант B: продуктовая карточка (фото слева, инфо справа), без внутренностей каскада.
+    // ───────────────── КАРТОЧКА (B2C) ─────────────────
+    // Фолбэк-иконка: по ключевым словам категории. Ключ — первое совпадение, порядок важен.
+    const CAT_ICON = [
+      [/кофейн|кофе с собой|кофе/, "☕"], [/кондитер|пекарн|булочн|десерт/, "🥐"],
+      [/бар|паб|пив|коктейл|винн/, "🍸"], [/кальян/, "💨"], [/ночной клуб|танц/, "🪩"],
+      [/зоокафе|животн|зооцентр|кот/, "🐾"],
+      [/парк|сквер|лесопарк|сад|набережн|пляж|эко/, "🌳"], [/смотров|достопримеч|памятник|храм|усадьб/, "🔭"],
+      [/музе|выстав|галер|театр/, "🖼"], [/кино/, "🎬"],
+      [/антикафе|коворкинг/, "🛋"], [/настольн|игров|компьютерн клуб|квест|киберспорт/, "🎲"],
+      [/аквапарк|бассейн|баня|сауна|спа/, "🌊"],
+      [/быстрое питание|бургер|шаурм|пицц|фастфуд/, "🍔"], [/суши|азиатск|япон/, "🍣"],
+      [/ресторан|кафе|столов|кухн|банкет/, "🍽"],
+    ];
+    function catIcon(cats) {
+      const s = String(cats || "").toLowerCase();
+      for (const [re, ic] of CAT_ICON) if (re.test(s)) return ic;
+      return "📍";
+    }
+    // Разделитель категорий в данных — «;» (а не запятая)
+    const splitCats = (c) => String(c || "").split(";").map((x) => x.trim()).filter(Boolean);
+    // Пустые поля приезжают строковым NaN из pandas (metro у ~21% мест) — на карточке это «Ⓜ nan»
+    const clean = (v) => {
+      const t = String(v ?? "").trim();
+      return /^(nan|none|null|nat|-)$/i.test(t) ? "" : t;
+    };
+
+    // Карточный текст приходит одним куском: «<саммари> Особенности: <фичи> Отзывы: …».
+    // Режем: голова → саммари (3 строки), фичи → строка «Почему подходит».
+    // Хвост обрезан многоточием при сборке — обрезанный элемент выбрасываем, а не показываем огрызок.
+    // Служебная «шапка» карточки (~21% мест: у кого нет отзывов, текст начинается с неё) —
+    // название/категории/рейтинг уже есть на карточке, да ещё и сырым float'ом. В B2C-текст не пускаем.
+    const HEAD_RE = /^Название:.*?Рейтинг:\s*[\d.]+\s*\([^)]*\)\s*/;
+
+    function splitSnippet(s) {
+      s = String(s || "").trim().replace(HEAD_RE, "");
+      let head = s, feats = "";
+      const i = s.indexOf("Особенности:");
+      if (i >= 0) { head = s.slice(0, i).trim(); feats = s.slice(i + "Особенности:".length); }
+      const r = feats.indexOf("Отзывы:");
+      if (r >= 0) feats = feats.slice(0, r);
+      const h = head.indexOf("Отзывы:");
+      if (h >= 0) head = head.slice(0, h).trim();
+      const why = feats.split(";").map((x) => x.trim())
+        .filter((x) => x.length > 2 && !/[…]$/.test(x))
+        .slice(0, 3);
+      return { summary: head, why };
+    }
+
+    // Градиентная подложка вместо фото: тёплые оттенки, оттенок — по pid (стабильно для места)
+    const PH_BG = [
+      "linear-gradient(135deg,#F3E7DE,#E8D5C6)", "linear-gradient(135deg,#EDE7DC,#DCD2C2)",
+      "linear-gradient(135deg,#F6E3DA,#EBC9B8)", "linear-gradient(135deg,#E7EAE2,#D3DACB)",
+    ];
+
     function card(item) {
+      const cats = splitCats(item.categories);
+      const tags = cats.slice(0, 2).map((c) => `<span class="tag">${esc(c)}</span>`).join("")
+        + (cats.length > 2 ? `<span class="tag" title="${esc(cats.slice(2).join(", "))}">+${cats.length - 2}</span>` : "");
+
       const rating = item.rating != null
-        ? `★ ${item.rating}${item.reviews_count != null ? " · " + item.reviews_count + " отз." : ""}` : "";
-      const title = item.title
-        ? (item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="font-semibold hover:underline">${esc(item.title)}</a>`
-                    : `<span class="font-semibold">${esc(item.title)}</span>`)
-        : `<span class="opacity-50">pid ${item.pid} (нет метаданных)</span>`;
-      const addr = item.address ? `📍 ${esc(item.address)}` : "";
-      const metroL = item.metro ? `${addr ? " · " : ""}Ⓜ ${esc(item.metro)}` : "";
-      const photos = (item.photos && item.photos.length) ? item.photos : (item.photo ? [item.photo] : []);
-      const gallery = photos.length
-        ? `<div class="hide-sb flex gap-1 overflow-x-auto snap-x shrink-0 w-28 rounded-lg">
-             ${photos.map((u) => `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()"
-                 class="w-28 h-28 object-cover rounded-lg snap-start shrink-0 bg-slate-200 dark:bg-slate-800">`).join("")}
+        ? `<span class="text-terra">★</span> <span class="font-semibold">${Number(item.rating).toFixed(1)}</span>`
+          + (item.reviews_count != null ? `<span class="text-ink/40"> · ${item.reviews_count} отз.</span>` : "")
+        : `<span class="text-ink/35">без оценок</span>`;
+
+      const photo = item.photo || (item.photos && item.photos[0]) || "";
+      const bg = PH_BG[(item.pid || 0) % PH_BG.length];
+      const img = photo
+        ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
+
+      const { summary, why } = splitSnippet(item.snippet);
+      const whyRow = why.length
+        ? `<div class="why px-3 py-2 mt-3">
+             <span class="text-[11px] font-semibold text-terra uppercase tracking-wide">Почему подходит</span>
+             <div class="text-[13px] text-ink/75 mt-0.5 clamp-2">${esc(why.join(" · "))}</div>
            </div>` : "";
-      return `<div class="flex gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 mb-2">
-        ${gallery}
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="opacity-40 tabular-nums">#${item.rank}</span> ${title} ${judgeChip(item)} ${filterChips(item)}
+
+      const metro = clean(item.metro), address = clean(item.address);
+      const place = [metro ? "Ⓜ " + esc(metro) : "", address ? esc(address) : ""]
+        .filter(Boolean).join(" · ");
+
+      const titleInner = item.title ? esc(item.title) : `pid ${item.pid} (нет метаданных)`;
+      const title = item.url
+        ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="hover:text-terra transition">${titleInner}</a>`
+        : titleInner;
+
+      const chips = filterChips(item);
+
+      return `<article class="card" data-pid="${item.pid}">
+        <div class="ph m-2">
+          <div class="ph-fallback" style="background:${bg}">${catIcon(item.categories)}</div>
+          ${img}
+          <div class="dev-info absolute left-2 top-2 z-10 flex items-center gap-1.5">
+            <span class="text-[11px] font-mono px-1.5 py-0.5 rounded-md text-white bg-ink/55 backdrop-blur">#${item.rank}</span>
+            ${judgeChip(item)}
           </div>
-          <div class="text-xs opacity-60 mt-0.5">${esc(item.categories)}</div>
-          <div class="text-xs opacity-70">${rating}</div>
-          <div class="text-xs opacity-60">${addr}${metroL}${distLabel(item)}</div>
-          <div class="text-[13px] opacity-80 mt-1 leading-snug">${esc(item.snippet)}</div>
           ${debugRow(item)}
         </div>
-      </div>`;
+        <div class="px-4 pb-4 pt-1">
+          <h3 class="font-display font-medium text-[16px] leading-snug clamp-2">${title}</h3>
+          <div class="text-[13px] mt-1.5">${rating}${distLabel(item)}</div>
+          <div class="flex flex-wrap gap-1.5 mt-2.5">${tags}</div>
+          ${whyRow}
+          ${summary ? `<p class="text-[13px] text-ink/60 leading-relaxed mt-3 clamp-3">${esc(summary)}</p>` : ""}
+          ${place ? `<div class="text-[12px] text-ink/40 mt-3 clamp-1">${place}</div>` : ""}
+          ${chips ? `<div class="flex flex-wrap gap-1.5 mt-3">${chips}</div>` : ""}
+        </div>
+      </article>`;
     }
+
+    // Скелетоны вместо спиннера: тот же ритм сетки, чтобы выдача не «прыгала» при подстановке.
+    function skeletons(n = 6) {
+      const one = `<div class="card">
+          <div class="sk m-2" style="aspect-ratio:4/3;border-radius:16px"></div>
+          <div class="px-4 pb-4 pt-1 space-y-2.5">
+            <div class="sk h-4 w-3/4"></div><div class="sk h-3 w-1/3"></div>
+            <div class="sk h-8 w-full" style="border-radius:12px"></div>
+            <div class="sk h-3 w-full"></div><div class="sk h-3 w-5/6"></div>
+          </div>
+        </div>`;
+      return Array(n).fill(one).join("");
+    }
+
+    // ───────────────── КАРТА (Leaflet + OSM) ─────────────────
+    let MAP = null, MAP_LAYER = null, MARKERS = {};
+    function ensureMap() {
+      if (MAP) return MAP;
+      if (typeof L === "undefined") return null;      // CDN не доехал — работаем без карты
+      MAP = L.map("map", { zoomControl: false }).setView([55.7512, 37.6184], 11);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }).addTo(MAP);
+      L.control.zoom({ position: "bottomright" }).addTo(MAP);
+      MAP_LAYER = L.layerGroup().addTo(MAP);
+      return MAP;
+    }
+    function highlight(pid, on) {
+      const m = MARKERS[pid];
+      if (m && m._icon) { m._icon.classList.toggle("pin-active", on); if (on) m._icon.style.zIndex = 600; }
+      const c = $("results").querySelector(`[data-pid="${pid}"]`);
+      if (c) c.classList.toggle("card-active", on);
+    }
+    function syncMap(items) {
+      const map = ensureMap();
+      if (!map) { $("mapCol").style.display = "none"; return; }
+      MAP_LAYER.clearLayers(); MARKERS = {};
+      const pts = [];
+      for (const it of items) {
+        if (it.lat == null || it.lng == null) continue;
+        const m = L.marker([it.lat, it.lng], {
+          icon: L.divIcon({ className: "pin-wrap", html: `<div class="pin">${it.rank}</div>`,
+                            iconSize: [30, 30], iconAnchor: [15, 15] }),
+        }).addTo(MAP_LAYER);
+        m.bindTooltip(`<b>${esc(item_title(it))}</b>`, { direction: "top", offset: [0, -14] });
+        m.on("mouseover", () => highlight(it.pid, true));
+        m.on("mouseout", () => highlight(it.pid, false));
+        m.on("click", () => {
+          const c = $("results").querySelector(`[data-pid="${it.pid}"]`);
+          if (c) { document.body.classList.remove("map-open"); c.scrollIntoView({ behavior: "smooth", block: "center" }); }
+        });
+        MARKERS[it.pid] = m; pts.push([it.lat, it.lng]);
+      }
+      if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+      setTimeout(() => map.invalidateSize(), 60);      // колонка только что появилась/изменила размер
+    }
+    const item_title = (it) => it.title || ("pid " + it.pid);
 
     // Пагинация: выдача листается по PAGE_SIZE; rank на карточке — сквозной (из бэкенда), не сбивается.
     function pager(total) {
       const pages = Math.ceil(total / PAGE_SIZE);
       if (pages <= 1) return "";
       const btn = (p, label, on, disabled) =>
-        `<button data-page="${p}" ${disabled ? "disabled" : ""} class="px-3 py-1.5 rounded-lg border text-sm ${
-          on ? "bg-indigo-600 text-white border-indigo-600"
-             : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-        } disabled:opacity-40 disabled:hover:bg-transparent">${label}</button>`;
+        `<button data-page="${p}" ${disabled ? "disabled" : ""} class="min-w-[38px] h-[38px] px-3 rounded-full text-sm transition ${
+          on ? "bg-terra text-white font-semibold" : "bg-white text-ink/70 hover:text-terra"
+        } disabled:opacity-30">${label}</button>`;
       let nums = "";
       for (let p = 1; p <= pages; p++) nums += btn(p, p, p === PAGE, false);
-      return `<div class="flex flex-wrap gap-2 items-center justify-center mt-4">
+      return `<div class="flex flex-wrap gap-2 items-center justify-center mt-8">
           ${btn(PAGE - 1, "←", false, PAGE === 1)}${nums}${btn(PAGE + 1, "→", false, PAGE === pages)}
-          <span class="text-xs opacity-60 ml-2">${total} мест · стр. ${PAGE} из ${pages}</span>
+          <span class="text-xs text-ink/40 ml-2">${total} мест · стр. ${PAGE} из ${pages}</span>
         </div>`;
     }
 
     function renderResults() {
       if (!LAST) return;
       const from = (PAGE - 1) * PAGE_SIZE;
-      $("results").innerHTML = LAST.slice(from, from + PAGE_SIZE).map(card).join("")
-        + pager(LAST.length) + filteredSection(LAST_D || {});
+      const page = LAST.slice(from, from + PAGE_SIZE);
+      $("results").innerHTML = page.map(card).join("");
+      $("pager").innerHTML = pager(LAST.length);
+      $("filtered").innerHTML = filteredSection(LAST_D || {});
+      syncMap(page);
     }
 
     // ───────────────── ОФЛАЙН-РЕЖИМ (итерации по UI без бэкенда) ─────────────────
@@ -550,33 +916,47 @@
       return d;
     }
 
+    // Статус: B2C-строка видна всегда, техника — в dev-панели (появляется по Dev Mode)
+    function setStatus(d, extraDev) {
+      const offBadge = d.offline
+        ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 text-[11px] font-semibold align-middle">демо-данные</span> ` : "";
+      const n = (d.reranked || []).length;
+      const sortNote = d.sort_by && d.sort_by !== "relevance"
+        ? ` · ${d.sort_by === "rating" ? "по рейтингу" : "по отзывам"}` : "";
+      $("msg").innerHTML = `${offBadge}<span class="text-ink/80 font-semibold">${n} мест</span>`
+        + ` по запросу «${esc(d.query)}»${sortNote}`;
+      $("msgDev").firstElementChild.innerHTML =
+        `<div class="text-[12px] text-ink/50 px-4 py-2 rounded-2xl bg-white font-mono">`
+        + `пул ${d.pool_size} · реранкер ${esc(d.reranker || "")}${extraDev || ""}</div>`;
+      $("metrics").firstElementChild.innerHTML = judgeLine(d);
+    }
+
     function searchOffline(query) {
       const base = FIXTURES && FIXTURES[normQ(query)];
       if (!base) {
-        $("msg").innerHTML = `<span class="text-amber-600 dark:text-amber-400">Офлайн-режим: для «${esc(query)}» нет готовых данных.</span>`
-          + ` <span class="opacity-70">Выбери пример ниже или подключи бэкенд.</span>`;
-        $("results").innerHTML = ""; LAST = null;
+        $("msg").innerHTML = `<span class="text-amber-700">Офлайн-режим: для «${esc(query)}» нет готовых данных.</span>`
+          + ` <span class="text-ink/50">Выбери пример с первого экрана или подключи бэкенд.</span>`;
+        $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
+        $("metrics").firstElementChild.innerHTML = "";
+        LAST = null; LAST_D = null;
         return;
       }
       const d = buildOffline(base);
       JUDGED = !!(d.judge && d.judge.matched);
-      const sortNote = d.sort_by !== "relevance"
-        ? ` · сортировка: ${d.sort_by === "rating" ? "рейтинг" : "кол-во отзывов"}` : "";
-      $("msg").innerHTML = `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">офлайн · демо-данные</span> `
-        + `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}${sortNote}` + judgeLine(d);
+      setStatus(d, "");
       LAST = d.reranked; LAST_D = d; PAGE = 1;
       renderResults();
-      $("onboarding").style.display = "none";
     }
 
     async function search() {
       const api = apiBase();
       const query = $("q").value.trim();
       if (!query) { $("msg").textContent = "Введите запрос."; return; }
+      document.body.classList.add("searched");        // док уезжает в sticky-хедер
+      $("results").innerHTML = skeletons();            // скелетоны вместо спиннера
+      $("pager").innerHTML = ""; $("filtered").innerHTML = "";
       if (OFFLINE || $("offline").checked || api === null) { searchOffline(query); return; }
       $("go").disabled = true;
-      $("msg").textContent = "Ищу…";
-      $("results").innerHTML = "";
       try {
         const r = await fetch(api + "/search", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -588,19 +968,16 @@
           }),
         });
         const d = await r.json();
-        if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("go").disabled = false; return; }
+        if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("results").innerHTML = ""; $("go").disabled = false; return; }
         const t = d.timing_ms || {};
-        const load = t.model_load ? ` <span class="text-amber-500">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
+        const load = t.model_load ? ` · <span class="text-amber-600">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
         JUDGED = !!(d.judge && d.judge.matched);
-        const sortNote = d.sort_by && d.sort_by !== "relevance"
-          ? ` · сортировка: ${d.sort_by === "rating" ? "рейтинг" : "кол-во отзывов"}` : "";
-        $("msg").innerHTML = `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}${sortNote}`
-          + (t.total != null ? ` · <b>⏱ ${t.total} мс</b> <span class="opacity-60">(ретрив ${t.retrieval} + реранк ${t.rerank})</span>${load}` : "")
-          + judgeLine(d);
+        setStatus(d, (t.total != null
+          ? ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank})${load}` : ""));
         LAST = d.reranked; LAST_D = d; PAGE = 1;   // новый запрос — всегда с первой страницы
         renderResults();
-        $("onboarding").style.display = "none";   // онбординг показан только до первого поиска
       } catch (e) {
+        $("results").innerHTML = "";
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
       } finally {
         $("go").disabled = false;
@@ -608,22 +985,35 @@
     }
 
     // ---- инициализация ----
+    // 6 чипов первого экрана
+    $("chips").innerHTML = HERO_CHIPS.map((q) => `
+      <button class="ex px-4 py-2.5 rounded-full bg-white text-[14px] text-ink/70
+                     ring-1 ring-transparent hover:ring-terra hover:text-terra hover:-translate-y-0.5
+                     transition-all shadow-[0_1px_12px_-7px_rgba(26,26,26,.35)]">${esc(q)}</button>`).join("");
+
+    // Полный список примеров — под катом (все 41 сверены с gold_queries.jsonl)
     $("examples").innerHTML = COLLECTIONS.map((c) => `
-      <div class="w-full mt-3">
-        <div class="text-xs font-semibold mb-1.5" style="color:${c.c}">${esc(c.t)}</div>
-        <div class="flex flex-wrap gap-2 justify-center">
-          ${c.q.map((q) => `<button class="ex px-2.5 py-1 rounded-full text-xs transition"
-             style="background:${c.c}14;border:1px solid ${c.c}33;color:${c.c}"
-             onmouseover="this.style.background='${c.c}26'" onmouseout="this.style.background='${c.c}14'"
-             >${esc(q)}</button>`).join("")}
+      <div class="mb-4">
+        <div class="text-[11px] font-semibold uppercase tracking-wide mb-2" style="color:${c.c}">${esc(c.t)}</div>
+        <div class="flex flex-wrap gap-2">
+          ${c.q.map((q) => `<button class="ex px-3 py-1.5 rounded-full text-[12px] bg-white text-ink/65
+             ring-1 ring-transparent hover:ring-terra hover:text-terra transition">${esc(q)}</button>`).join("")}
         </div>
       </div>`).join("");
-    $("examples").addEventListener("click", (e) => {   // делегирование (кнопки динамические)
-      const b = e.target.closest(".ex");
-      if (b) { $("q").value = b.textContent; search(); }
+
+    $("moreEx").addEventListener("click", () => {
+      const on = $("more").classList.toggle("hidden");
+      $("moreEx").textContent = on ? "ещё примеры запросов ↓" : "свернуть примеры ↑";
     });
+
+    // делегирование на всю секцию: чипы и полный список — динамические
+    $("hero").addEventListener("click", (e) => {
+      const b = e.target.closest(".ex");
+      if (b) { $("q").value = b.textContent.trim(); search(); }
+    });
+
     // клики по пагинатору (делегирование — пагинатор перерисовывается)
-    $("results").addEventListener("click", (e) => {
+    $("pager").addEventListener("click", (e) => {
       const b = e.target.closest("[data-page]");
       if (!b || b.disabled) return;
       const pages = Math.ceil((LAST ? LAST.length : 0) / PAGE_SIZE);
@@ -633,8 +1023,20 @@
       renderResults();
       $("results").scrollIntoView({ behavior: "smooth", block: "start" });
     });
-    // 🗺️ заголовок — наверх страницы
+
+    // Подсветка пина при наведении на карточку (и обратная сторона — в syncMap)
+    $("results").addEventListener("mouseover", (e) => {
+      const c = e.target.closest("[data-pid]");
+      if (c && !c.classList.contains("card-active")) highlight(c.dataset.pid, true);
+    });
+    $("results").addEventListener("mouseout", (e) => {
+      const c = e.target.closest("[data-pid]");
+      if (c && !c.contains(e.relatedTarget)) highlight(c.dataset.pid, false);
+    });
+
+    // логотип — наверх страницы
     $("brand").addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+
     // язычок dev-сайдбара: наведение выезжает (CSS), клик — закрепляет
     $("devTab").addEventListener("click", () => {
       const pinned = $("devbar").classList.toggle("pinned");
@@ -642,8 +1044,17 @@
       $("devTab").title = pinned ? "Открепить настройки" : "Настройки разработчика · клик — закрепить";
     });
 
-    $("go").addEventListener("click", search);
-    $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+    // Dev Mode: класс на body — техэлементы проступают через opacity/transform, вёрстку не двигают
+    function applyDev(on) {
+      document.body.classList.toggle("dev", on);
+      localStorage.setItem("devMode", on ? "1" : "");
+    }
+    $("devmode").checked = localStorage.getItem("devMode") === "1";
+    applyDev($("devmode").checked);
+    $("devmode").addEventListener("change", () => applyDev($("devmode").checked));
+
+    $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); search(); });
+
     // смена принципа ранжирования / режима оценок / фильтров — сразу пересчёт (если запрос уже введён)
     $("offline").addEventListener("change", () => { OFFLINE = $("offline").checked; });
     for (const id of ["sort", "judge", "fcat", "frating", "fdist", "offline"])
@@ -651,6 +1062,7 @@
     // ручной выбор пользователя важнее автовключения по /health
     $("judge").addEventListener("change", () => { $("judge").dataset.touched = "1"; });
     $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); await loadCategories(); });
+
     $("geo").addEventListener("click", () => {
       if (!navigator.geolocation) { $("geo").textContent = "📍 гео недоступно"; return; }
       $("geo").textContent = "📍 определяю…";
@@ -664,23 +1076,31 @@
         () => { $("geo").textContent = "📍 доступ отклонён"; });
     });
 
+    // мобильная карта: полноэкранный оверлей по кнопке
+    $("mapBtn").addEventListener("click", () => {
+      document.body.classList.add("map-open");
+      const m = ensureMap(); if (m) setTimeout(() => m.invalidateSize(), 60);
+    });
+    $("mapClose").addEventListener("click", () => document.body.classList.remove("map-open"));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.body.classList.remove("map-open"); });
+
     // Готовые примеры выдачи (showcase.json) — статичны, работают ДО подключения бэкенда.
     function showcaseCard(s) {
       const badge = s.label === "good"
-        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">✓ хорошо</span>`
-        : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">⚠ спорно</span>`;
+        ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700">✓ хорошо</span>`
+        : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700">⚠ спорно</span>`;
       const items = (s.results || []).map((r) => `
-        <div class="flex gap-2 items-center">
-          ${r.photo ? `<img src="${esc(r.photo)}" alt="" loading="lazy" onerror="this.remove()" class="w-9 h-9 object-cover rounded shrink-0 bg-slate-200 dark:bg-slate-800">` : ""}
+        <div class="flex gap-2.5 items-center">
+          ${r.photo ? `<img src="${esc(r.photo)}" alt="" loading="lazy" onerror="this.remove()" class="w-10 h-10 object-cover rounded-lg shrink-0 bg-ink/5">` : ""}
           <div class="min-w-0">
-            <div class="truncate text-xs font-medium">${esc(r.title || "")}</div>
-            <div class="truncate text-[11px] opacity-60">${r.rating != null ? "★ " + r.rating + " · " : ""}${esc(r.categories || "")}</div>
+            <div class="truncate text-[13px] font-medium">${esc(r.title || "")}</div>
+            <div class="truncate text-[11px] text-ink/45">${r.rating != null ? "★ " + r.rating + " · " : ""}${esc(r.categories || "")}</div>
           </div>
         </div>`).join("");
-      return `<div class="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-        <div class="flex items-center gap-2 mb-2 flex-wrap"><span class="text-xs font-semibold">«${esc(s.query)}»</span> ${badge}</div>
-        <div class="space-y-1.5">${items}</div>
-        ${s.note ? `<div class="text-[11px] opacity-50 mt-2">${esc(s.note)}</div>` : ""}
+      return `<div class="rounded-2xl bg-white p-4">
+        <div class="flex items-center gap-2 mb-3 flex-wrap"><span class="text-[13px] font-semibold">«${esc(s.query)}»</span> ${badge}</div>
+        <div class="space-y-2">${items}</div>
+        ${s.note ? `<div class="text-[11px] text-ink/40 mt-3">${esc(s.note)}</div>` : ""}
       </div>`;
     }
     async function loadShowcase() {
@@ -688,15 +1108,17 @@
         const data = await (await fetch("./showcase.json")).json();
         if (!data || !data.length) return;
         $("showcase").innerHTML =
-          `<div class="text-xs font-semibold opacity-70 mb-2 border-t border-slate-200 dark:border-slate-800 pt-4 text-center">Примеры выдачи</div>
-           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-left">${data.map(showcaseCard).join("")}</div>`;
+          `<div class="text-[11px] font-semibold uppercase tracking-wide text-ink/40 mb-3 text-center">Примеры выдачи</div>
+           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${data.map(showcaseCard).join("")}</div>`;
       } catch (e) { /* нет файла — просто не показываем */ }
     }
 
     // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
     const _exp = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "");
     if (_exp) $("api").value = _exp;
-    loadFixtures().then(() => checkHealth()).then((ok) => { if (ok) { loadRerankers(); loadCategories(); } });
+    loadFixtures()
+      .then(() => checkHealth())
+      .then((ok) => { if (ok) { loadRerankers(); loadCategories(); } else { categoriesFromFixtures(); } });
     loadShowcase();
   </script>
 </body>
