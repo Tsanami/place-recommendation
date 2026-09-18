@@ -101,7 +101,10 @@ def health():
     return {"ok": ready,
             "device": str(getattr(demo.CTX, "device", "?")) if ready else None,
             "n_places": len(demo.CTX.meta_by_pid) if ready else 0,
-            "loaded_rerankers": list(demo._RERANKERS)}
+            "loaded_rerankers": list(demo._RERANKERS),
+            # доступны ли оценки судьи и ПОЧЕМУ нет: judge-кэш и gold_queries.jsonl не едут
+            # с репо (gitignored) — без этого поля пропажа файла молча выглядит как «не gold»
+            "judge": demo.judge_status()}
 
 
 @app.get("/rerankers")

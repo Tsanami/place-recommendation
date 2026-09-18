@@ -160,18 +160,28 @@ def _load_geo():
 
 _JUDGE = None            # норм. текст запроса -> {pid: g} (лениво из JUDGE_CACHES)
 _JUDGE_SRC = None        # имя файла-источника (показываем в UI — чтобы знать, чей судья)
+_JUDGE_STATUS = "not_loaded"   # ok | no_cache | no_query_map | error — почему режим недоступен
 
 
 def _norm_q(q):
     return " ".join(str(q).lower().split())
 
 
+def _looks_like_qid(k):
+    """'g000' — это qid из кэша, а не текст запроса (значит ремап qid→текст не сработал)."""
+    return len(k) > 1 and k[0] == "g" and k[1:].isdigit()
+
+
 def _load_judge():
-    """Оценки судьи gold full-pool → {норм. текст: {pid: g}}. Мягко: нет кэша → режим недоступен."""
-    global _JUDGE, _JUDGE_SRC
-    if _JUDGE is not None:
+    """Оценки судьи gold full-pool → {норм. текст запроса: {pid: g}}.
+
+    Мягко: нет кэша / нет карты qid→текст → режим недоступен, ПРИЧИНА в _JUDGE_STATUS
+    (её отдаём в /health и на фронт — иначе сбой выглядит как «запрос не из gold»).
+    НЕУДАЧУ НЕ КЭШИРУЕМ (_JUDGE остаётся None): файл, положенный уже после старта бэкенда,
+    подхватится на следующем запросе без рестарта процесса."""
+    global _JUDGE, _JUDGE_SRC, _JUDGE_STATUS
+    if _JUDGE:                                   # успешная загрузка кэшируется, пустая — нет
         return _JUDGE
-    _JUDGE = {}
     try:
         qid2text = {}
         if os.path.exists(GOLD_QUERIES):
@@ -181,19 +191,39 @@ def _load_judge():
                     qid2text[r["qid"]] = r["query"]
         path = next((p for p in JUDGE_CACHES if os.path.exists(p)), None)
         if path is None:
-            log.warning("Оценки судьи: ни один из JUDGE_CACHES не найден — режим выключен")
-            return _JUDGE
+            _JUDGE_STATUS = "no_cache"
+            log.warning("Оценки судьи ВЫКЛЮЧЕНЫ: не найден ни один кэш. Искал %s | CWD=%s",
+                        JUDGE_CACHES, os.getcwd())
+            return {}
+        m = {}
         for ln in open(path, encoding="utf-8"):
             if not ln.strip():
                 continue
             r = json.loads(ln)
             text = qid2text.get(r["q"], r["q"])          # q=qid → текст; иначе уже текст
-            _JUDGE.setdefault(_norm_q(text), {})[int(r["pid"])] = int(r["g"])
-        _JUDGE_SRC = os.path.basename(path)
+            m.setdefault(_norm_q(text), {})[int(r["pid"])] = int(r["g"])
+        # Ловушка (наступали на Colab): кэш ключуется по qid (g000…), а GOLD_QUERIES рядом нет →
+        # ключами карты остаются qid, запрос пользователя не сопоставляется НИКОГДА,
+        # и внешне это неотличимо от «запрос не из gold-набора». Ловим явно.
+        if m and all(_looks_like_qid(k) for k in m):
+            _JUDGE_STATUS = "no_query_map"
+            log.warning("Оценки судьи ВЫКЛЮЧЕНЫ: кэш %s ключуется по qid, а %s не найден "
+                        "(CWD=%s) — qid→текст не сопоставить", path, GOLD_QUERIES, os.getcwd())
+            return {}
+        _JUDGE, _JUDGE_SRC, _JUDGE_STATUS = m, os.path.basename(path), "ok"
         log.info("Оценки судьи: %d запросов, источник %s", len(_JUDGE), path)
     except Exception as e:
+        _JUDGE_STATUS = "error"
         log.warning("Оценки судьи не загружены: %s", e)
+        return {}
     return _JUDGE
+
+
+def judge_status():
+    """Статус режима оценок для /health и UI: доступен ли, почему нет, сколько запросов покрыто."""
+    m = _load_judge()
+    return {"available": bool(m), "reason": _JUDGE_STATUS,
+            "source": _JUDGE_SRC, "n_queries": len(m)}
 
 
 def _judge_metrics(items, thr=2, all_grades=None):
@@ -580,11 +610,13 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                 it["judge_g"] = grades.get(it["pid"])
             for it in filtered_out:                     # видно, если фильтр скрыл релевантное (g=3!)
                 it["judge_g"] = grades.get(it["pid"])
-            judge_block = {"matched": True, "source": _JUDGE_SRC,
+            judge_block = {"matched": True, "source": _JUDGE_SRC, "reason": "ok",
                            "metrics": {"retriever": _judge_metrics(retriever, all_grades=grades),
                                        "reranked": _judge_metrics(reranked, all_grades=grades)}}
         else:
-            judge_block = {"matched": False, "source": _JUDGE_SRC}
+            # причина важнее факта: «кэша нет» и «запрос не из gold» лечатся по-разному
+            judge_block = {"matched": False, "source": _JUDGE_SRC,
+                           "reason": "not_gold" if _JUDGE_STATUS == "ok" else _JUDGE_STATUS}
 
     timing_ms = {"retrieval": round((t1 - t0) * 1000),
                  "rerank": round((t2 - t1) * 1000),
