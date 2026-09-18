@@ -112,6 +112,11 @@
         <input id="judge" type="checkbox" class="accent-indigo-600" /> оценки судьи
       </label>
 
+      <label class="flex items-center gap-2" title="Рисовать из fixtures.json без бэкенда — для итераций по UI. Включается автоматически, если бэкенд недоступен.">
+        <input id="offline" type="checkbox" class="accent-amber-500" /> офлайн (демо-данные)
+      </label>
+      <div id="offlineInfo" class="text-xs opacity-60 -mt-2"></div>
+
       <div class="pt-3 border-t border-slate-200 dark:border-slate-800">
         <div class="text-xs font-semibold opacity-60 mb-1">Backend URL</div>
         <input id="api" type="text" placeholder="пусто = тот же сервер"
@@ -271,7 +276,9 @@
         applyJudgeAvailability(h.judge);
         return h.ok;
       } catch (e) {
-        $("apiStatus").innerHTML = `<span class="text-red-500">● недоступен</span>`;
+        $("apiStatus").innerHTML = `<span class="text-red-500">● недоступен</span>`
+          + (FIXTURES ? ` · <span class="text-amber-600 dark:text-amber-400">офлайн: демо-данные</span>` : "");
+        if (FIXTURES) { OFFLINE = true; $("offline").checked = true; }   // бэкенда нет → рисуем фикстуры
         return false;
       }
     }
@@ -420,11 +427,153 @@
         + pager(LAST.length) + filteredSection(LAST_D || {});
     }
 
+    // ───────────────── ОФЛАЙН-РЕЖИМ (итерации по UI без бэкенда) ─────────────────
+    // fixtures.json = готовые ответы /search (scripts/dump_fixtures.py). Фильтры, сортировку
+    // и метрики считаем на клиенте — ПОВТОРЯЯ порядок бэкенда (фильтр → сортировка → метрики),
+    // чтобы UI вёл себя как настоящий. Отличие одно: фильтр работает по сохранённым топ-N,
+    // без бэкфилла из глубины пула (в офлайне пула нет).
+    let FIXTURES = null;    // {нормализованный запрос: ответ /search}
+    let OFFLINE = false;
+
+    const normQ = (q) => String(q || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+    async function loadFixtures() {
+      try {
+        const d = await (await fetch("./fixtures.json", { cache: "no-store" })).json();
+        FIXTURES = {};
+        for (const [q, v] of Object.entries(d.queries || {})) FIXTURES[normQ(q)] = v;
+        $("offlineInfo").textContent = `fixtures.json: ${Object.keys(FIXTURES).length} запросов · ${d.reranker || "?"} · ${d.generated || ""}`;
+      } catch (e) {
+        FIXTURES = null;
+        $("offlineInfo").textContent = "fixtures.json не найден — офлайн-режим недоступен";
+      }
+    }
+
+    function haversineKm(a, b, c, d) {
+      const R = 6371, r = (x) => (x * Math.PI) / 180;
+      const dp = r(c - a), dl = r(d - b);
+      const h = Math.sin(dp / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dl / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    // зеркало app_demo._filter_eval: явное нарушение → скрыть; нет данных → оставить с пометкой
+    function filterEval(item, f) {
+      const reasons = [], unknown = [];
+      if (f.category) {
+        const cats = String(item.categories || "").toLowerCase();
+        if (!cats) unknown.push("категория неизвестна");
+        else if (!cats.includes(f.category.toLowerCase())) reasons.push(`не «${f.category}»`);
+      }
+      if (f.min_rating) {
+        if (item.rating == null) unknown.push("рейтинг неизвестен");
+        else if (item.rating < f.min_rating) reasons.push(`рейтинг ${item.rating} < ${f.min_rating}`);
+      }
+      if (f.max_dist_km && f.user_lat != null) {
+        if (item.lat == null || item.lng == null) unknown.push("гео неизвестно");
+        else {
+          const km = haversineKm(f.user_lat, f.user_lng, item.lat, item.lng);
+          if (km > f.max_dist_km) reasons.push(`${km.toFixed(1)} км > ${f.max_dist_km} км`);
+        }
+      }
+      return { ok: reasons.length === 0, reasons, unknown };
+    }
+
+    // зеркало app_demo._judge_metrics (thr=2); total_rel берём из фикстуры (потолок по пулу)
+    function judgeMetrics(items, totalRel) {
+      const gs = items.map((i) => i.judge_g).filter((g) => g != null);
+      if (!gs.length) return null;
+      const n = gs.length, rel = gs.map((g) => g >= 2);
+      const dcg = (v) => v.reduce((a, x, i) => a + x / Math.log2(i + 2), 0);
+      const ndcgBin = dcg(rel.map((r) => (r ? 1 : 0))) / (dcg(Array(n).fill(1)) || 1);
+      const gain = gs.map((g) => (2 ** g - 1) / 7);
+      const ndcgGr = dcg(gain) / (dcg([...gain].sort((a, b) => b - a)) || 1);
+      let hits = 0, ap = 0;
+      rel.forEach((r, i) => { if (r) { hits++; ap += hits / (i + 1); } });
+      const firstRel = rel.indexOf(true);
+      const r3 = (x) => Math.round(x * 1000) / 1000;
+      const m = {
+        prec: r3(rel.filter(Boolean).length / n), ndcg_bin: r3(ndcgBin), ndcg_graded: r3(ndcgGr),
+        map: hits ? r3(ap / hits) : 0, mrr: firstRel < 0 ? 0 : r3(1 / (firstRel + 1)),
+        success1: rel[0] ? 1 : 0, mean_g: Math.round((gs.reduce((a, g) => a + g, 0) / n) * 100) / 100,
+        bad: gs.filter((g) => g <= 1).length, perfect: gs.filter((g) => g === 3).length,
+        judged: n, shown: items.length,
+      };
+      if (totalRel) {
+        m.total_rel = totalRel;
+        m.recall = r3(rel.filter(Boolean).length / totalRel);
+      }
+      return m;
+    }
+
+    // Собрать ответ «как от бэкенда» из фикстуры + текущих контролов UI
+    function buildOffline(base) {
+      const f = activeFilters();
+      const sortBy = $("sort").value;
+      const topN = +$("topn").value;
+      const src = (base.reranked || []).map((x) => Object.assign({}, x));
+      let shown = [], hidden = [];
+
+      if (!f) {
+        shown = src.slice(0, topN);
+      } else {                                  // фильтр идёт по порядку реранка — как на бэкенде
+        for (const it of src) {
+          const { ok, reasons, unknown } = filterEval(it, f);
+          if (ok) {
+            if (unknown.length) it.filter_unknown = unknown;
+            if (shown.length < topN) shown.push(it);
+          } else if (hidden.length < 20) {
+            it.filter_reasons = reasons;        // rank остаётся исходным: «где стояло бы без фильтра»
+            hidden.push(it);
+          }
+        }
+      }
+      if (sortBy === "rating")
+        shown.sort((a, b) => (a.rating == null) - (b.rating == null)
+          || (b.rating || 0) - (a.rating || 0) || (b.reviews_count || 0) - (a.reviews_count || 0));
+      else if (sortBy === "reviews")
+        shown.sort((a, b) => (a.reviews_count == null) - (b.reviews_count == null)
+          || (b.reviews_count || 0) - (a.reviews_count || 0));
+      if (f || sortBy !== "relevance") shown.forEach((it, i) => { it.rank = i + 1; });
+
+      const d = Object.assign({}, base, { reranked: shown, sort_by: sortBy, offline: true });
+      if (f) { d.filters = f; d.filtered_out = hidden; }
+      const bj = base.judge;
+      if ($("judge").checked && bj && bj.matched) {
+        const totalRel = ((bj.metrics || {}).reranked || {}).total_rel;
+        d.judge = Object.assign({}, bj, {
+          metrics: { reranked: judgeMetrics(shown, totalRel),
+                     retriever: (bj.metrics || {}).retriever },
+        });
+      } else if (!$("judge").checked) {
+        delete d.judge;
+      }
+      return d;
+    }
+
+    function searchOffline(query) {
+      const base = FIXTURES && FIXTURES[normQ(query)];
+      if (!base) {
+        $("msg").innerHTML = `<span class="text-amber-600 dark:text-amber-400">Офлайн-режим: для «${esc(query)}» нет готовых данных.</span>`
+          + ` <span class="opacity-70">Выбери пример ниже или подключи бэкенд.</span>`;
+        $("results").innerHTML = ""; LAST = null;
+        return;
+      }
+      const d = buildOffline(base);
+      JUDGED = !!(d.judge && d.judge.matched);
+      const sortNote = d.sort_by !== "relevance"
+        ? ` · сортировка: ${d.sort_by === "rating" ? "рейтинг" : "кол-во отзывов"}` : "";
+      $("msg").innerHTML = `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">офлайн · демо-данные</span> `
+        + `Запрос: «${esc(d.query)}» · пул ${d.pool_size} · реранкер ${esc(d.reranker)}${sortNote}` + judgeLine(d);
+      LAST = d.reranked; LAST_D = d; PAGE = 1;
+      renderResults();
+      $("onboarding").style.display = "none";
+    }
+
     async function search() {
       const api = apiBase();
       const query = $("q").value.trim();
-      if (api === null) { $("msg").textContent = "Открой по http(s) или укажи Backend URL."; return; }
       if (!query) { $("msg").textContent = "Введите запрос."; return; }
+      if (OFFLINE || $("offline").checked || api === null) { searchOffline(query); return; }
       $("go").disabled = true;
       $("msg").textContent = "Ищу…";
       $("results").innerHTML = "";
@@ -496,7 +645,8 @@
     $("go").addEventListener("click", search);
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
     // смена принципа ранжирования / режима оценок / фильтров — сразу пересчёт (если запрос уже введён)
-    for (const id of ["sort", "judge", "fcat", "frating", "fdist"])
+    $("offline").addEventListener("change", () => { OFFLINE = $("offline").checked; });
+    for (const id of ["sort", "judge", "fcat", "frating", "fdist", "offline"])
       $(id).addEventListener("change", () => { if ($("q").value.trim()) search(); });
     // ручной выбор пользователя важнее автовключения по /health
     $("judge").addEventListener("change", () => { $("judge").dataset.touched = "1"; });
@@ -546,7 +696,7 @@
     // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
     const _exp = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "");
     if (_exp) $("api").value = _exp;
-    checkHealth().then((ok) => { if (ok) { loadRerankers(); loadCategories(); } });
+    loadFixtures().then(() => checkHealth()).then((ok) => { if (ok) { loadRerankers(); loadCategories(); } });
     loadShowcase();
   </script>
 </body>
