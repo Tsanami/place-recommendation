@@ -72,6 +72,53 @@ JUDGE_CACHES = [
 ]
 GOLD_QUERIES = "outputs_results/gold_queries.jsonl"       # qid↔текст (для кэшей с q=qid)
 
+# ── метрики судьи: ФИКСИРОВАННАЯ глубина (Шаг 4) ──
+# Метрики считаем всегда @METRICS_K, независимо от того, сколько карточек показано
+# (было @N показанных: при top_n=30 «prec@30» несравним ни с 07_eval_gold, ни между экранами).
+# 10 = как в scripts/07_eval_gold.py (ks=(1,5,10), map@10, mrr@10, ndcg@10).
+METRICS_K = 10
+
+# ── «Почему подходит»: фрагменты, зависящие от ЗАПРОСА (Шаг 1) ──
+# 0-2 КОРОТКИХ куска ИЗ ДАННЫХ МЕСТА (дословно, без генерации): положительные аспекты,
+# предложения отзывов, фичи из «Особенностей». Скоринг = косинус jina(запрос, фрагмент)
+# + бонус за пересечение лемм (pymorphy3 через ctx.tokenize). Ничего не прошло порог → why=[]
+# (пусто лучше, чем нерелевантно — фронт просто не рисует блок).
+WHY_MIN_SCORE = 0.46          # порог итогового скора; подобран scripts/why_tune.py (см. таблицу в отчёте)
+WHY_LEMMA_BONUS = 0.02        # прибавка за КАЖДУЮ общую лемму запроса и фрагмента
+WHY_LEMMA_BONUS_MAX = 3       # ...но не более чем за N лемм (иначе длинный фрагмент выигрывает формально)
+WHY_MAX_FRAGMENTS = 2         # сколько фрагментов показываем на карточке
+WHY_MAX_TAG_FRAGMENTS = 1     # из них не больше одного «тега» (аспект/фича): у коротких строк косинус
+                              # систематически выше, чем у предложений, — иначе они вытесняют отзывы
+WHY_MAX_CHARS = 90            # длина фрагмента в выдаче (режем по границе слова, добавляем «…»)
+WHY_CAND_PER_PLACE = 10       # кандидатов на место → кодируем; латентность ≈ 27 мс/фрагмент на MPS
+WHY_MIN_FRAG_CHARS = 20       # предложение короче — не информативно («Очень вкусно.»). 20, а не 25:
+                              # «Очень вкусная шаурма!» = 21 символ, и это лучший возможный фрагмент
+WHY_MAX_FRAG_CHARS = 220      # длиннее — это абзац, а не фрагмент
+WHY_SENT_POOL = 60            # сколько предложений отзывов держать в кандидатах места (до отбора)
+WHY_ENC_MAX_LEN = 64          # max_length кодировщика для фрагментов (хватает на 220 символов)
+WHY_ENC_BATCH = 32            # батч jina. На MPS каждый forward материализует LoRA-эмбеддинги (~1 ГБ,
+                              # ~0.8 с) → батч крупнее = заметно быстрее, но 64 ловит OOM; при OOM
+                              # _encode_fragments сам откатывается на половинный батч
+WHY_ENC_CHUNK = 64            # сколько текстов кодировать за один вызов encode_text НА MPS; между
+                              # вызовами чистим кэш — иначе временные LoRA-тензоры копятся в OOM.
+                              # На cuda/cpu ограничение не нужно: вся выдача уходит ОДНИМ вызовом
+WHY_EMB_CACHE_MAX = 20000     # кэш эмбеддингов {текст фрагмента: вектор}, FIFO (повторные запросы — бесплатно)
+WHY_FRAG_CACHE_MAX = 20000    # кэш разобранных кандидатов {pid: [...]} — text_block статичен
+WHY_DEDUP_JACCARD = 0.6       # пересечение лемм выше → считаем фрагменты дублями
+WHY_ASPECT_MAX = 2            # аспектов в кандидаты (их мало и они короткие — не занимаем ими слоты)
+WHY_FEATURE_MAX = 2           # фич в кандидаты; остальные слоты — предложениям отзывов (там сигнал)
+WHY_ASPECT_MIN_POS = 5        # аспект «положительный», если ≥5 плюсов ...
+WHY_ASPECT_POS_RATIO = 3.0    # ... и плюсов ≥3× больше минусов (иначе аспект спорный — не показываем)
+
+# ── Саммари карточки (Шаг 2) ──
+SUMMARY_MAX_CHARS = 300       # сколько символов саммари отдаём фронту (режем по границе предложения/слова)
+SUMMARY_MIN_REVIEW_CHARS = 60 # отзыв короче — не саммари
+SUMMARY_REVIEW_SCAN = 5       # сколько первых отзывов рассматривать как кандидатов в саммари
+SUMMARY_MIN_NEURO_CHARS = 20  # «Описание» короче — считаем пустым и уходим в отзыв
+
+# ── Гео (Шаг 3) ──
+MOSCOW_CENTER = (55.7558, 37.6173)   # для dist_center_km: подсветить выбросы за городом
+
 # ─────────────────────── ленивая загрузка ────────────────────────
 import threading
 PHOTOS_CSV = "data/photo_map.csv"        # компактная карта pid → 5 фото (~3МБ, едет с репо;
@@ -226,47 +273,425 @@ def judge_status():
             "source": _JUDGE_SRC, "n_queries": len(m)}
 
 
-def _judge_metrics(items, thr=2, all_grades=None):
-    """Метрики «в моменте» по показанному списку (те же, что в 07_eval_gold):
-    prec@N, бинарный nDCG@N (relevant = g≥thr), graded nDCG@N, MAP@N, success@1, mrr,
-    ср. оценка, число плохих. Плюс recall@N — от ВСЕХ релевантных в размеченном пуле
-    (all_grades = {pid: g} по всему пулу 100) — видно «нашли 8 из 34 релевантных».
-    Считаем ТОЛЬКО по оценённым (непокрытое ≠ 0 в UI — coverage показываем честно)."""
+def _judge_metrics(items, thr=2, all_grades=None, k=None, shown=None):
+    """Метрики «в моменте» по выдаче — ФИКСИРОВАННАЯ глубина k=METRICS_K (не «сколько показано»).
+
+    Формулы один в один как в scripts/07_eval_gold.eval_all (тот же judge-кэш → те же числа):
+      • relevant = g≥thr (порог судьи {0,1}|{2,3}); непокрытая пара трактуется как g=0;
+      • prec@k = (релевантных в топ-k)/k — делим на k, а не на «сколько оценено»;
+      • recall@k = (релевантных в топ-k)/R, где R = ВСЕ релевантные размеченного пула;
+      • nDCG_bin@k: IDCG = идеальные min(R,k) единиц; nDCG_graded@k: идеал — лучшие k оценок ПУЛА;
+      • MAP@k = AP/min(R,k); mrr@k — по первому релевантному в топ-k.
+    Плюс справочные: ср. оценка, число плохих/идеальных, покрытие (judged/shown).
+    Без all_grades (пул не размечен) идеал берём по показанным — числа занижены, помечаем pool_judged=None."""
     import math
-    gs = [it["judge_g"] for it in items if it.get("judge_g") is not None]
-    if not gs:
+    k = k or METRICS_K
+    top = items[:k]
+    if not top:
         return None
-    n = len(gs)
-    rel = [g >= thr for g in gs]
+    grades = [it.get("judge_g") for it in top]
+    judged = [g for g in grades if g is not None]
+    if not judged:
+        return None
+    gains = [(g or 0) for g in grades]              # непокрытая пара = 0 (как в 07)
+    rel = [g >= thr for g in gains]
 
     def dcg(vals):
         return sum(v / math.log2(i + 2) for i, v in enumerate(vals))
 
-    ndcg_bin = dcg([1.0 if r else 0.0 for r in rel]) / (dcg([1.0] * n) or 1)
-    ndcg_gr = dcg([(2 ** g - 1) / 7 for g in gs]) / (dcg([(2 ** g - 1) / 7
-                  for g in sorted(gs, reverse=True)]) or 1)
+    pool = dict(all_grades) if all_grades else {}
+    total_rel = sum(1 for g in pool.values() if g >= thr) if pool else sum(rel)
+    ideal_graded = (sorted(pool.values(), reverse=True)[:k] if pool
+                    else sorted(gains, reverse=True))
+    idcg_bin = dcg([1.0] * min(total_rel, k)) if total_rel else 0.0
+    idcg_gr = dcg([(2 ** g - 1) for g in ideal_graded])
     hits = 0
     ap = 0.0
     for i, r in enumerate(rel):
         if r:
             hits += 1
             ap += hits / (i + 1)
-    m = {"prec": round(sum(rel) / n, 3),
-         "ndcg_bin": round(ndcg_bin, 3),
-         "ndcg_graded": round(ndcg_gr, 3),
-         "map": round(ap / max(hits, 1), 3) if hits else 0.0,
+    m = {"k": k,                                    # глубина метрик (= metrics_k в ответе)
+         "prec": round(sum(rel) / k, 3),
+         "ndcg_bin": round(dcg([1.0 if r else 0.0 for r in rel]) / idcg_bin, 3) if idcg_bin else 0.0,
+         "ndcg_graded": round(dcg([(2 ** g - 1) for g in gains]) / idcg_gr, 3) if idcg_gr else 0.0,
+         "map": round(ap / min(total_rel, k), 3) if total_rel else 0.0,
          "mrr": round(next((1 / (i + 1) for i, r in enumerate(rel) if r), 0.0), 3),
          "success1": int(bool(rel and rel[0])),
-         "mean_g": round(sum(gs) / n, 2),
-         "bad": sum(g <= 1 for g in gs),          # плохие кандидаты в топе — сигнал для дебага
-         "perfect": sum(g == 3 for g in gs),      # идеальные попадания
-         "judged": n, "shown": len(items)}
-    if all_grades:                                 # потолок: сколько релевантных ВСЕГО в пуле
-        total_rel = sum(1 for g in all_grades.values() if g >= thr)
+         "mean_g": round(sum(judged) / len(judged), 2),
+         "bad": sum(1 for g in judged if g <= 1),   # плохие кандидаты в топе — сигнал для дебага
+         "perfect": sum(1 for g in judged if g == 3),   # идеальные попадания
+         "judged": len(judged),                     # сколько из top-k имеют оценку судьи
+         "shown": len(items) if shown is None else shown}   # карточек В ВЫДАЧЕ (метрики всё равно @k)
+    if pool:                                        # потолок: сколько релевантных ВСЕГО в пуле
         m["total_rel"] = total_rel
         m["recall"] = round(sum(rel) / total_rel, 3) if total_rel else None
-        m["pool_judged"] = len(all_grades)
+        m["pool_judged"] = len(pool)
     return m
+
+
+# ─────────────── «Почему подходит» + саммари: разбор данных места ───────────────
+# Всё ниже работает НА ЛЕТУ из text_block и data/aspects_hours_map.csv — переиндексации нет,
+# FAISS/BM25 не трогаются. Дословность: показываем ТОЛЬКО куски исходного текста места.
+import re
+
+# секции text_block (метки из data/make_full_dataset.build_text_block; те же, что в src/textblock)
+_TB_SECT_RE = re.compile(
+    r"(?m)^(Название|Категории|Рейтинг|Описание|Особенности|Отзывы|Метро|Адрес):[ \t]*")
+# аспект из data/aspects_hours_map.csv: «Кофе (+586/−34)» (минус — U+2212, дефис тоже допускаем)
+_ASPECT_RE = re.compile(r"([^;()]+?)\s*\(\+(\d+)\s*/\s*[−-](\d+)\)")
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
+# фразы явного негатива: такой фрагмент не «почему подходит», даже если он близок к запросу
+_NEG_RE = re.compile(
+    r"(ужасн|отвратительн|омерзительн|хамств|хамл|хамит|невкусн|не вкусн|не рекоменд|"
+    r"разочарова|обман|грязн|в грязи|антисанитар|испорчен|отрави|тошнот|никогда больше|"
+    r"больше не приду|не советую|ужас|кошмар|отврат|дорого и невкусно|зря потрат|убог|"
+    r"не хватает|минус|жаль|развод)", re.I)
+# русский грустный смайл «(((» / «все желтое(» — негатив без единого «негативного» слова.
+# Ловим НЕПАРНУЮ открывающую скобку (у парной «(текст)» пара есть).
+_SAD_SMILE_RE = re.compile(r"\((?=[^)]*$)")
+# фича-отрицание: «доставка еды: нет по умолчанию», «вход на коляске: недоступно»
+_FEAT_NEG_RE = re.compile(r":\s*(нет|недоступн|отсутств|не предоставл|запрещ|не специализ)", re.I)
+# фичи-пустышки (ничего не объясняют в выдаче)
+_FEAT_SKIP_RE = re.compile(r"^(кухня|способ оплаты|цены|акции|тип оплаты)\s*:\s*$", re.I)
+
+_WHY_FRAGS = {}          # pid -> [{text, source, ...}] — статичные кандидаты места (разбор text_block)
+_WHY_EMB = {}            # текст фрагмента -> np.ndarray(1024) нормированный (FIFO, WHY_EMB_CACHE_MAX)
+_LEMMA_CACHE = {}        # текст -> frozenset лемм (ctx.tokenize дорогой на длинных строках)
+
+
+def _tb_sections(tb):
+    """text_block → {метка: тело}. Пустой/битый блок → {}."""
+    tb = str(tb or "")
+    ms = list(_TB_SECT_RE.finditer(tb))
+    out = {}
+    for i, m in enumerate(ms):
+        end = ms[i + 1].start() if i + 1 < len(ms) else len(tb)
+        out[m.group(1)] = tb[m.end():end].strip()
+    return out
+
+
+def _lemmas(text):
+    """Леммы строки через ctx.tokenize (pymorphy3 + выброс стоп-слов) с кэшем."""
+    key = text[:200]
+    v = _LEMMA_CACHE.get(key)
+    if v is None:
+        v = frozenset(CTX.tokenize(text)) if CTX is not None else frozenset()
+        if len(_LEMMA_CACHE) < 50000:
+            _LEMMA_CACHE[key] = v
+    return v
+
+
+def _positive_aspects(pid):
+    """Аспекты места с ПОЛОЖИТЕЛЬНОЙ тональностью → [(имя, плюсы, минусы)], по убыванию плюсов.
+    Источник — агрегат по всем отзывам (data/aspects_hours_map.csv). Негативные не берём НИКОГДА:
+    «почему подходит» из «Персонал (+3/−40)» — ложь, даже если косинус высокий."""
+    from src.textblock import load_extra_map
+    row = load_extra_map().get(int(pid))
+    if not row:
+        return []
+    out = []
+    for name, pos, neg in _ASPECT_RE.findall(row.get("aspects") or ""):
+        name, pos, neg = name.strip(" ;"), int(pos), int(neg)
+        if not name or pos < WHY_ASPECT_MIN_POS:
+            continue
+        if pos < WHY_ASPECT_POS_RATIO * max(neg, 1):
+            continue                                  # спорный аспект (минусов заметно) — пропускаем
+        out.append((name, pos, neg))
+    out.sort(key=lambda t: -t[1])
+    return out
+
+
+def _feature_items(body):
+    """«Особенности» → список фич-строк (дословно), без отрицаний и пустышек.
+    Дедуп по префиксу до ':' — иначе тег-суп Яндекса («тип заведения: X» ×30) съедает все слоты."""
+    out, seen = [], set()
+    for it in str(body or "").split(";"):
+        it = " ".join(it.split())
+        if len(it) < 4 or _FEAT_SKIP_RE.match(it) or _FEAT_NEG_RE.search(it):
+            continue
+        key = it.split(":", 1)[0].strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(it)
+    return out
+
+
+def _review_sentences(body):
+    """«Отзывы» → [(текст, № отзыва, № предложения в отзыве)] дословно. Отзывы разделены « | »,
+    внутри режем по .!?… Отбрасываем слишком короткие/длинные и явно негативные.
+    Номера нужны для round-robin отбора кандидатов (см. _pick_candidates)."""
+    out = []
+    for ri, rev in enumerate(str(body or "").split(" | ")):
+        si = 0
+        for s in _SENT_SPLIT_RE.split(rev):
+            s = " ".join(s.split()).strip(" -—·")
+            if not (WHY_MIN_FRAG_CHARS <= len(s) <= WHY_MAX_FRAG_CHARS):
+                continue
+            if not re.search(r"[а-яё]", s, re.I) or _NEG_RE.search(s) or _SAD_SMILE_RE.search(s):
+                continue
+            out.append((s, ri, si))
+            si += 1
+    return out
+
+
+def _place_fragments(pid):
+    """Все кандидаты-фрагменты места (статичны → кэшируем): положительные аспекты, фичи,
+    предложения отзывов. Ничего не генерируем — только куски исходных данных."""
+    pid = int(pid)
+    cached = _WHY_FRAGS.get(pid)
+    if cached is not None:
+        return cached
+    r = _meta(pid)
+    secs = _tb_sections(r.get("text_block", "")) if r is not None else {}
+    frs = [{"text": n, "source": "aspect", "pos": p, "neg": ng}
+           for n, p, ng in _positive_aspects(pid)[:WHY_ASPECT_MAX]]
+    frs += [{"text": f, "source": "feature"} for f in _feature_items(secs.get("Особенности"))[:WHY_FEATURE_MAX]]
+    frs += [{"text": t, "source": "review", "ri": ri, "si": si}
+            for t, ri, si in _review_sentences(secs.get("Отзывы"))[:WHY_SENT_POOL]]
+    if len(_WHY_FRAGS) < WHY_FRAG_CACHE_MAX:
+        _WHY_FRAGS[pid] = frs
+    return frs
+
+
+def _pick_candidates(frs, q_lem):
+    """До WHY_CAND_PER_PLACE кандидатов на место (ограничитель латентности: кодируем только их).
+
+    Порядок: (1) пересечение лемм с запросом — дешёвый признак «про то же»;
+    (2) при равенстве — ROUND-ROBIN по отзывам (первые предложения ВСЕХ отзывов, потом вторые…).
+    Round-robin важен: у места до 10 отзывов по 5-15 предложений, а слотов 6 — если брать подряд,
+    все они уйдут в первый отзыв, и тематическое попадание из остальных мы просто не закодируем
+    (наступали: «Очень вкусная шаурма!» лежала в 1-м отзыве, а слоты съели его же соседние фразы).
+    Аспекты/фичи проходят всегда — их мало (≤2+2) и они короткие."""
+    head = [f for f in frs if f["source"] != "review"]
+    sents = [f for f in frs if f["source"] == "review"]
+    slots = max(WHY_CAND_PER_PLACE - len(head), 0)
+    ranked = sorted(sents, key=lambda f: (-len(q_lem & _lemmas(f["text"])),
+                                          f.get("si", 0), f.get("ri", 0)))[:slots]
+    return (head + ranked)[:WHY_CAND_PER_PLACE]
+
+
+def _encode_fragments(texts):
+    """Эмбеддинги фрагментов ОДНИМ вызовом (нормированы, как encode_query) + FIFO-кэш по тексту.
+    Кэш важен: text_block статичен, поэтому повторный запрос по тем же местам — бесплатный.
+    На MPS накладные ~0.8 с НА БАТЧ (jina-clip материализует LoRA-эмбеддинги) → чем меньше
+    батчей, тем быстрее; при OOM откатываемся на половинный батч, а не падаем."""
+    new = [t for t in dict.fromkeys(texts) if t not in _WHY_EMB]
+    if not new:
+        return _WHY_EMB
+    import torch
+    chunk = WHY_ENC_CHUNK if str(getattr(CTX, "device", "")) == "mps" else len(new)
+    for i in range(0, len(new), chunk):
+        part = new[i:i + chunk]
+        batch = WHY_ENC_BATCH
+        while True:
+            try:
+                with torch.no_grad():
+                    vecs = CTX.model.encode_text(part, max_length=WHY_ENC_MAX_LEN, batch_size=batch,
+                                                 show_progress_bar=False)  # normalize_embeddings=True
+                break
+            except RuntimeError as e:
+                if "out of memory" not in str(e).lower() or batch <= 4:
+                    raise
+                batch //= 2
+                log.warning("why: OOM кодировщика → батч %d", batch)
+                _mps_gc()
+        for t, v in zip(part, np.asarray(vecs, dtype=np.float32)):
+            if len(_WHY_EMB) >= WHY_EMB_CACHE_MAX:
+                _WHY_EMB.pop(next(iter(_WHY_EMB)))              # FIFO: dict хранит порядок вставки
+            _WHY_EMB[t] = v
+        _mps_gc()
+    return _WHY_EMB
+
+
+def _mps_gc():
+    """Освободить кэш MPS: jina-clip материализует LoRA-веса (~1 ГБ) на каждый forward,
+    на серии запросов это копится и валит процесс в OOM. На cuda/cpu — no-op."""
+    if str(getattr(CTX, "device", "")) == "mps":
+        import gc
+        import torch
+        gc.collect()
+        torch.mps.empty_cache()
+
+
+def _cut_fragment(text, max_chars=None):
+    """Обрезка по границе слова (не рвём слово пополам) с «…»."""
+    max_chars = max_chars or WHY_MAX_CHARS
+    text = " ".join(str(text).split())
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars].rstrip()
+    sp = cut.rfind(" ")
+    if sp > max_chars * 0.5:
+        cut = cut[:sp]
+    return cut.rstrip(" ,;:-—") + "…"
+
+
+def _why_scored(query, pids, q_vec=None):
+    """{pid: [(score, cos, фрагмент), ...]} — все кандидаты со скорами, по убыванию.
+    score = косинус jina(запрос, фрагмент) + WHY_LEMMA_BONUS × (общие леммы, не больше MAX).
+    Кодирование — ОДНИМ батчем на всю выдачу (иначе на MPS ~0.9 с накладных на каждый вызов)."""
+    q_lem = _lemmas(query)
+    cands = {int(p): _pick_candidates(_place_fragments(p), q_lem) for p in pids}
+    texts = [f["text"] for v in cands.values() for f in v]
+    if not texts:
+        return {}
+    if q_vec is None:
+        # запрос кодируем ТЕМ ЖЕ батчем, что и фрагменты: отдельный encode_query стоит ещё ~0.8 с
+        # на MPS (та же LoRA-материализация). max_length только усекает → вектор тот же, что в FAISS.
+        emb = _encode_fragments([query] + texts)
+        qv = emb[query]
+    else:
+        emb = _encode_fragments(texts)
+        qv = np.asarray(q_vec).reshape(-1)
+    out = {}
+    for pid, frs in cands.items():
+        scored = []
+        for f in frs:
+            v = emb.get(f["text"])
+            if v is None:
+                continue
+            cos = float(np.dot(qv, v))
+            hits = min(len(q_lem & _lemmas(f["text"])), WHY_LEMMA_BONUS_MAX)
+            scored.append((cos + WHY_LEMMA_BONUS * hits, cos, f))
+        scored.sort(key=lambda t: -t[0])
+        out[pid] = scored
+    return out
+
+
+def _why_select(scored, min_score=None, max_frags=None):
+    """Порог → кап «тегов» → дедуп близких → обрезка. Возвращает (why, why_meta).
+    Ничего не прошло порог → ([], []) — фронт просто не рисует блок (пусто лучше, чем мимо)."""
+    min_score = WHY_MIN_SCORE if min_score is None else min_score
+    max_frags = max_frags or WHY_MAX_FRAGMENTS
+    why, meta, taken, tags = [], [], [], 0
+    for sc, cos, f in scored:
+        if sc < min_score:
+            break                                    # список отсортирован — дальше только хуже
+        is_tag = f["source"] != "review"
+        if is_tag and tags >= WHY_MAX_TAG_FRAGMENTS:
+            continue
+        lem = _lemmas(f["text"])
+        if any(lem and prev and len(lem & prev) / len(lem | prev) >= WHY_DEDUP_JACCARD
+               for prev in taken):
+            continue                                 # почти тот же текст (сетевые отзывы-близнецы)
+        txt = _cut_fragment(clean_summary_text(f["text"]))   # показываем без эмодзи/«)))» (кодировали сырой)
+        if not txt:
+            continue                                 # фрагмент был из одних эмодзи — бюджет не тратим
+        taken.append(lem)
+        tags += int(is_tag)
+        why.append(txt)
+        meta.append({"text": txt, "source": f["source"], "score": round(sc, 3)})
+        if len(why) >= max_frags:
+            break
+    return why, meta
+
+
+def _attach_why(query, items, q_vec=None):
+    """Проставляет items[i]['why'] (0-2 строки) и ['why_meta'] (источник+скор — для dev-сайдбара)."""
+    if not items:
+        return
+    scored = _why_scored(query, [it["pid"] for it in items], q_vec=q_vec)
+    for it in items:
+        why, meta = _why_select(scored.get(int(it["pid"]), []))
+        it["why"] = why
+        it["why_meta"] = meta
+
+
+# ─────────────── саммари карточки: neurosummary или чистый отзыв ───────────────
+# Эмодзи по юникод-диапазонам. НЕ трогаем ₽ (U+20BD), № (U+2116), «» (U+00AB/BB), — (U+2014),
+# … (U+2026) — они лежат в соседних блоках, поэтому диапазоны выбраны точечно.
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"     # эмодзи/пиктограммы/лица/флаги
+    "\u2600-\u27BF"             # ☀ ★ ✂ ✅ ❤ ✈ (misc symbols + dingbats)
+    "\u2B00-\u2BFF"             # ⬛ ⭐ ⬇
+    "\uFE00-\uFE0F"             # селекторы вариаций (VS1-VS16)
+    "\u200D\u20E3\u3030\u303D"  # ZWJ, keycap, волнистое тире
+    "]+")
+_PUNCT_RUNS = [(re.compile(r"!{2,}"), "!"), (re.compile(r"\?{2,}"), "?"),
+               (re.compile(r"\.{3,}"), "…"), (re.compile(r"[,;]{2,}"), ","),
+               (re.compile(r"-{3,}"), "—")]
+
+
+def _drop_smiley_parens(text):
+    """Убирает непарные скобки — это русские смайлы «)))», «кофе прекрасен)», «(((».
+    Парные «(на 2 этаже)» сохраняются целиком."""
+    keep = [True] * len(text)
+    stack = []
+    for i, ch in enumerate(text):
+        if ch == "(":
+            stack.append(i)
+        elif ch == ")":
+            if stack:
+                stack.pop()
+            else:
+                keep[i] = False          # закрывающая без пары → смайл
+    for i in stack:                      # открывающие без пары → тоже смайл
+        keep[i] = False
+    return "".join(c for c, k in zip(text, keep) if k)
+
+
+def clean_summary_text(text):
+    """Чистка саммари: эмодзи, смайлы-скобки, повторы пунктуации, склейка пробелов.
+    Кириллица, ₽/№/«»/—/… не страдают (см. диапазоны _EMOJI_RE)."""
+    t = _EMOJI_RE.sub(" ", str(text or ""))
+    t = _drop_smiley_parens(t)
+    for rx, rep in _PUNCT_RUNS:
+        t = rx.sub(rep, t)
+    t = re.sub(r"\s+([,.!?;:…])", r"\1", " ".join(t.split()))   # « ,» → «,» после выкидывания эмодзи
+    return t.strip(" \t\n-—·,;:")
+
+
+def _cut_summary(text, max_chars=None):
+    """Режем саммари по границе ПРЕДЛОЖЕНИЯ, если она рядом, иначе по слову."""
+    max_chars = max_chars or SUMMARY_MAX_CHARS
+    text = " ".join(str(text).split())
+    if len(text) <= max_chars:
+        return text
+    head = text[:max_chars]
+    end = max(head.rfind("."), head.rfind("!"), head.rfind("?"), head.rfind("…"))
+    if end > max_chars * 0.6:
+        return head[:end + 1].strip()
+    return _cut_fragment(text, max_chars)
+
+
+_SUMMARY_CACHE = {}      # pid -> (summary, kind); text_block статичен → считаем один раз
+
+
+def _summary(pid):
+    """(summary, kind): neurosummary (секция «Описание») → kind='neuro';
+    иначе лучший отзыв → kind='review'; нет ни того, ни другого → ('', None).
+    Чистятся ОБА варианта: в этом датасете neurosummary местами сам является сырым отзывом
+    с эмодзи (Apify кладёт в поле что нашёл) — иначе «!!!» и «🔥» доезжают до карточки."""
+    pid = int(pid)
+    if pid in _SUMMARY_CACHE:
+        return _SUMMARY_CACHE[pid]
+    r = _meta(pid)
+    if r is None:
+        return "", None
+    secs = _tb_sections(r.get("text_block", ""))
+    neuro = clean_summary_text(secs.get("Описание", ""))
+    if len(neuro) >= SUMMARY_MIN_NEURO_CHARS:
+        out = (_cut_summary(neuro), "neuro")
+    else:
+        best = _best_review(secs.get("Отзывы", ""))
+        out = (_cut_summary(best), "review") if best else ("", None)
+    if len(_SUMMARY_CACHE) < WHY_FRAG_CACHE_MAX:
+        _SUMMARY_CACHE[pid] = out
+    return out
+
+
+def _best_review(body):
+    """Лучший отзыв из первых SUMMARY_REVIEW_SCAN (порядок Яндекса ≈ по полезности):
+    первый достаточно длинный и без явного негатива; иначе самый длинный из просмотренных."""
+    revs = [r for r in str(body or "").split(" | ") if r.strip()][:SUMMARY_REVIEW_SCAN]
+    cleaned = [clean_summary_text(r) for r in revs]
+    for c in cleaned:
+        if len(c) >= SUMMARY_MIN_REVIEW_CHARS and not _NEG_RE.search(c):
+            return c
+    return max(cleaned, key=len) if cleaned else ""
 
 
 # ─────────────── драфт-фильтрация (этап 1: UI-контролы, без LLM) ───────────────
@@ -409,6 +834,8 @@ def _card_dict(pid):
             score = None
     except (ValueError, TypeError):
         score = None
+    lat, lng = ((_GEO or {}).get(int(pid)) or (None, None))
+    summary, summary_kind = _summary(pid)
     return {
         "pid": int(pid),
         "title": str(r.get("title", "") or ""),
@@ -420,9 +847,14 @@ def _card_dict(pid):
         "url": str(r.get("url", "") or ""),
         "photos": (_PHOTOS or {}).get(int(pid), []),          # список URL (карусель)
         "photo": ((_PHOTOS or {}).get(int(pid)) or [""])[0],  # первое (обратная совместимость)
-        "lat": ((_GEO or {}).get(int(pid)) or (None, None))[0],   # для расстояния (фронт считает haversine)
-        "lng": ((_GEO or {}).get(int(pid)) or (None, None))[1],
-        "snippet": _snippet(pid),
+        "lat": lat,                                           # широта (55.x для Москвы), float|None
+        "lng": lng,                                           # долгота (37.x), исходное имя поля
+        "lon": lng,                                           # алиас lng — для карт, где поле зовётся lon
+        "dist_center_km": (None if lat is None else
+                           round(_haversine_km(MOSCOW_CENTER[0], MOSCOW_CENTER[1], lat, lng), 1)),
+        "snippet": _snippet(pid),                             # СЫРОЙ кусок text_block (как было)
+        "summary": summary,                                   # чистое описание места (см. summary_kind)
+        "summary_kind": summary_kind,                          # neuro | review | None
     }
 
 
@@ -434,8 +866,9 @@ def _title_key(pid):
     return " ".join(str(r.get("title", "")).lower().split()) or f"pid{pid}"
 
 
-def _card_html(pid, pos, badge="", src_tags=""):
-    """HTML одной карточки места (заголовок-ссылка на Яндекс.Карты, категории, рейтинг, сниппет)."""
+def _card_html(pid, pos, badge="", src_tags="", why=()):
+    """HTML одной карточки места (заголовок-ссылка на Яндекс.Карты, категории, рейтинг, сниппет,
+    «почему подходит» — фрагменты под запрос)."""
     r = _meta(pid)
     if r is None:
         return f'<div class="card"><b>#{pos}</b> pid={pid} (нет метаданных)</div>'
@@ -446,11 +879,13 @@ def _card_html(pid, pos, badge="", src_tags=""):
     rating = f'★ {score} · {int(rc)} отз.' if str(rc).replace(".", "").isdigit() else ""
     metro = html.escape(str(r.get("metro", "") or "").split(";")[0])
     title_html = f'<a href="{html.escape(url)}" target="_blank">{title}</a>' if url else title
+    why_html = "".join(f'<div class="why">✓ {html.escape(w)}</div>' for w in (why or ()))
     return f"""<div class="card">
       <div class="row1"><span class="pos">#{pos}</span> <span class="title">{title_html}</span> {badge}</div>
       <div class="cats">{cats}</div>
       <div class="meta">{rating}{" · " + metro if metro else ""} {src_tags}</div>
       <div class="snip">{html.escape(_snippet(pid))}</div>
+      {why_html}
     </div>"""
 
 
@@ -477,6 +912,7 @@ CSS = """
 .g2{color:#0d9488;background:#0d948822}
 .g3{color:#16a34a;background:#16a34a22}
 .gq{color:#888;background:#8883;font-weight:500}
+.why{font-size:12px;opacity:.9;margin-top:3px;color:#0d9488}
 .jm{font-size:12px;opacity:.85;margin:-4px 0 8px}
 .jm b{color:#0d9488}
 </style>
@@ -484,7 +920,7 @@ CSS = """
 
 
 def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False,
-                 sort_by="relevance", judge=False, filters=None):
+                 sort_by="relevance", judge=False, filters=None, why=True):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
@@ -493,12 +929,16 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     sort_by: relevance|rating|reviews — принцип ранжирования ВЫДАЧИ (правой колонки).
       Применяется к топ-N шортлисту ПО РЕЛЕВАНТНОСТИ (не ко всему пулу!) — иначе «по рейтингу»
       вытащит нерелевантные, но высокорейтинговые места. Релевантность остаётся видимой (score/delta).
-    judge=True: приклеить оценки судьи (gold full-pool) к карточкам + метрики prec@N/ср.оценка.
+    judge=True: приклеить оценки судьи (gold full-pool) к карточкам + метрики ВСЕГДА @METRICS_K
+      (10, как в 07_eval_gold), а не «@сколько показано»; шортлист ради этого расширяется до 10.
       Работает только если запрос ДОСЛОВНО из gold (67 шт.); иначе judge.matched=False.
     filters: драфт-фильтрация (этап 1) — {category, min_rating, max_dist_km, user_lat, user_lng}.
       ПОСТ-фильтр по пулу в порядке реранка: прошедшие добирают топ-N (бэкфилл из глубины),
       скрытые → filtered_out с причинами (прозрачность: фильтр ничего не «испаряет»);
-      нет данных по полю → НЕ скрываем, помечаем filter_unknown («молчит ≠ опровергнуто»)."""
+      нет данных по полю → НЕ скрываем, помечаем filter_unknown («молчит ≠ опровергнуто»).
+    why=True: приклеить к КАЖДОЙ карточке выдачи 0-2 дословных фрагмента из данных места,
+      объясняющих связь с ЗАПРОСОМ (поле why, см. _attach_why). Считается по ФИНАЛЬНОЙ выдаче
+      (после фильтра и сортировки) — только по ней, retriever/filtered_out не трогаем."""
     import time
     boot()
     from src import retrieval as R
@@ -539,8 +979,11 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     rr_pos = {pool[idx]: p for p, idx in enumerate(order)}   # pid → позиция в ПОЛНОМ реранке (0-based)
     score_by_pid = {pid: float(scores[i]) for i, pid in enumerate(pool)}
 
+    # при judge=True шортлист расширяем до METRICS_K: метрики всегда @10, даже если показываем 5
+    limit = max(top_n, METRICS_K) if judge else top_n
+
     def collect(pids_in_order, extra):
-        """Дедуп сетевых дублей по названию (diversity), затем топ-N; rank — позиция в выдаче."""
+        """Дедуп сетевых дублей по названию (diversity), затем топ-limit; rank — позиция в выдаче."""
         out, seen = [], set()
         for pid in pids_in_order:
             k = _title_key(pid) if dedup else pid
@@ -548,7 +991,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                 continue
             seen.add(k)
             out.append(dict(_card_dict(pid), rank=len(out) + 1, **extra(pid)))
-            if len(out) >= top_n:
+            if len(out) >= limit:
                 break
         return out
 
@@ -582,7 +1025,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                     item["filter_unknown"] = unknown
                 item["rank"] = len(reranked) + 1
                 reranked.append(item)
-                if len(reranked) >= top_n:
+                if len(reranked) >= limit:
                     break
             elif len(filtered_out) < FILTERED_OUT_CAP:
                 item["rank"] = rr_pos[pid] + 1          # где стояло бы без фильтра (позиция реранка)
@@ -599,20 +1042,37 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         for i, it in enumerate(reranked):
             it["rank"] = i + 1         # rank = позиция в ВЫДАЧЕ; релевантность видна в score/delta
 
+    # ── оценки судьи считаем по расширенному шортлисту (@METRICS_K), показываем — top_n ──
+    metrics_items_r, metrics_items_q = reranked[:METRICS_K], retriever[:METRICS_K]
+    reranked, retriever = reranked[:top_n], retriever[:top_n]
+
+    # ── «почему подходит»: фрагменты под запрос (только по финальной выдаче)
+    why_ms = 0
+    if why:
+        t3 = time.perf_counter()
+        try:
+            _attach_why(query, reranked)
+        except Exception as e:                    # кодировщик не должен ронять поиск (на MPS ловили OOM)
+            log.warning("why отключён для этого запроса: %s: %s", type(e).__name__, e)
+            for it in reranked:
+                it["why"], it["why_meta"] = [], []
+        why_ms = round((time.perf_counter() - t3) * 1000)
+
     # ── оценки судьи (метрика в моменте): только для дословных gold-запросов
     judge_block = None
     if judge:
         grades = _load_judge().get(_norm_q(query))
         if grades is not None:
-            for it in retriever:
+            # оценку вешаем и на ПОКАЗАННЫЕ карточки (их может быть больше METRICS_K), и на те,
+            # по которым считаются метрики, и на скрытые фильтром (видно, если спрятали g=3)
+            for it in retriever + reranked + metrics_items_q + metrics_items_r + filtered_out:
                 it["judge_g"] = grades.get(it["pid"])
-            for it in reranked:
-                it["judge_g"] = grades.get(it["pid"])
-            for it in filtered_out:                     # видно, если фильтр скрыл релевантное (g=3!)
-                it["judge_g"] = grades.get(it["pid"])
-            judge_block = {"matched": True, "source": _JUDGE_SRC, "reason": "ok",
-                           "metrics": {"retriever": _judge_metrics(retriever, all_grades=grades),
-                                       "reranked": _judge_metrics(reranked, all_grades=grades)}}
+            judge_block = {"matched": True, "source": _JUDGE_SRC, "reason": "ok", "k": METRICS_K,
+                           "metrics": {
+                               "retriever": _judge_metrics(metrics_items_q, all_grades=grades,
+                                                           shown=len(retriever)),
+                               "reranked": _judge_metrics(metrics_items_r, all_grades=grades,
+                                                          shown=len(reranked))}}
         else:
             # причина важнее факта: «кэша нет» и «запрос не из gold» лечатся по-разному
             judge_block = {"matched": False, "source": _JUDGE_SRC,
@@ -620,10 +1080,12 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
 
     timing_ms = {"retrieval": round((t1 - t0) * 1000),
                  "rerank": round((t2 - t1) * 1000),
+                 "why": why_ms,
                  "total": round((time.perf_counter() - t0) * 1000),
                  "model_load": load_ms}   # >0 только при холодной арке (скачивание/загрузка)
     out = {"query": query, "reranker": reranker_label, "pool_size": pool_size,
-           "dedup": bool(dedup), "sort_by": sort_by, "timing_ms": timing_ms,
+           "dedup": bool(dedup), "sort_by": sort_by, "metrics_k": METRICS_K,
+           "timing_ms": timing_ms,
            "retriever": retriever, "reranked": reranked}
     if f is not None:
         out["filters"] = f
@@ -672,9 +1134,11 @@ def run_cascade(query, reranker_label, pool_size, top_n,
     def mline(m):
         if not m:
             return ""
-        return (f'<div class="jm">судья: prec@{m["shown"]} <b>{m["prec"]:.2f}</b>'
-                f' · ср. оценка {m["mean_g"]} · плохих (g≤1): {m["bad"]}'
-                f' · оценено {m["judged"]}/{m["shown"]}</div>')
+        # метрики ВСЕГДА @METRICS_K (не «@сколько показано») — подпись должна это отражать
+        return (f'<div class="jm">судья: prec@{m["k"]} <b>{m["prec"]:.2f}</b>'
+                f' · nDCG@{m["k"]} {m["ndcg_bin"]:.2f} · ср. оценка {m["mean_g"]}'
+                f' · плохих (g≤1): {m["bad"]} · оценено {m["judged"]}/{m["k"]}'
+                f' · показано {m["shown"]}</div>')
 
     left = (mline((jd.get("metrics") or {}).get("retriever")) if matched else "")
     left += "".join(_card_html(c["pid"], c["rank"], badge=gchip(c), src_tags=tags(c["sources"]))
@@ -690,7 +1154,7 @@ def run_cascade(query, reranker_label, pool_size, top_n,
             badge = '<span class="same">= без сдвига</span>'
         badge += f' <span class="tag">score {c["score"]:.2f}</span>' + gchip(c)
         hero = ' hero' if delta >= 5 else ''
-        right += _card_html(c["pid"], c["rank"], badge=badge).replace(
+        right += _card_html(c["pid"], c["rank"], badge=badge, why=c.get("why")).replace(
             'class="card"', f'class="card{hero}"', 1)
 
     sort_note = "" if d["sort_by"] == "relevance" else f' · сортировка: {html.escape(sort_label)}'

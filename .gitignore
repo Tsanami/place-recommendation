@@ -92,13 +92,22 @@ data/aspects_hours_map.csv
 # === Результаты экспериментов и логов ===
 outputs_results/*
 bge-reranker-ft/
+README.md
+log.txt
+results/calib_kappa.json
+results/ablation*.md
+
+# === Эксперименты сайтов и фронтендов ===
+ai-frontend-exp1/
+ai-restaurant-search-interface/
+
+# === Claude файлы ===
+docs/
 CLAUDE.md
 calibration_plan.md
 CLAUDE_CODE_TASKS.md
 CLAUDE_CODE_TASKS_hard_negatives.md
-README.md
-log.txt
-results/calib_kappa.json
+
 
 # === Научные статьи (PDF) ===
 # Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место

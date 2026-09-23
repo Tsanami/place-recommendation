@@ -7,16 +7,28 @@
     GRADED nDCG@10 (2^g-1). Путь под LLM-only gold (без ручной разметки, по решению рук-ля).
 Гоняет пайплайн (ретривер + опц. реранкер), считает метрики на выдаче каждой системы.
 
+ВАЖНО — каким документом кормим кросс-энкодер (`--doc`):
+  • prod (дефолт) — ровно то, что видит БОЕВОЙ путь (app_demo → rerank_stage3.make_doc_fn):
+    схлопнутые «Особенности» + подмешанные Часы/Аспекты. Числа предсказывают поведение демки.
+  • raw — сырой text_block[:doc_max_chars] (src.retrieval.doc_text). Это формат, на котором арки
+    ОБУЧАЛИСЬ (01_build_train_data), поэтому режим нужен для воспроизведения старых таблиц.
+Документы расходятся у ~90% мест пула (Часы/Аспекты сдвигают окно, у части мест возвращаются
+отзывы) → таблицы, снятые в разных режимах, между собой НЕ сравнимы. Режим пишется в --out.
+
 Запуск:
     # бинарный CSV
     python scripts/07_eval_gold.py --gold gold_pool_labeled.csv --reranker ./bge-reranker-ft
     # graded LLM-метки (06→08→07 без ручных шагов)
     python scripts/07_eval_gold.py --gold-judge judge_gold.jsonl --gold-queries gold_queries.jsonl \
         --reranker Tsanami/bge-reranker-msk-ft
+    # то же, но пул из файла — без jina/FAISS/BM25 (для кластера)
+    python scripts/07_eval_gold.py --gold-judge ... --gold-queries ... \
+        --pool-file gold_pool_full100.jsonl --reranker Tsanami/bge-reranker-msk-ft@v3-glm
 """
 import sys, json, math, argparse, logging
 from pathlib import Path
 from collections import defaultdict
+from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
@@ -169,6 +181,87 @@ def rerank(tok, model, query, docs, device, batch=64):
     return np.concatenate(out)
 
 
+def make_eval_doc_fn(ctx, mode):
+    """Документ места для кросс-энкодера.
+
+    prod — та же функция, что в боевом пути (rerank_stage3.make_doc_fn): схлопнутые «Особенности»
+           + Часы/Аспекты из data/aspects_hours_map.csv. Eval предсказывает поведение демки/прода.
+    raw  — сырой text_block[:doc_max_chars] (R.doc_text): формат, на котором арки ОБУЧАЛИСЬ.
+    """
+    max_chars = ctx.cfg.get("doc_max_chars", 1500)
+    if mode == "prod":
+        from rerank_stage3 import make_doc_fn
+        fn = make_doc_fn(ctx.meta_by_pid, max_chars=max_chars)
+        _assert_prod_differs(ctx, fn, max_chars)
+        return fn
+    return lambda pid: R.doc_text(ctx, pid)
+
+
+def _assert_prod_differs(ctx, fn, max_chars, n=200):
+    """prod-документ ОБЯЗАН отличаться от сырого — иначе режим бессмысленен.
+
+    НАСТУПАЛИ: на кластере --doc prod дал таблицу, совпавшую с raw до последнего знака.
+    Причина: `compact_text_block` при ненайденных секциях (нет переводов строк / другой формат
+    text_block) и пустой карте Часы/Аспекты молча возвращает tb[:max_chars] = РОВНО сырой
+    документ. Прогон выглядит успешным, числа правдоподобны, а меряется не то. Проверяем явно."""
+    idx = list(ctx.meta_by_pid.index)[:n]
+    same = sum(1 for pid in idx
+               if str(ctx.meta_by_pid.loc[pid].get("text_block", ""))[:max_chars] == fn(pid))
+    if idx and same == len(idx):
+        sys.exit(
+            f"[FATAL] --doc prod НЕ отличается от raw ни на одном из {len(idx)} мест — "
+            f"прод-режим выродился в сырой документ.\n"
+            f"        Проверь: (1) data/aspects_hours_map.csv доступен из текущего каталога "
+            f"(CWD={Path.cwd()});\n"
+            f"        (2) text_block в {getattr(ctx, 'meta_path', 'places_metadata.csv')} содержит "
+            f"переводы строк и метки секций («Особенности:», «Отзывы:»).\n"
+            f"        Иначе compact_text_block вырождается в tb[:N] и таблица совпадёт с raw.")
+    log.info("prod-документ отличается от сырого у %d/%d мест — режим применён",
+             len(idx) - same, len(idx))
+
+
+def load_eval_ctx(args):
+    """Контекст для eval. С --pool-file ретривер НЕ нужен (пул заморожен и лежит файлом) →
+    грузим только метаданные: на кластере это снимает jina+FAISS+BM25, 669 МБ артефактов
+    и конфликт версий transformers (jina требует 4.44)."""
+    if not args.pool_file:
+        return load_context(args.config)
+    import torch
+    cfg = {}
+    try:
+        import yaml
+        if Path(args.config).exists():
+            cfg = yaml.safe_load(open(args.config, encoding="utf-8")) or {}
+    except Exception as e:                       # без конфига работаем на дефолтах — не падаем
+        log.warning("Конфиг не прочитан (%s) — дефолты pool_size=100, doc_max_chars=1500", e)
+    cfg.setdefault("pool_size", 100)
+    cfg.setdefault("doc_max_chars", 1500)
+    meta = pd.read_csv(args.meta).set_index("place_id")
+    device = ("cuda" if torch.cuda.is_available()
+              else "mps" if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+              else "cpu")
+    log.info("Лёгкий контекст (--pool-file): %d мест из %s, device=%s — ретривер не грузится",
+             len(meta), args.meta, device)
+    return SimpleNamespace(meta_by_pid=meta, cfg=cfg, device=device)
+
+
+def load_pool_file(path):
+    """gold_pool_full100.jsonl → {qid: [pid, ...]} в порядке строк файла.
+
+    Для абляции порядок НЕ важен: реранкер скорит весь пул и пересортирует его целиком,
+    поэтому на метрики арок влияет только СОСТАВ пула (он совпадает с тем, что судил судья)."""
+    per, seen = defaultdict(list), set()
+    for r in read_jsonl(path):
+        key = (r["qid"], int(r["pid"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        per[r["qid"]].append(int(r["pid"]))
+    sizes = {len(v) for v in per.values()}
+    log.info("Пул из файла %s: %d запросов, размеры пулов %s", path, len(per), sorted(sizes))
+    return per
+
+
 def run_graded(args):
     """LLM-only путь: graded nDCG@10 по оценкам судьи 0-3 из judge-кэша."""
     if not args.gold_queries:
@@ -180,32 +273,47 @@ def run_graded(args):
     qids = [q for q in qid2query if grade_by_qid.get(q)]
     log.info("Gold (LLM 0-3): %d запросов с оценками", len(qids))
 
-    ctx = load_context(args.config)
+    ctx = load_eval_ctx(args)
     pool_size = ctx.cfg["pool_size"]
+    pool_by_qid = load_pool_file(args.pool_file) if args.pool_file else None
+    doc_fn = make_eval_doc_fn(ctx, args.doc)
+    log.info("Документ для реранкера: %s", "prod (compact + Часы/Аспекты, как в демке)"
+             if args.doc == "prod" else "raw (сырой text_block — формат обучения арок)")
     reranker = None
     if args.reranker:
         log.info("Реранкер: %s", args.reranker)
         reranker = load_reranker(args.reranker, ctx.device)
 
-    ranked_lists, grade_maps = [], []
+    ranked_lists, grade_maps, missed = [], [], 0
     for qid in qids:
         query = qid2query[qid]
-        # [:pool_size] ОБЯЗАТЕЛЕН: rank_for_query(all) возвращает union ~3×k, а прод
-        # (generate_candidates) реранкует ровно n_candidates=pool_size. Без среза eval
-        # реранкует ~300 (не прод-верно) и полный-пул на pool_size не даёт 100% покрытия.
-        pool = R.rank_for_query(ctx, query, "all", k=pool_size)[:pool_size]
+        if pool_by_qid is not None:
+            pool = pool_by_qid.get(qid, [])[:pool_size]
+            if not pool:
+                missed += 1
+                continue                     # нет пула для запроса → пропускаем ОБА списка (не рассинхроним)
+        else:
+            # [:pool_size] ОБЯЗАТЕЛЕН: rank_for_query(all) возвращает union ~3×k, а прод
+            # (generate_candidates) реранкует ровно n_candidates=pool_size. Без среза eval
+            # реранкует ~300 (не прод-верно) и полный-пул на pool_size не даёт 100% покрытия.
+            pool = R.rank_for_query(ctx, query, "all", k=pool_size)[:pool_size]
         if reranker:
             tok, model = reranker
-            docs = [R.doc_text(ctx, p) for p in pool]
+            docs = [doc_fn(p) for p in pool]
             scores = rerank(tok, model, query, docs, ctx.device)
             pool = [pool[i] for i in np.argsort(-scores)]
         ranked_lists.append(pool)
         grade_maps.append(grade_by_qid[qid])
+    if missed:
+        log.warning("%d запросов без пула в %s — пропущены", missed, args.pool_file)
 
     m, Q, Qr, coverage = eval_all(ranked_lists, grade_maps, rel_thr=args.rel_threshold)
     tag = f"с реранкером {args.reranker}" if args.reranker else "только ретривер"
     thr = args.rel_threshold
     print(f"\n=== Gold (LLM 0-3): {tag} ===")
+    print(f"  документ: {args.doc}"
+          f"{' (как в проде/демке)' if args.doc == 'prod' else ' (формат обучения арок)'}"
+          f" | пул: {'файл ' + args.pool_file if args.pool_file else 'ретривер'}")
     print(f"  запросов {Q} (с ≥1 релевантным g≥{thr}: {Qr}) | покрытие топ-10 {coverage:.1%}")
     print(f"\n  ОСНОВНЫЕ (бинарно, relevant = g≥{thr} — надёжная граница судьи):")
     print(f"    recall@1/5/10   {m.get('recall@1',0):.4f} / {m.get('recall@5',0):.4f} / {m.get('recall@10',0):.4f}")
@@ -220,6 +328,8 @@ def run_graded(args):
         print("\n  [!] покрытие <90%: часть топа реранкера НЕ в gold-пуле (нет оценки → 0).")
         print("      Включи реранкер в пул (06) и досуди (08), иначе метрики занижены.")
     json.dump({"reranker": args.reranker, "rel_threshold": thr,
+               # doc/pool_source — иначе через месяц не отличить, в каком режиме снята таблица
+               "doc": args.doc, "pool_source": args.pool_file or "retriever",
                "metrics": m, "coverage_top10": coverage, "n_queries": Q, "n_queries_rel": Qr},
               open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     log.info("Сохранено: %s", args.out)
@@ -236,11 +346,23 @@ def main():
     ap.add_argument("--rel-threshold", type=int, default=2,
                     help="порог бинарной релевантности g≥N (дефолт 2 = надёжная граница судьи "
                          "{0,1}|{2,3}; 1 — мягче, 3 — только сильные позитивы)")
+    ap.add_argument("--doc", choices=["prod", "raw"], default="prod",
+                    help="документ для кросс-энкодера: prod = как в демке/проде (compact_text_block "
+                         "+ Часы/Аспекты, дефолт); raw = сырой text_block (формат обучения арок, "
+                         "для воспроизведения старых таблиц). Режимы НЕ сравнимы между собой")
+    ap.add_argument("--pool-file", default=None,
+                    help="замороженный пул {qid,pid} (gold_pool_full100.jsonl) вместо ретрива — "
+                         "не требует jina/FAISS/BM25 (кластер). Только для --gold-judge")
+    ap.add_argument("--meta", default="vectorized_output/places_metadata.csv",
+                    help="метаданные (text_block) — нужны при --pool-file, когда ретривер не грузится")
     ap.add_argument("--out", default="gold_result.json")
     args = ap.parse_args()
 
     if args.gold_judge:
         return run_graded(args)
+    if args.pool_file:
+        sys.exit("--pool-file поддержан только для --gold-judge (CSV-путь ключуется текстом запроса, "
+                 "а пул — по qid)")
     if not args.gold:
         sys.exit("Укажи --gold (CSV, бинарный) ИЛИ --gold-judge + --gold-queries (LLM-метки, graded)")
 
@@ -252,6 +374,7 @@ def main():
 
     ctx = load_context(args.config)
     pool_size = ctx.cfg["pool_size"]
+    doc_fn = make_eval_doc_fn(ctx, args.doc)
 
     reranker = None
     if args.reranker:
@@ -263,7 +386,7 @@ def main():
         pool = R.rank_for_query(ctx, q, "all", k=pool_size)[:pool_size]   # прод-верно: реранкер видит ровно pool_size
         if reranker:
             tok, model = reranker
-            docs = [R.doc_text(ctx, p) for p in pool]
+            docs = [doc_fn(p) for p in pool]
             scores = rerank(tok, model, q, docs, ctx.device)
             pool = [pool[i] for i in np.argsort(-scores)]
         ranked_lists.append(pool)
@@ -271,10 +394,11 @@ def main():
 
     m = eval_multi(ranked_lists, rel_sets)
     tag = f"с реранкером {args.reranker}" if args.reranker else "только ретривер"
-    print(f"\n=== Gold-набор: {tag} ===")
+    print(f"\n=== Gold-набор: {tag} (документ: {args.doc}) ===")
     for k, v in m.items():
         print(f"  {k:<12} {v:.4f}")
-    json.dump({"reranker": args.reranker, "metrics": m, "n_queries": len(queries)},
+    json.dump({"reranker": args.reranker, "doc": args.doc, "metrics": m,
+               "n_queries": len(queries)},
               open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 

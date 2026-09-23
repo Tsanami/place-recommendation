@@ -8,7 +8,9 @@ backend/api.py — FastAPI-бэкенд каскада retrieve→rerank (под
 Эндпоинты:
   GET  /health     — жив ли бэкенд, device, число мест, какие реранкеры прогреты
   GET  /rerankers  — список арок для дропдауна фронта
-  POST /search     — {query, reranker?, pool_size?, top_n?} → {retriever:[...], reranked:[...]}
+  POST /search     — {query, reranker?, pool_size?, top_n?, sort_by?, judge?, filters?, why?}
+                     → {retriever:[...], reranked:[...], metrics_k, timing_ms, judge?}
+                     Полный формат ответа и все поля карточки — docs/search_contract.md
 
 ЗАПУСКАТЬ ИЗ КОРНЯ РЕПО (app_demo грузит configs/pipeline.yaml относительно CWD):
 
@@ -76,6 +78,8 @@ class SearchReq(BaseModel):
     judge: bool = False                         # приклеить оценки судьи (только gold-запросы) + метрики
     filters: dict | None = None                 # драфт-фильтрация: {category, min_rating, max_dist_km,
                                                 #   user_lat, user_lng}; валидируется в _norm_filters
+    why: bool = True                            # «почему подходит»: 0-2 фрагмента из данных места под
+                                                #   запрос. Выключать, если нужна минимальная латентность
 
 
 @app.get("/")
@@ -104,7 +108,12 @@ def health():
             "loaded_rerankers": list(demo._RERANKERS),
             # доступны ли оценки судьи и ПОЧЕМУ нет: judge-кэш и gold_queries.jsonl не едут
             # с репо (gitignored) — без этого поля пропажа файла молча выглядит как «не gold»
-            "judge": demo.judge_status()}
+            "judge": demo.judge_status(),
+            # контракт выдачи: на какой глубине считаются метрики судьи и как настроен блок «почему»
+            # (фронту нужно, чтобы подписывать панель «prec@10», а не «prec@сколько показано»)
+            "metrics_k": demo.METRICS_K,
+            "why": {"min_score": demo.WHY_MIN_SCORE, "max_fragments": demo.WHY_MAX_FRAGMENTS,
+                    "max_chars": demo.WHY_MAX_CHARS}}
 
 
 @app.get("/rerankers")
@@ -125,7 +134,8 @@ def search(req: SearchReq):
     label = req.reranker or list(demo.RERANKERS_UI)[0]
     try:
         return demo.cascade_data(req.query, label, req.pool_size, req.top_n,
-                                 sort_by=req.sort_by, judge=req.judge, filters=req.filters)
+                                 sort_by=req.sort_by, judge=req.judge, filters=req.filters,
+                                 why=req.why)
     except Exception as e:
         import traceback
         traceback.print_exc()   # трейс в логи uvicorn

@@ -10,9 +10,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;500;700&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <!-- Карта: Leaflet + тайлы OSM. CSS до Tailwind — препойнты Tailwind по специфичности не перебьют. -->
+  <!-- Карта: Leaflet + тайлы CARTO Voyager. CSS до Tailwind — препойнты Tailwind по специфичности не перебьют. -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Кластеризация слипшихся пинов (UMD с cdnjs). Не доехал — карта работает без кластеров. -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
 
   <!-- Tailwind через CDN: ноль сборки. Для прод-версии заменить на билд-плагин. -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -112,6 +116,68 @@
     .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: #F1ECE5; color: #6B6259;
            white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
     .why { background: #FBF2EE; border-radius: 12px; }
+    /* summary_kind="review" — это ЧУЖОЙ текст (§9 контракта), поэтому оформляем как цитату */
+    .sum-quote { font-style: italic; color: #4A443E; }
+    .sum-src { font-size: 11px; color: #A69C92; margin-top: 2px; }
+
+    /* ───────── ШАГ 5. Компактные карточки: ТОЛЬКО под .layout-compact ─────────
+       Базовые стили карточки не трогаем — откат = COMPACT_CARDS=false (одна строка в JS). */
+    .layout-compact #results { gap: 16px; }
+    .layout-compact .ph { aspect-ratio: 3 / 2; }
+    .layout-compact .card-body { padding: 2px 14px 14px; }
+    .layout-compact .card-title { font-size: 15px; }
+    .layout-compact .card-rating { margin-top: 4px; font-size: 12.5px; }
+    .layout-compact .card-tags { margin-top: 6px; gap: 4px; }
+    .layout-compact .tag { font-size: 10px; padding: 2px 7px; }
+    .layout-compact .why { margin-top: 8px; padding: 5px 10px; }
+    .layout-compact .why-label { font-size: 10px; }
+    .layout-compact .card-sum { margin-top: 8px; font-size: 12.5px; line-height: 1.45; }
+    .layout-compact .card-meta { margin-top: 8px; }
+
+    /* ───────── Тумблеры (dev-сайдбар) ───────── */
+    .tgl { position: relative; display: inline-flex; flex-shrink: 0; width: 38px; height: 22px; }
+    .tgl input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 2; }
+    .tgl input:disabled { cursor: not-allowed; }
+    .tgl-track { position: absolute; inset: 0; border-radius: 999px; background: #E2DCD3; transition: background .2s ease; }
+    .tgl input:checked ~ .tgl-track { background: #E4572E; }
+    .tgl input:disabled ~ .tgl-track { opacity: .35; }
+    .tgl input:focus-visible ~ .tgl-track { outline: 2px solid #E4572E; outline-offset: 2px; }
+    .tgl-knob { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 999px;
+                background: #fff; box-shadow: 0 1px 3px rgba(26,26,26,.28); transition: transform .2s ease; pointer-events: none; }
+    .tgl input:checked ~ .tgl-knob { transform: translateX(16px); }
+
+    /* ───────── Пилюли-фильтры с кастомным меню (вместо нативных select) ───────── */
+    .pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0;
+            padding: 6px 12px; border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px rgba(26,26,26,.10);
+            transition: box-shadow .15s ease, color .15s ease; cursor: pointer; }
+    .pill:hover:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(26,26,26,.22); }
+    .pill:disabled { opacity: .45; cursor: default; }
+    .pill.is-set { box-shadow: inset 0 0 0 1.5px #E4572E; color: #E4572E; }
+    .pill[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px #E4572E; }
+    .pill .caret { transition: transform .18s ease; }
+    .pill[aria-expanded="true"] .caret { transform: rotate(180deg); }
+    .menu { position: fixed; z-index: 70; max-width: 280px;
+            max-height: 288px; overflow-y: auto; padding: 6px; border-radius: 16px; background: #fff;
+            box-shadow: 0 18px 42px -14px rgba(26,26,26,.35), 0 0 0 1px rgba(26,26,26,.06); }
+    .menu[hidden] { display: none; }
+    .menu-item { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 10px;
+                 font-size: 13px; color: #1A1A1A; cursor: pointer; white-space: normal; }
+    .menu-item:hover, .menu-item.active { background: #F6F1EB; }
+    .menu-item[aria-selected="true"] { color: #E4572E; font-weight: 600; }
+
+    /* ───────── Карта: плашка выбросов ───────── */
+    #mapOutliers { position: absolute; left: 12px; bottom: 12px; z-index: 400; max-width: calc(100% - 80px);
+                   padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.94);
+                   box-shadow: 0 6px 18px -6px rgba(26,26,26,.35); font-size: 12px; cursor: pointer; }
+    #mapOutliers[hidden] { display: none; }
+    /* кластер в акцентном цвете — как пины */
+    .cl-pin { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 999px;
+              background: #E4572E; color: #fff; font-weight: 700; font-size: 13px; border: 3px solid #fff;
+              box-shadow: 0 2px 10px rgba(26,26,26,.35); }
+    /* нейтрализуем дефолтные стили MarkerCluster.Default.css, но так, чтобы .cl-pin выиграл
+       по специфичности (.marker-cluster .cl-pin = 0,2,0 против .marker-cluster div = 0,1,1) */
+    .marker-cluster { background: none; }
+    .marker-cluster .cl-pin { width: 38px; height: 38px; margin: 0; background: #E4572E; border-radius: 999px; }
 
     /* ───────── Dev Mode: не display:none (иначе нет анимации) и без сдвига B2C-вёрстки ───────── */
     .dev-info {
@@ -124,6 +190,14 @@
                  transition: grid-template-rows .35s cubic-bezier(.4,0,.2,1), opacity .25s ease; }
     body.dev .dev-block { grid-template-rows: 1fr; opacity: 1; }
     .dev-block > * { overflow: hidden; min-height: 0; }
+
+    /* инлайновый dev-бейдж внутри текста: при выключенном Dev Mode схлопывается по ширине,
+       иначе в строке «N мест по запросу…» остаётся пустая дыра */
+    .dev-info.dev-inline { display: inline-block; max-width: 0; overflow: hidden; vertical-align: middle;
+                           transition: max-width .3s ease, opacity .25s ease, transform .25s ease; }
+    body.dev .dev-info.dev-inline { max-width: 14rem; }
+    /* подсветка кластера — тем же приёмом, что и одиночного пина */
+    .pin-active .cl-pin { transform: scale(1.18); background: #1A1A1A; }
 
     .ce-badge { background: rgba(26,26,26,.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #fff; }
 
@@ -139,6 +213,24 @@
     .pin-active .pin { transform: scale(1.35); background: #1A1A1A; z-index: 500; }
     .pin-wrap { background: none; border: none; }
 
+    /* ───────── ШАГ 4. Раскладка: карта вкл → 2 колонки + sticky-карта, выкл → 3 колонки ─────────
+       Вторая дорожка грида не появляется/исчезает, а ЕДЕТ от 0 до 400px — так переход
+       анимируется (смена числа дорожек не интерполируется). */
+    #layout { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; }
+    #results { display: grid; grid-template-columns: repeat(1, minmax(0,1fr)); gap: 20px; }
+    @media (min-width: 640px) { #results { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+    @media (min-width: 1280px) {
+      body:not(.with-map) #results { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    }
+    #mapCol { display: none; }
+    @media (min-width: 1024px) {
+      #layout { grid-template-columns: minmax(0,1fr) 0px; column-gap: 0;
+                transition: grid-template-columns .4s cubic-bezier(.4,0,.2,1), column-gap .4s cubic-bezier(.4,0,.2,1); }
+      body.with-map #layout { grid-template-columns: minmax(0,1fr) 400px; column-gap: 24px; }
+      #mapCol { display: block; position: sticky; top: 92px; height: calc(100vh - 120px);
+                overflow: hidden; opacity: 0; transition: opacity .3s ease; }
+      body.with-map #mapCol { opacity: 1; }
+    }
     /* мобилка: колонка карты превращается в полноэкранный оверлей по кнопке «Карта» */
     @media (max-width: 1023px) {
       #mapCol { position: fixed; inset: 0; z-index: 50; display: none; padding: 12px; background: #FAF8F5; }
@@ -161,8 +253,10 @@
   <!-- ═══════════ ДОК ПОИСКА: экран 1 — по центру, после поиска — sticky-хедер ═══════════ -->
   <div class="dock">
     <div class="dock-inner">
-      <h1 id="brand" title="Рекомендация мест Москвы — наверх"
-          class="logo font-display font-bold cursor-pointer select-none">Места<span class="dot">.</span></h1>
+      <button id="brand" type="button" aria-label="На главную" title="На главную"
+              class="logo font-display font-bold cursor-pointer select-none bg-transparent p-0
+                     rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-terra
+                     focus-visible:outline-offset-4">Места<span class="dot">.</span></button>
 
       <p id="slogan" class="text-[17px] sm:text-[19px] text-ink/55 text-center max-w-xl">
         Опиши словами, куда хочешь — найдём место в Москве
@@ -209,31 +303,32 @@
     <!-- строка статуса + пользовательские фильтры -->
     <div class="flex flex-wrap items-center gap-x-5 gap-y-3 mb-4">
       <div id="msg" class="text-[15px] text-ink/60 min-w-0"></div>
-      <div class="flex items-center gap-2 text-[13px] w-full overflow-x-auto hide-sb
+      <div id="toolbar" class="flex items-center gap-2 text-[13px] w-full overflow-x-auto hide-sb
                   lg:w-auto lg:ml-auto lg:flex-wrap lg:overflow-visible">
-        <select id="sort" class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition outline-none cursor-pointer">
+        <!-- select'ы скрыты (sr-only), но живут: на них завязана вся логика фильтров -->
+        <select id="sort" class="sr-only" tabindex="-1" aria-hidden="true">
           <option value="relevance">по релевантности</option>
           <option value="rating">по рейтингу</option>
           <option value="reviews">по кол-ву отзывов</option>
         </select>
-        <select id="fcat" class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition outline-none cursor-pointer max-w-[190px]">
+        <select id="fcat" class="sr-only" tabindex="-1" aria-hidden="true">
           <option value="">все категории</option>
         </select>
-        <select id="frating" class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition outline-none cursor-pointer">
+        <select id="frating" class="sr-only" tabindex="-1" aria-hidden="true">
           <option value="">любой рейтинг</option>
           <option value="4">4.0+</option>
           <option value="4.5">4.5+</option>
           <option value="4.8">4.8+</option>
         </select>
-        <select id="fdist" disabled title="нужна геолокация — кнопка «рядом со мной»"
-                class="shrink-0 px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 transition outline-none cursor-pointer disabled:opacity-40 disabled:cursor-default">
+        <select id="fdist" disabled class="sr-only" tabindex="-1" aria-hidden="true">
           <option value="">любой радиус</option>
           <option value="1">1 км</option>
           <option value="2">2 км</option>
           <option value="5">5 км</option>
           <option value="10">10 км</option>
         </select>
-        <button id="geo" class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full bg-white ring-1 ring-ink/10 hover:ring-ink/20 transition">📍 рядом со мной</button>
+        <button id="geo" class="pill">📍 рядом со мной</button>
+        <button id="mapToggle" type="button" class="pill" aria-pressed="true">🗺 Карта</button>
       </div>
     </div>
 
@@ -242,16 +337,17 @@
     <!-- dev: техстрока (пул / реранкер / тайминги) -->
     <div id="msgDev" class="dev-block"><div></div></div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_400px] gap-6 items-start mt-1">
+    <div id="layout" class="mt-1">
       <div class="min-w-0">
-        <div id="results" class="grid grid-cols-1 sm:grid-cols-2 gap-5"></div>
+        <div id="results"></div>
         <div id="pager"></div>
         <div id="filtered"></div>
       </div>
 
-      <div id="mapCol" class="lg:sticky lg:top-[92px] lg:h-[calc(100vh-120px)]">
+      <div id="mapCol">
         <div class="relative h-full min-h-[320px]">
           <div id="map"></div>
+          <button id="mapOutliers" hidden type="button"></button>
           <button id="mapClose" class="absolute right-3 top-3 z-[400] w-10 h-10 rounded-full bg-white shadow-lg text-xl leading-none">×</button>
         </div>
       </div>
@@ -273,15 +369,22 @@
     <aside class="w-80 h-full overflow-y-auto p-4 space-y-4 text-sm bg-white shadow-2xl">
       <div class="font-semibold text-xs uppercase tracking-wide text-ink/45">Настройки разработчика</div>
 
-      <label class="flex items-center gap-2 p-2.5 rounded-xl bg-cream cursor-pointer"
+      <label class="flex items-center gap-3 p-2.5 rounded-xl bg-cream cursor-pointer"
              title="Показать технические элементы: CE-скор, подъём реранкером, оценки судьи, панель метрик">
-        <input id="devmode" type="checkbox" class="accent-[#E4572E]" />
+        <span class="tgl"><input id="devmode" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
         <span class="font-semibold">Dev Mode</span>
         <span class="text-xs text-ink/45 ml-auto">техданные в UI</span>
       </label>
 
+      <label class="flex items-center gap-3 cursor-pointer"
+             title="Плотнее карточки: фото 3:2, меньше отступов — больше результатов над сгибом">
+        <span class="tgl"><input id="compact" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>компактные карточки</span>
+      </label>
+
       <label class="block">Реранкер
-        <select id="rr" class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none"></select>
+        <select id="rr" class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none disabled:opacity-60"></select>
+        <span id="rrNote" class="text-xs text-ink/45"></span>
       </label>
 
       <div class="flex gap-2">
@@ -295,12 +398,14 @@
         </label>
       </div>
 
-      <label class="flex items-center gap-2" title="Оценки судьи 0-3 на карточках + метрики. Работает для запросов из gold-набора.">
-        <input id="judge" type="checkbox" class="accent-[#E4572E]" /> оценки судьи
+      <label class="flex items-center gap-3 cursor-pointer" title="Оценки судьи 0-3 на карточках + метрики. Работает для запросов из gold-набора.">
+        <span class="tgl"><input id="judge" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>оценки судьи</span>
       </label>
 
-      <label class="flex items-center gap-2" title="Рисовать из fixtures.json без бэкенда — для итераций по UI. Включается автоматически, если бэкенд недоступен.">
-        <input id="offline" type="checkbox" class="accent-amber-500" /> офлайн (демо-данные)
+      <label class="flex items-center gap-3 cursor-pointer" title="Рисовать из fixtures.json без бэкенда — для итераций по UI. Включается автоматически, если бэкенд недоступен.">
+        <span class="tgl"><input id="offline" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>офлайн (демо-данные)</span>
       </label>
       <div id="offlineInfo" class="text-xs text-ink/45 -mt-2"></div>
 
@@ -315,6 +420,45 @@
   </div>
 
   <script>
+    // ═════════════════════ ПАРАМЕТРЫ ═════════════════════
+    const COMPACT_CARDS = true;     // ШАГ 5 (эксперимент): плотные карточки. ОТКАТ — поставить false
+    const PAGE_SIZE = 10;           // мест на странице; сколько достать всего — «результатов» в dev-сайдбаре
+    const WHY_MAX = 2;              // фрагментов «почему подходит» (контракт отдаёт 0-2)
+    const SUMMARY_MAX_LINES = 3;    // clamp саммари — и для neuro, и для цитаты из отзыва
+    const MAP_OUTLIER_KM = 25;      // дальше медианного центра выдачи — не масштабируем карту под точку
+    const MAP_FIT_PADDING = 40;     // px вокруг bounds
+    const MAP_FIT_MAX_ZOOM = 15;    // не приближаться ближе этого зума на одиночной точке
+    const MAP_CLUSTER_RADIUS = 46;  // px склейки пинов в кластер
+    const MAP_DEFAULT_ON = true;    // карта включена по умолчанию (перекрывается localStorage)
+    const MAP_ANIM_MS = 420;        // длительность CSS-перехода дорожки грида (см. #layout)
+    // Тайлы CARTO Voyager. Условия CARTO basemaps: атрибуция «© OpenStreetMap contributors © CARTO»
+    // ОБЯЗАТЕЛЬНА; бесплатный тариф — только некоммерческое использование и умеренный трафик,
+    // коммерция/высокая нагрузка — платный план. ВАЖНО: без API-ключа CARTO отдаёт тайлы с водяным
+    // знаком «API KEY REQUIRED» (проверено) — впиши ключ, и включится стиль Voyager; пустой ключ =
+    // откат на стандартные тайлы OSM, чтобы демо не выглядело сломанным.
+    const CARTO_API_KEY = "";
+    const TILE_CARTO = {
+      url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+      sub: "abcd",
+      attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors '
+          + '© <a href="https://carto.com/attributions">CARTO</a>',
+    };
+    const TILE_OSM = {
+      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      sub: "abc",
+      attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    };
+    const TILE = CARTO_API_KEY
+      ? Object.assign({}, TILE_CARTO, { url: TILE_CARTO.url + "?api_key=" + CARTO_API_KEY })
+      : TILE_OSM;
+    const TILE_URL = TILE.url, TILE_SUBDOMAINS = TILE.sub, TILE_ATTR = TILE.attr;
+    const LS = { dev: "devMode", map: "mapOn", api: "apiUrl" };   // компакт намеренно НЕ запоминаем (см. applyCompact)
+    const URL_QUERY_KEYS = ["q", "query"];   // ключи состояния запроса, которые чистим при возврате на главную
+
+    // localStorage в приватном режиме бросает на запись/чтение — только через обёртки
+    function lsGet(k, dflt = null) { try { const v = localStorage.getItem(k); return v === null ? dflt : v; } catch (e) { return dflt; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* не запоминаем — не страшно */ } }
+
     // Тематические подборки (онбординг): категории и сценарии из gold-запросов.
     // Последняя — намеренно «трудная» (сленг/опечатки): показать, где качество проседает.
     const COLLECTIONS = [
@@ -352,7 +496,6 @@
     let USER = null;   // {lat,lng} после разрешения геолокации
     let LAST = null;   // последняя выдача (для пересчёта расстояний после включения гео)
     let LAST_D = null; // весь ответ бэкенда (нужен секции «Скрыто фильтром» при перерисовке)
-    const PAGE_SIZE = 10;   // мест на странице; сколько достать всего — «результатов» в dev-сайдбаре
     let PAGE = 1;
     let JUDGED = false;   // пришли ли оценки судьи для этого запроса (режим вкл + запрос из gold)
 
@@ -366,6 +509,17 @@
       error: "Оценки судьи не загрузились — смотри лог бэкенда",
       not_gold: "Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример с первого экрана",
     };
+    // ШАГ 6c. Глубина метрик судьи. Новый контракт: всегда @metrics_k (=10).
+    // Старые фикстуры поля не отдают → null, и офлайн-пересчёт идёт «по числу показанных»,
+    // как считал их бэкенд тогда — иначе клиентские числа разойдутся с фикстурными.
+    function metricsK(d) {
+      const j = d.judge || {}, m = (j.metrics || {}).reranked || {};
+      return d.metrics_k != null ? d.metrics_k
+           : j.k != null ? j.k
+           : m.k != null ? m.k : null;
+    }
+    const kLabel = (m) => (m && m.k != null ? m.k : (m || {}).shown);
+
     function judgeLine(d) {
       if (!d.judge) return "";
       if (!d.judge.matched) {
@@ -390,13 +544,13 @@
               typeof val === "number" ? val : null, prev)}</div>
         </div>`;
       const recall = m.recall != null
-        ? cell("recall@" + m.shown, m.recall, base ? base.recall : null,
+        ? cell("recall@" + kLabel(m), m.recall, base ? base.recall : null,
                `найдено ${Math.round(m.recall * m.total_rel)} из ${m.total_rel} релевантных (g≥2) во всём пуле ${m.pool_judged}`)
         : "";
       return `<div class="px-4 py-3 rounded-2xl bg-white">
         <div class="flex flex-wrap gap-1.5 items-stretch text-ink/80">
-          ${cell("prec@" + m.shown, m.prec, base ? base.prec : null, "доля релевантных (g≥2) в выдаче")}
-          ${cell("nDCG@" + m.shown, m.ndcg_bin, base ? base.ndcg_bin : null, "бинарный nDCG: релевантные должны стоять выше")}
+          ${cell("prec@" + kLabel(m), m.prec, base ? base.prec : null, "доля релевантных (g≥2) в топ-" + kLabel(m))}
+          ${cell("nDCG@" + kLabel(m), m.ndcg_bin, base ? base.ndcg_bin : null, "бинарный nDCG: релевантные должны стоять выше")}
           ${cell("graded nDCG", m.ndcg_graded, base ? base.ndcg_graded : null, "graded nDCG по оценкам 0-3 (различает 2 и 3)")}
           ${cell("MAP", m.map, base ? base.map : null, "средняя точность по позициям релевантных")}
           ${cell("MRR", m.mrr, base ? base.mrr : null, "1/позиция первого релевантного")}
@@ -412,7 +566,8 @@
           </div>
         </div>
         <div class="text-[11px] text-ink/45 mt-1.5">
-          зелёное/красное — вклад реранкера относительно ретривера · оценено ${m.judged}/${m.shown} карточек
+          зелёное/красное — вклад реранкера относительно ретривера · оценено ${m.judged}/${kLabel(m)}
+          (показано карточек: ${m.shown})
           · судья: ${esc(d.judge.source || "")}
         </div>
       </div>`;
@@ -433,13 +588,13 @@
     // Явный URL (?api= / localStorage) → он. Иначе: открыто по http(s) → "" = ТОТ ЖЕ origin
     // (фронт отдаётся бэкендом = одна ссылка-туннель); file:// → null (нужен явный URL).
     function apiBase() {
-      const explicit = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "").replace(/\/+$/, "");
+      const explicit = (new URLSearchParams(location.search).get("api") || lsGet(LS.api, "") || "").replace(/\/+$/, "");
       if (explicit) return explicit;
       return location.protocol.startsWith("http") ? "" : null;
     }
     function setApi(url) {
       url = (url || "").trim().replace(/\/+$/, "");
-      localStorage.setItem("apiUrl", url);
+      lsSet(LS.api, url);
       $("api").value = url;
     }
 
@@ -470,6 +625,9 @@
     // В офлайне роль /health играет сама фикстура: оценки судьи в ней уже посчитаны.
     function fixtureJudgeStatus() {
       if (!FIXTURES) return null;
+      const hdr = (FIXTURES_META || {}).judge;   // новый контракт кладёт статус в шапку
+      if (hdr && hdr.available != null)
+        return Object.assign({ source: "fixtures.json" }, hdr);
       const n = Object.values(FIXTURES).filter((v) => v.judge && v.judge.matched).length;
       return n ? { available: true, source: "fixtures.json", n_queries: n }
                : { available: false, reason: "no_cache" };
@@ -498,6 +656,22 @@
       }
     }
 
+    // ШАГ 6a. Офлайн: фикстуры собраны ОДНОЙ аркой (шапка fixtures.json) — показываем её
+    // и блокируем селект, иначе он стоит пустым и выглядит как поломка.
+    function applyRerankerSource() {
+      const rr = $("rr"), note = $("rrNote");
+      const arch = (FIXTURES_META || {}).reranker;
+      if ((OFFLINE || $("offline").checked) && arch) {
+        rr.innerHTML = `<option value="${esc(arch)}">${esc(arch)}</option>`;
+        rr.value = arch;
+        rr.disabled = true;
+        note.textContent = "из фикстур";
+      } else {
+        rr.disabled = false;
+        note.textContent = "";
+      }
+    }
+
     async function loadRerankers() {
       const api = apiBase();
       if (api === null) return;
@@ -506,6 +680,7 @@
         const d = await r.json();
         $("rr").innerHTML = d.rerankers.map((x) => `<option>${esc(x)}</option>`).join("");
         if (d.default) $("rr").value = d.default;
+        applyRerankerSource();
       } catch (e) { /* тихо: покажется при поиске */ }
     }
 
@@ -561,6 +736,7 @@
         const d = await (await fetch(api + "/categories")).json();
         $("fcat").innerHTML = '<option value="">все категории</option>' +
           (d.categories || []).map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.count})</option>`).join("");
+        refreshPill("fcat");
       } catch (e) { /* тихо: фильтр по категории просто останется пустым */ }
     }
 
@@ -575,6 +751,7 @@
       if (list.length)
         $("fcat").innerHTML = '<option value="">все категории</option>' +
           list.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} (${c})</option>`).join("");
+      refreshPill("fcat");
     }
 
     // Чипы фильтра на карточке: красные — почему скрыта, серые — «данных нет, не скрываем»
@@ -627,26 +804,35 @@
       return /^(nan|none|null|nat|-)$/i.test(t) ? "" : t;
     };
 
-    // Карточный текст приходит одним куском: «<саммари> Особенности: <фичи> Отзывы: …».
-    // Режем: голова → саммари (3 строки), фичи → строка «Почему подходит».
-    // Хвост обрезан многоточием при сборке — обрезанный элемент выбрасываем, а не показываем огрызок.
+    // ── ШАГ 2. Текст карточки ──
     // Служебная «шапка» карточки (~21% мест: у кого нет отзывов, текст начинается с неё) —
     // название/категории/рейтинг уже есть на карточке, да ещё и сырым float'ом. В B2C-текст не пускаем.
     const HEAD_RE = /^Название:.*?Рейтинг:\s*[\d.]+\s*\([^)]*\)\s*/;
 
-    function splitSnippet(s) {
-      s = String(s || "").trim().replace(HEAD_RE, "");
-      let head = s, feats = "";
-      const i = s.indexOf("Особенности:");
-      if (i >= 0) { head = s.slice(0, i).trim(); feats = s.slice(i + "Особенности:".length); }
-      const r = feats.indexOf("Отзывы:");
-      if (r >= 0) feats = feats.slice(0, r);
-      const h = head.indexOf("Отзывы:");
-      if (h >= 0) head = head.slice(0, h).trim();
-      const why = feats.split(";").map((x) => x.trim())
-        .filter((x) => x.length > 2 && !/[…]$/.test(x))
-        .slice(0, 3);
-      return { summary: head, why };
+    // ЛЕГАСИ-ПУТЬ: у старых фикстур нет поля summary, есть сырой snippet
+    // («<описание> Особенности: <фичи> Отзывы: …») — берём только голову до служебных секций.
+    function legacySummary(snippet) {
+      let head = String(snippet || "").trim().replace(HEAD_RE, "");
+      for (const marker of ["Особенности:", "Отзывы:"]) {
+        const i = head.indexOf(marker);
+        if (i >= 0) head = head.slice(0, i).trim();
+      }
+      return head;
+    }
+
+    // summary + summary_kind по контракту; нет summary → легаси-путь и БЕЗ оформления цитаты
+    // (kind неизвестен — выдавать чужой текст за цитату нельзя).
+    function cardSummary(item) {
+      const s = String(item.summary || "").trim();
+      if (s) return { text: s, kind: item.summary_kind === "review" ? "review" : "neuro" };
+      return { text: legacySummary(item.snippet), kind: null };
+    }
+
+    // «Почему подходит» — ТОЛЬКО поле why (0-2 дословных фрагмента из данных места).
+    // Никаких фолбэков на фичи места: нет поля или пусто → блок не рисуется целиком.
+    function whyFragments(item) {
+      if (!Array.isArray(item.why)) return [];
+      return item.why.map((x) => String(x || "").trim()).filter(Boolean).slice(0, WHY_MAX);
     }
 
     // Градиентная подложка вместо фото: тёплые оттенки, оттенок — по pid (стабильно для места)
@@ -670,12 +856,20 @@
       const img = photo
         ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
 
-      const { summary, why } = splitSnippet(item.snippet);
+      const why = whyFragments(item);
       const whyRow = why.length
-        ? `<div class="why px-3 py-2 mt-3">
-             <span class="text-[11px] font-semibold text-terra uppercase tracking-wide">Почему подходит</span>
+        ? `<div class="why card-why px-3 py-2 mt-3">
+             <span class="why-label text-[11px] font-semibold text-terra uppercase tracking-wide">Почему подходит</span>
              <div class="text-[13px] text-ink/75 mt-0.5 clamp-2">${esc(why.join(" · "))}</div>
            </div>` : "";
+      const sum = cardSummary(item);
+      const sumRow = !sum.text ? ""
+        : sum.kind === "review"
+          ? `<div class="card-sum mt-3">
+               <p class="sum-quote text-[13px] leading-relaxed clamp-${SUMMARY_MAX_LINES}">«${esc(sum.text)}»</p>
+               <div class="sum-src">из отзыва</div>
+             </div>`
+          : `<p class="card-sum text-[13px] text-ink/60 leading-relaxed mt-3 clamp-${SUMMARY_MAX_LINES}">${esc(sum.text)}</p>`;
 
       const metro = clean(item.metro), address = clean(item.address);
       const place = [metro ? "Ⓜ " + esc(metro) : "", address ? esc(address) : ""]
@@ -698,13 +892,13 @@
           </div>
           ${debugRow(item)}
         </div>
-        <div class="px-4 pb-4 pt-1">
-          <h3 class="font-display font-medium text-[16px] leading-snug clamp-2">${title}</h3>
-          <div class="text-[13px] mt-1.5">${rating}${distLabel(item)}</div>
-          <div class="flex flex-wrap gap-1.5 mt-2.5">${tags}</div>
+        <div class="card-body px-4 pb-4 pt-1">
+          <h3 class="card-title font-display font-medium text-[16px] leading-snug clamp-2">${title}</h3>
+          <div class="card-rating text-[13px] mt-1.5">${rating}${distLabel(item)}</div>
+          <div class="card-tags flex flex-wrap gap-1.5 mt-2.5">${tags}</div>
           ${whyRow}
-          ${summary ? `<p class="text-[13px] text-ink/60 leading-relaxed mt-3 clamp-3">${esc(summary)}</p>` : ""}
-          ${place ? `<div class="text-[12px] text-ink/40 mt-3 clamp-1">${place}</div>` : ""}
+          ${sumRow}
+          ${place ? `<div class="card-meta text-[12px] text-ink/40 mt-3 clamp-1">${place}</div>` : ""}
           ${chips ? `<div class="flex flex-wrap gap-1.5 mt-3">${chips}</div>` : ""}
         </div>
       </article>`;
@@ -723,49 +917,122 @@
       return Array(n).fill(one).join("");
     }
 
-    // ───────────────── КАРТА (Leaflet + OSM) ─────────────────
-    let MAP = null, MAP_LAYER = null, MARKERS = {};
+    // ───────────────── ШАГ 3. КАРТА (Leaflet + CARTO Voyager) ─────────────────
+    let MAP = null, MAP_LAYER = null, MARKERS = {}, MAP_PTS = [];
+    const item_title = (it) => it.title || ("pid " + it.pid);
+    // lng — историческое имя поля, lon — алиас из нового контракта
+    const itemLng = (it) => (it.lng != null ? it.lng : it.lon);
+
+    // Карта рисуется только когда контейнер реально видим: иначе Leaflet посчитает размер
+    // по нулевой ширине и тайлы останутся серыми.
+    function mapVisible() {
+      return document.body.classList.contains("map-open")
+        || (document.body.classList.contains("with-map") && window.matchMedia("(min-width: 1024px)").matches);
+    }
+
     function ensureMap() {
       if (MAP) return MAP;
       if (typeof L === "undefined") return null;      // CDN не доехал — работаем без карты
       MAP = L.map("map", { zoomControl: false }).setView([55.7512, 37.6184], 11);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      }).addTo(MAP);
+      L.tileLayer(TILE_URL, { maxZoom: 19, subdomains: TILE_SUBDOMAINS, attribution: TILE_ATTR }).addTo(MAP);
       L.control.zoom({ position: "bottomright" }).addTo(MAP);
-      MAP_LAYER = L.layerGroup().addTo(MAP);
+      // Кластеризация слипшихся пинов; плагин мог не загрузиться → обычный слой
+      MAP_LAYER = (typeof L.markerClusterGroup === "function")
+        ? L.markerClusterGroup({
+            maxClusterRadius: MAP_CLUSTER_RADIUS, showCoverageOnHover: false,
+            spiderfyOnMaxZoom: true, zoomToBoundsOnClick: true,
+            iconCreateFunction: (c) => L.divIcon({
+              html: `<div class="cl-pin">${c.getChildCount()}</div>`,
+              className: "marker-cluster", iconSize: [38, 38] }),
+          })
+        : L.layerGroup();
+      MAP_LAYER.addTo(MAP);
       return MAP;
+    }
+
+    // Пин может быть спрятан в кластере — тогда подсвечиваем видимого родителя
+    function visibleIcon(pid) {
+      const m = MARKERS[pid];
+      if (!m) return null;
+      if (MAP_LAYER && typeof MAP_LAYER.getVisibleParent === "function") {
+        const vis = MAP_LAYER.getVisibleParent(m);
+        if (vis && vis !== m) return vis._icon || null;
+      }
+      return m._icon || null;
     }
     function highlight(pid, on) {
       const m = MARKERS[pid];
-      if (m && m._icon) { m._icon.classList.toggle("pin-active", on); if (on) m._icon.style.zIndex = 600; }
+      const icon = visibleIcon(pid);
+      if (icon) icon.classList.toggle("pin-active", on);
+      if (m && m.setZIndexOffset) m.setZIndexOffset(on ? 1000 : 0);
       const c = $("results").querySelector(`[data-pid="${pid}"]`);
       if (c) c.classList.toggle("card-active", on);
     }
+
+    const median = (a) => {
+      const v = [...a].sort((x, y) => x - y), n = v.length;
+      return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+    };
+    // fitBounds по точкам страницы. Выбросы (дальше MAP_OUTLIER_KM от медианного центра выдачи)
+    // в bounds не входят — иначе один объект из Владимира разваливает масштаб всей карты.
+    // Возвращает, сколько точек осталось за кадром.
+    function fitToPoints(pts, includeAll) {
+      if (!MAP || !pts.length) return 0;
+      let use = pts;
+      if (!includeAll && pts.length > 1) {
+        const cla = median(pts.map((p) => p[0])), clo = median(pts.map((p) => p[1]));
+        const near = pts.filter(([la, lo]) => haversine(cla, clo, la, lo) <= MAP_OUTLIER_KM);
+        if (near.length) use = near;
+      }
+      MAP.fitBounds(use, { padding: [MAP_FIT_PADDING, MAP_FIT_PADDING], maxZoom: MAP_FIT_MAX_ZOOM });
+      return pts.length - use.length;
+    }
+    const plural = (n, one, few, many) => {
+      const a = Math.abs(n) % 100, b = a % 10;
+      return a > 10 && a < 20 ? many : b > 1 && b < 5 ? few : b === 1 ? one : many;
+    };
+    function updateOutlierBadge(hidden) {
+      const el = $("mapOutliers");
+      if (!el) return;
+      if (hidden > 0) {
+        el.hidden = false;
+        el.textContent = `${hidden} ${plural(hidden, "место", "места", "мест")} за пределами карты — показать`;
+      } else el.hidden = true;
+    }
+
     function syncMap(items) {
+      if (!mapVisible()) return;                      // карта скрыта — ставить пины некуда
       const map = ensureMap();
       if (!map) { $("mapCol").style.display = "none"; return; }
-      MAP_LAYER.clearLayers(); MARKERS = {};
-      const pts = [];
+      MAP_LAYER.clearLayers(); MARKERS = {}; MAP_PTS = [];
       for (const it of items) {
-        if (it.lat == null || it.lng == null) continue;
-        const m = L.marker([it.lat, it.lng], {
+        const lng = itemLng(it);
+        if (it.lat == null || lng == null) continue;
+        const m = L.marker([it.lat, lng], {
           icon: L.divIcon({ className: "pin-wrap", html: `<div class="pin">${it.rank}</div>`,
                             iconSize: [30, 30], iconAnchor: [15, 15] }),
-        }).addTo(MAP_LAYER);
+        });
         m.bindTooltip(`<b>${esc(item_title(it))}</b>`, { direction: "top", offset: [0, -14] });
         m.on("mouseover", () => highlight(it.pid, true));
         m.on("mouseout", () => highlight(it.pid, false));
-        m.on("click", () => {
+        m.on("click", () => {                          // клик по пину — проскроллить к карточке
           const c = $("results").querySelector(`[data-pid="${it.pid}"]`);
           if (c) { document.body.classList.remove("map-open"); c.scrollIntoView({ behavior: "smooth", block: "center" }); }
         });
-        MARKERS[it.pid] = m; pts.push([it.lat, it.lng]);
+        MAP_LAYER.addLayer(m);
+        MARKERS[it.pid] = m; MAP_PTS.push([it.lat, lng]);
       }
-      if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
-      setTimeout(() => map.invalidateSize(), 60);      // колонка только что появилась/изменила размер
+      map.invalidateSize();                           // ДО fitBounds, иначе масштаб считается по 0×0
+      updateOutlierBadge(fitToPoints(MAP_PTS, false));
+      // повтор после того, как раскладка досчиталась (переход грида / появление колонки)
+      setTimeout(() => {
+        if (!mapVisible()) return;
+        map.invalidateSize();
+        updateOutlierBadge(fitToPoints(MAP_PTS, false));
+      }, 80);
     }
-    const item_title = (it) => it.title || ("pid " + it.pid);
+    const currentPageItems = () =>
+      LAST ? LAST.slice((PAGE - 1) * PAGE_SIZE, (PAGE - 1) * PAGE_SIZE + PAGE_SIZE) : [];
 
     // Пагинация: выдача листается по PAGE_SIZE; rank на карточке — сквозной (из бэкенда), не сбивается.
     function pager(total) {
@@ -798,7 +1065,8 @@
     // и метрики считаем на клиенте — ПОВТОРЯЯ порядок бэкенда (фильтр → сортировка → метрики),
     // чтобы UI вёл себя как настоящий. Отличие одно: фильтр работает по сохранённым топ-N,
     // без бэкфилла из глубины пула (в офлайне пула нет).
-    let FIXTURES = null;    // {нормализованный запрос: ответ /search}
+    let FIXTURES = null;      // {нормализованный запрос: ответ /search}
+    let FIXTURES_META = null; // шапка fixtures.json (§7 контракта)
     let OFFLINE = false;
 
     const normQ = (q) => String(q || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
@@ -806,6 +1074,7 @@
     async function loadFixtures() {
       try {
         const d = await (await fetch("./fixtures.json", { cache: "no-store" })).json();
+        FIXTURES_META = d;                       // шапка: reranker / metrics_k / judge / generated
         FIXTURES = {};
         for (const [q, v] of Object.entries(d.queries || {})) FIXTURES[normQ(q)] = v;
         $("offlineInfo").textContent = `fixtures.json: ${Object.keys(FIXTURES).length} запросов · ${d.reranker || "?"} · ${d.generated || ""}`;
@@ -844,9 +1113,12 @@
       return { ok: reasons.length === 0, reasons, unknown };
     }
 
-    // зеркало app_demo._judge_metrics (thr=2); total_rel берём из фикстуры (потолок по пулу)
-    function judgeMetrics(items, totalRel) {
-      const gs = items.map((i) => i.judge_g).filter((g) => g != null);
+    // зеркало app_demo._judge_metrics (thr=2); total_rel берём из фикстуры (потолок по пулу).
+    // k — глубина метрик: срезаем выдачу ДО расчёта, иначе после фильтров/сортировки
+    // клиентские числа считались бы по другому количеству карточек, чем у бэкенда.
+    function judgeMetrics(items, totalRel, k) {
+      const top = k ? items.slice(0, k) : items;
+      const gs = top.map((i) => i.judge_g).filter((g) => g != null);
       if (!gs.length) return null;
       const n = gs.length, rel = gs.map((g) => g >= 2);
       const dcg = (v) => v.reduce((a, x, i) => a + x / Math.log2(i + 2), 0);
@@ -862,7 +1134,7 @@
         map: hits ? r3(ap / hits) : 0, mrr: firstRel < 0 ? 0 : r3(1 / (firstRel + 1)),
         success1: rel[0] ? 1 : 0, mean_g: Math.round((gs.reduce((a, g) => a + g, 0) / n) * 100) / 100,
         bad: gs.filter((g) => g <= 1).length, perfect: gs.filter((g) => g === 3).length,
-        judged: n, shown: items.length,
+        judged: n, shown: items.length, k: k || top.length,
       };
       if (totalRel) {
         m.total_rel = totalRel;
@@ -906,9 +1178,10 @@
       const bj = base.judge;
       if ($("judge").checked && bj && bj.matched) {
         const totalRel = ((bj.metrics || {}).reranked || {}).total_rel;
+        const k = metricsK(base) || shown.length;      // нет metrics_k (старые фикстуры) → как было
         d.judge = Object.assign({}, bj, {
-          metrics: { reranked: judgeMetrics(shown, totalRel),
-                     retriever: (bj.metrics || {}).retriever },
+          k, metrics: { reranked: judgeMetrics(shown, totalRel, k),
+                        retriever: (bj.metrics || {}).retriever },
         });
       } else if (!$("judge").checked) {
         delete d.judge;
@@ -919,7 +1192,8 @@
     // Статус: B2C-строка видна всегда, техника — в dev-панели (появляется по Dev Mode)
     function setStatus(d, extraDev) {
       const offBadge = d.offline
-        ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 text-[11px] font-semibold align-middle">демо-данные</span> ` : "";
+        ? `<span class="dev-info dev-inline"><span class="px-2 py-0.5 mr-1 rounded-full bg-amber-500/15`
+          + ` text-amber-700 text-[11px] font-semibold align-middle whitespace-nowrap">демо-данные</span></span>` : "";
       const n = (d.reranked || []).length;
       const sortNote = d.sort_by && d.sort_by !== "relevance"
         ? ` · ${d.sort_by === "rating" ? "по рейтингу" : "по отзывам"}` : "";
@@ -984,6 +1258,206 @@
       }
     }
 
+    // ═════════ ШАГ 6e. Пилюли-фильтры с кастомным меню ═════════
+    // Нативные <select> остаются в DOM (sr-only) и остаются источником правды:
+    // на них завязаны activeFilters(), buildOffline() и обработчики change.
+    // Пилюля только отображает выбранное и пишет значение обратно в select + шлёт change.
+    const PILLS = {};        // id селекта → {sel, btn, menu, wrap, hint}
+    let OPEN_PILL = null;    // id открытого меню (открыто максимум одно)
+
+    const CARET = '<svg class="caret w-3 h-3 opacity-40" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+                + ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+
+    function buildPill(selectId, hint) {
+      const sel = $(selectId);
+      const wrap = document.createElement("div");
+      wrap.className = "relative shrink-0";
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "pill"; btn.id = selectId + "Pill";
+      btn.setAttribute("aria-haspopup", "listbox");
+      btn.setAttribute("aria-expanded", "false");
+      btn.innerHTML = `<span class="pill-text"></span>${CARET}`;
+      const menu = document.createElement("div");
+      menu.className = "menu"; menu.hidden = true;
+      menu.setAttribute("role", "listbox"); menu.id = selectId + "Menu";
+      wrap.append(btn, menu);
+      sel.parentNode.insertBefore(wrap, sel.nextSibling);   // пилюля встаёт на место своего select
+      PILLS[selectId] = { sel, btn, menu, wrap, hint: hint || "" };
+
+      btn.addEventListener("click", () => (OPEN_PILL === selectId ? closePill() : openPill(selectId)));
+      btn.addEventListener("keydown", (e) => onPillKey(selectId, e));
+      menu.addEventListener("click", (e) => {
+        const it = e.target.closest("[data-value]");
+        if (it) pickPill(selectId, it.dataset.value);
+      });
+      refreshPill(selectId);
+      return PILLS[selectId];
+    }
+
+    // перерисовать меню и подпись (после смены значения или перезаполнения options)
+    function refreshPill(selectId) {
+      const P = PILLS[selectId];
+      if (!P) return;
+      const { sel, btn, menu } = P;
+      const opt = sel.selectedOptions[0];
+      btn.querySelector(".pill-text").textContent = opt ? opt.textContent.trim() : "";
+      // «активный» фильтр подсвечиваем акцентом: непустое значение (у сортировки — не «по релевантности»)
+      const isSet = selectId === "sort" ? sel.value !== "relevance" : !!sel.value;
+      btn.classList.toggle("is-set", isSet);
+      btn.disabled = sel.disabled;
+      btn.title = sel.disabled ? (P.hint || "") : "";
+      menu.innerHTML = [...sel.options].map((o) => `
+        <div class="menu-item" role="option" data-value="${esc(o.value)}"
+             aria-selected="${o.value === sel.value}">${esc(o.textContent)}</div>`).join("");
+    }
+
+    function openPill(selectId) {
+      const P = PILLS[selectId];
+      if (!P || P.sel.disabled) return;
+      closePill();
+      OPEN_PILL = selectId;
+      P.menu.hidden = false;
+      P.btn.setAttribute("aria-expanded", "true");
+      positionMenu(P);
+      const cur = P.menu.querySelector('[aria-selected="true"]') || P.menu.firstElementChild;
+      setActiveItem(P.menu, cur);
+    }
+    // меню позиционируем вручную: оно fixed, чтобы не обрезаться скроллом тулбара
+    function positionMenu(P) {
+      const r = P.btn.getBoundingClientRect();
+      const m = P.menu;
+      m.style.minWidth = r.width + "px";
+      m.style.left = "0px"; m.style.top = "0px";        // сброс перед замером
+      const w = Math.min(m.offsetWidth || r.width, 280);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+      const below = window.innerHeight - r.bottom;
+      const h = Math.min(m.scrollHeight + 12, 288);
+      const top = below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6;   // не влезает вниз — вверх
+      m.style.left = left + "px";
+      m.style.top = top + "px";
+    }
+    // Меню fixed → при скролле его надо двигать за кнопкой. Закрываем, только если кнопка
+    // ушла за пределы экрана. (Закрывать на любой скролл нельзя: клик по пилюле сам
+    // подкручивает горизонтальную ленту фильтров на мобилке — меню схлопывалось сразу.)
+    function onViewportChange() {
+      if (!OPEN_PILL) return;
+      const P = PILLS[OPEN_PILL], r = P.btn.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) { closePill(); return; }
+      positionMenu(P);
+    }
+    window.addEventListener("scroll", onViewportChange, true);
+    window.addEventListener("resize", onViewportChange);
+
+    function closePill(focusBtn) {
+      if (!OPEN_PILL) return;
+      const P = PILLS[OPEN_PILL];
+      P.menu.hidden = true;
+      P.btn.setAttribute("aria-expanded", "false");
+      P.btn.removeAttribute("aria-activedescendant");
+      if (focusBtn) P.btn.focus();
+      OPEN_PILL = null;
+    }
+    function setActiveItem(menu, el) {
+      if (!el) return;
+      menu.querySelectorAll(".menu-item.active").forEach((x) => x.classList.remove("active"));
+      el.classList.add("active");
+      el.scrollIntoView({ block: "nearest" });
+      const P = PILLS[OPEN_PILL];
+      if (P) { el.id = el.id || (OPEN_PILL + "-opt-" + [...menu.children].indexOf(el)); P.btn.setAttribute("aria-activedescendant", el.id); }
+    }
+    function pickPill(selectId, value) {
+      const P = PILLS[selectId];
+      P.sel.value = value;
+      P.sel.dispatchEvent(new Event("change", { bubbles: true }));   // вся старая логика висит на change
+      refreshPill(selectId);
+      closePill(true);
+    }
+    function onPillKey(selectId, e) {
+      const P = PILLS[selectId];
+      const open = OPEN_PILL === selectId;
+      if (e.key === "Escape") { if (open) { e.preventDefault(); closePill(true); } return; }
+      if (e.key === "Tab") { closePill(); return; }
+      if (!open) {
+        if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); openPill(selectId); }
+        return;
+      }
+      const items = [...P.menu.querySelectorAll(".menu-item")];
+      const cur = P.menu.querySelector(".menu-item.active");
+      const i = items.indexOf(cur);
+      if (e.key === "ArrowDown") { e.preventDefault(); setActiveItem(P.menu, items[Math.min(i + 1, items.length - 1)]); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); setActiveItem(P.menu, items[Math.max(i - 1, 0)]); }
+      else if (e.key === "Home") { e.preventDefault(); setActiveItem(P.menu, items[0]); }
+      else if (e.key === "End") { e.preventDefault(); setActiveItem(P.menu, items[items.length - 1]); }
+      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (cur) pickPill(selectId, cur.dataset.value); }
+    }
+    // клик вне меню — закрыть
+    document.addEventListener("pointerdown", (e) => {
+      if (OPEN_PILL && !PILLS[OPEN_PILL].wrap.contains(e.target)) closePill();
+    });
+
+    // установить значение фильтра программно (сброс на главную) — без событий, но с обновлением пилюли
+    function setFilter(selectId, value) {
+      const sel = $(selectId);
+      if (!sel) return;
+      sel.value = value;
+      refreshPill(selectId);
+    }
+
+    // ═════════ ШАГ 1. Возврат на стартовый экран ═════════
+    // Сбрасываем ТОЛЬКО пользовательское состояние выдачи. Настройки dev-сайдбара,
+    // тумблер карты и офлайн-режим — это режимы работы, их не трогаем.
+    function clearUrlState() {
+      try {
+        const u = new URL(location.href);
+        let touched = false;
+        for (const k of URL_QUERY_KEYS) if (u.searchParams.has(k)) { u.searchParams.delete(k); touched = true; }
+        if (u.hash && new RegExp("(^|[#&?/])(" + URL_QUERY_KEYS.join("|") + ")=").test(u.hash)) { u.hash = ""; touched = true; }
+        // replaceState, а не pushState: «назад» не должен возвращать в уже сброшенную выдачу
+        if (touched) history.replaceState(null, "", u.pathname + u.search + u.hash);
+      } catch (e) { /* экзотический URL — не критично */ }
+    }
+    function goHome() {
+      const q = $("q");
+      if (document.body.classList.contains("searched")) {
+        document.body.classList.remove("searched");
+        document.body.classList.remove("map-open");
+        closePill();
+        q.value = "";
+        LAST = null; LAST_D = null; PAGE = 1; JUDGED = false;
+        $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
+        $("msg").innerHTML = "";
+        $("metrics").firstElementChild.innerHTML = "";
+        $("msgDev").firstElementChild.innerHTML = "";
+        setFilter("sort", "relevance"); setFilter("fcat", ""); setFilter("frating", ""); setFilter("fdist", "");
+        clearUrlState();
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      q.focus({ preventScroll: true });
+    }
+
+    // ═════════ ШАГ 4. Тумблер карты ═════════
+    function applyMapMode(on, persist) {
+      document.body.classList.toggle("with-map", on);
+      const btn = $("mapToggle");
+      btn.classList.toggle("is-set", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.title = on ? "Скрыть карту (выдача в 3 колонки)" : "Показать карту";
+      if (persist) lsSet(LS.map, on ? "1" : "0");
+      if (on) {
+        const mp = ensureMap();
+        // ждём CSS-переход дорожки грида: иначе invalidateSize замерит ещё нулевую ширину → серые тайлы
+        if (mp) setTimeout(() => { mp.invalidateSize(); syncMap(currentPageItems()); }, MAP_ANIM_MS);
+      }
+    }
+
+    // ═════════ ШАГ 5. Компактные карточки ═════════
+    // Состояние НЕ запоминается между загрузками: источник правды — константа COMPACT_CARDS,
+    // иначе сохранённое значение перекрыло бы флаг и «откат одной строкой» перестал бы работать.
+    // Тумблер в сайдбаре — для живого сравнения в пределах сессии.
+    function applyCompact(on) {
+      document.body.classList.toggle("layout-compact", on);
+    }
+
     // ---- инициализация ----
     // 6 чипов первого экрана
     $("chips").innerHTML = HERO_CHIPS.map((q) => `
@@ -1034,8 +1508,8 @@
       if (c && !c.contains(e.relatedTarget)) highlight(c.dataset.pid, false);
     });
 
-    // логотип — наверх страницы
-    $("brand").addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+    // ШАГ 1: логотип — возврат на стартовый экран (на нём же просто фокус в поиск)
+    $("brand").addEventListener("click", goHome);
 
     // язычок dev-сайдбара: наведение выезжает (CSS), клик — закрепляет
     $("devTab").addEventListener("click", () => {
@@ -1047,16 +1521,35 @@
     // Dev Mode: класс на body — техэлементы проступают через opacity/transform, вёрстку не двигают
     function applyDev(on) {
       document.body.classList.toggle("dev", on);
-      localStorage.setItem("devMode", on ? "1" : "");
+      lsSet(LS.dev, on ? "1" : "");
     }
-    $("devmode").checked = localStorage.getItem("devMode") === "1";
+    $("devmode").checked = lsGet(LS.dev) === "1";
     applyDev($("devmode").checked);
     $("devmode").addEventListener("change", () => applyDev($("devmode").checked));
+
+    // ШАГ 5: состояние на каждой загрузке задаёт константа, тумблер — для живого сравнения
+    $("compact").checked = COMPACT_CARDS;
+    applyCompact(COMPACT_CARDS);
+    $("compact").addEventListener("change", () => applyCompact($("compact").checked));
+
+    // ШАГ 6e: пилюли поверх скрытых select'ов (порядок — как в тулбаре)
+    buildPill("sort");
+    buildPill("fcat");
+    buildPill("frating");
+    buildPill("fdist", "Нужна геолокация: нажмите «📍 рядом со мной»");
+
+    // ШАГ 4: состояние карты помним между сессиями, дефолт — MAP_DEFAULT_ON
+    applyMapMode(lsGet(LS.map, MAP_DEFAULT_ON ? "1" : "0") === "1", false);
+    $("mapToggle").addEventListener("click", () => applyMapMode(!document.body.classList.contains("with-map"), true));
 
     $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); search(); });
 
     // смена принципа ранжирования / режима оценок / фильтров — сразу пересчёт (если запрос уже введён)
-    $("offline").addEventListener("change", () => { OFFLINE = $("offline").checked; });
+    $("offline").addEventListener("change", () => {
+      OFFLINE = $("offline").checked;
+      applyRerankerSource();
+      if (!OFFLINE) loadRerankers();          // вернулись к бэкенду — список арок оттуда
+    });
     for (const id of ["sort", "judge", "fcat", "frating", "fdist", "offline"])
       $(id).addEventListener("change", () => { if ($("q").value.trim()) search(); });
     // ручной выбор пользователя важнее автовключения по /health
@@ -1071,6 +1564,7 @@
           USER = { lat: p.coords.latitude, lng: p.coords.longitude };
           $("geo").textContent = "📍 расстояние: вкл";
           $("fdist").disabled = false;                                  // радиус-фильтр теперь доступен
+          refreshPill("fdist");                                         // и его пилюля тоже
           renderResults();                                              // пересчитать с расстоянием
         },
         () => { $("geo").textContent = "📍 доступ отклонён"; });
@@ -1079,7 +1573,13 @@
     // мобильная карта: полноэкранный оверлей по кнопке
     $("mapBtn").addEventListener("click", () => {
       document.body.classList.add("map-open");
-      const m = ensureMap(); if (m) setTimeout(() => m.invalidateSize(), 60);
+      const m = ensureMap();
+      if (m) setTimeout(() => { m.invalidateSize(); syncMap(currentPageItems()); }, 60);
+    });
+    // плашка выбросов: показать всё, включая дальние точки
+    $("mapOutliers").addEventListener("click", () => {
+      fitToPoints(MAP_PTS, true);
+      $("mapOutliers").hidden = true;
     });
     $("mapClose").addEventListener("click", () => document.body.classList.remove("map-open"));
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.body.classList.remove("map-open"); });
@@ -1114,11 +1614,15 @@
     }
 
     // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
-    const _exp = (new URLSearchParams(location.search).get("api") || localStorage.getItem("apiUrl") || "");
+    const _exp = (new URLSearchParams(location.search).get("api") || lsGet(LS.api, "") || "");
     if (_exp) $("api").value = _exp;
     loadFixtures()
       .then(() => checkHealth())
-      .then((ok) => { if (ok) { loadRerankers(); loadCategories(); } else { categoriesFromFixtures(); } });
+      .then((ok) => {
+        if (ok) { loadRerankers(); loadCategories(); }
+        else { categoriesFromFixtures(); }
+        applyRerankerSource();
+      });
     loadShowcase();
   </script>
 </body>
