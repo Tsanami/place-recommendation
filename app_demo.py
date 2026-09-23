@@ -696,9 +696,9 @@ def _best_review(body):
 
 # ─────────────── драфт-фильтрация (этап 1: UI-контролы, без LLM) ───────────────
 # Пост-фильтр ПО ПУЛУ после реранка: recall ретривера не трогаем, скрытое не исчезает,
-# а уходит в filtered_out с причинами. Правило рубрики «молчит ≠ опровергнуто»:
-# нет данных по фильтруемому полю → место НЕ скрываем, помечаем filter_unknown.
-FILTERED_OUT_CAP = 20     # сколько скрытых карточек вернуть фронту (для секции «Скрыто фильтром»)
+# а уходит в filtered_out с причинами (фронт листает его своей пагинацией). Правило рубрики
+# «молчит ≠ опровергнуто»: нет данных по фильтруемому полю → место НЕ скрываем, помечаем
+# filter_unknown. Капа на filtered_out НЕТ — размер ограничен самим пулом (pool_size).
 
 
 def _haversine_km(lat1, lng1, lat2, lng2):
@@ -1005,32 +1005,41 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                 "score": _safe(score_by_pid[pid])}
 
     f = _norm_filters(filters)
-    filtered_out = []
+    filtered_out, filter_stats = [], None
     if f is None:
         reranked = collect((pool[idx] for idx in order), _extra_re)
     else:
-        # фильтр-проход по ПОЛНОМУ реранк-порядку: прошедшие → топ-N (бэкфилл из глубины пула),
-        # явно нарушившие → filtered_out (кап), нет данных → пропускаем с пометкой
+        # Фильтр-проход по ПОЛНОМУ реранк-порядку. Пул досматривается ДО КОНЦА (без break):
+        # требование «показывать всё, что отсекла фильтрация» — иначе в filtered_out попадало бы
+        # только отброшенное ВЫШЕ последнего показанного, а число «Скрыто: N» отвечало бы на
+        # «сколько отсёк по пути», а не «сколько отсёк из пула». Размер ограничен самим пулом (100).
         reranked, seen = [], set()
+        n_passed = n_unknown = n_dedup = 0
         for idx in order:
             pid = pool[idx]
             k = _title_key(pid) if dedup else pid
             if k in seen:
+                n_dedup += 1                            # отброшено дедупом по названию, НЕ фильтром
                 continue
             seen.add(k)
             item = dict(_card_dict(pid), **_extra_re(pid))
             ok, reasons, unknown = _filter_eval(item, f)
             if ok:
+                n_passed += 1
                 if unknown:
+                    n_unknown += 1
                     item["filter_unknown"] = unknown
-                item["rank"] = len(reranked) + 1
-                reranked.append(item)
-                if len(reranked) >= limit:
-                    break
-            elif len(filtered_out) < FILTERED_OUT_CAP:
+                if len(reranked) < limit:               # сверх лимита — только считаем, в выдачу не кладём
+                    item["rank"] = len(reranked) + 1
+                    reranked.append(item)
+            else:
                 item["rank"] = rr_pos[pid] + 1          # где стояло бы без фильтра (позиция реранка)
                 item["filter_reasons"] = reasons
                 filtered_out.append(item)
+        filter_stats = {"scanned": n_passed + len(filtered_out), "passed": n_passed,
+                        "shown": len(reranked), "hidden": len(filtered_out),
+                        "kept_unknown": n_unknown,      # оставлены с пометкой («молчит ≠ опровергнуто»)
+                        "dedup_skipped": n_dedup}
 
     # ── сортировка выдачи: пересортировка топ-N шортлиста (релевантность уже отобрала кандидатов)
     if sort_by == "rating":            # None → в конец; tie-break по числу отзывов
@@ -1090,6 +1099,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     if f is not None:
         out["filters"] = f
         out["filtered_out"] = filtered_out
+        out["filter_stats"] = filter_stats   # честная арифметика: сколько просмотрено/прошло/скрыто
     if judge_block is not None:
         out["judge"] = judge_block
     return out

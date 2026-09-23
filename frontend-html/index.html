@@ -423,6 +423,7 @@
     // ═════════════════════ ПАРАМЕТРЫ ═════════════════════
     const COMPACT_CARDS = true;     // ШАГ 5 (эксперимент): плотные карточки. ОТКАТ — поставить false
     const PAGE_SIZE = 10;           // мест на странице; сколько достать всего — «результатов» в dev-сайдбаре
+    const PAGE_SIZE_F = 10;         // скрытых фильтром на странице (у блока своя пагинация)
     const WHY_MAX = 2;              // фрагментов «почему подходит» (контракт отдаёт 0-2)
     const SUMMARY_MAX_LINES = 3;    // clamp саммари — и для neuro, и для цитаты из отзыва
     const MAP_OUTLIER_KM = 25;      // дальше медианного центра выдачи — не масштабируем карту под точку
@@ -497,6 +498,7 @@
     let LAST = null;   // последняя выдача (для пересчёта расстояний после включения гео)
     let LAST_D = null; // весь ответ бэкенда (нужен секции «Скрыто фильтром» при перерисовке)
     let PAGE = 1;
+    let PAGE_F = 1;    // страница блока «Скрыто фильтром» — отдельное состояние, не сбивается основной выдачей
     let JUDGED = false;   // пришли ли оценки судьи для этого запроса (режим вкл + запрос из gold)
 
     // Панель метрик «в моменте» по оценкам судьи: качество выдачи (реранкер) против исходной (ретривер).
@@ -769,12 +771,23 @@
     function filteredSection(d) {
       const fo = d.filtered_out || [];
       if (!fo.length) return "";
+      const st = d.filter_stats;
+      // честная арифметика: сколько пула просмотрено, сколько прошло, сколько показано,
+      // сколько оставлено без данных («молчит ≠ опровергнуто»)
+      const note = st
+        ? `просмотрено ${st.scanned} · прошло ${st.passed}, показано ${st.shown}`
+          + (st.kept_unknown ? ` · без данных оставлено ${st.kept_unknown}` : "")
+          + (st.dedup_skipped ? ` · дублей ${st.dedup_skipped}` : "")
+        : "#N = позиция без фильтра";
+      const from = (PAGE_F - 1) * PAGE_SIZE_F;
+      const page = fo.slice(from, from + PAGE_SIZE_F);
       return `<details class="mt-6 rounded-2xl bg-white overflow-hidden">
         <summary class="cursor-pointer select-none px-5 py-3.5 text-sm font-semibold text-ink/70">
-          Скрыто фильтром: ${fo.length}${fo.length >= 20 ? "+" : ""}
-          <span class="font-normal text-ink/40">— развернуть (#N = позиция без фильтра)</span>
+          Скрыто фильтром: ${fo.length}
+          <span class="font-normal text-ink/40">— развернуть · ${note}</span>
         </summary>
-        <div class="px-4 pb-4 grid grid-cols-1 sm:grid-cols-2 gap-5 opacity-70">${fo.map(card).join("")}</div>
+        <div class="px-4 pb-4 grid grid-cols-1 sm:grid-cols-2 gap-5 opacity-70">${page.map(card).join("")}</div>
+        <div class="px-4 pb-4">${pager(fo.length, PAGE_F, PAGE_SIZE_F, "скрыто", "mt-2")}</div>
       </details>`;
     }
 
@@ -1035,29 +1048,42 @@
       LAST ? LAST.slice((PAGE - 1) * PAGE_SIZE, (PAGE - 1) * PAGE_SIZE + PAGE_SIZE) : [];
 
     // Пагинация: выдача листается по PAGE_SIZE; rank на карточке — сквозной (из бэкенда), не сбивается.
-    function pager(total) {
-      const pages = Math.ceil(total / PAGE_SIZE);
+    // Пагинаторов ДВА (основная выдача и «Скрыто фильтром»), поэтому page/size передаём параметрами,
+    // а не берём из глобалей — иначе второй блок листался бы состоянием первого.
+    function pager(total, page, size, noteWord = "мест", cls = "mt-8") {
+      const pages = Math.ceil(total / size);
       if (pages <= 1) return "";
       const btn = (p, label, on, disabled) =>
         `<button data-page="${p}" ${disabled ? "disabled" : ""} class="min-w-[38px] h-[38px] px-3 rounded-full text-sm transition ${
           on ? "bg-terra text-white font-semibold" : "bg-white text-ink/70 hover:text-terra"
         } disabled:opacity-30">${label}</button>`;
       let nums = "";
-      for (let p = 1; p <= pages; p++) nums += btn(p, p, p === PAGE, false);
-      return `<div class="flex flex-wrap gap-2 items-center justify-center mt-8">
-          ${btn(PAGE - 1, "←", false, PAGE === 1)}${nums}${btn(PAGE + 1, "→", false, PAGE === pages)}
-          <span class="text-xs text-ink/40 ml-2">${total} мест · стр. ${PAGE} из ${pages}</span>
+      for (let p = 1; p <= pages; p++) nums += btn(p, p, p === page, false);
+      return `<div class="flex flex-wrap gap-2 items-center justify-center ${cls}">
+          ${btn(page - 1, "←", false, page === 1)}${nums}${btn(page + 1, "→", false, page === pages)}
+          <span class="text-xs text-ink/40 ml-2">${total} ${noteWord} · стр. ${page} из ${pages}</span>
         </div>`;
     }
 
+    // ВАЖНО: renderResults НЕ трогает #filtered. Иначе листание основной выдачи перерисовывало бы
+    // блок скрытых и схлопывало раскрытый <details> на каждом шаге.
     function renderResults() {
       if (!LAST) return;
       const from = (PAGE - 1) * PAGE_SIZE;
       const page = LAST.slice(from, from + PAGE_SIZE);
       $("results").innerHTML = page.map(card).join("");
-      $("pager").innerHTML = pager(LAST.length);
-      $("filtered").innerHTML = filteredSection(LAST_D || {});
+      $("pager").innerHTML = pager(LAST.length, PAGE, PAGE_SIZE);
       syncMap(page);
+    }
+
+    // «Скрыто фильтром» — своя пагинация и своё состояние (PAGE_F). Раскрытое состояние <details>
+    // сохраняем вручную: innerHTML пересоздаёт узел, и блок иначе захлопывается при каждом листании.
+    function renderFiltered() {
+      const box = $("filtered");
+      const wasOpen = !!box.querySelector("details[open]");
+      box.innerHTML = filteredSection(LAST_D || {});
+      const det = box.querySelector("details");
+      if (det && wasOpen) det.open = true;
     }
 
     // ───────────────── ОФЛАЙН-РЕЖИМ (итерации по UI без бэкенда) ─────────────────
@@ -1149,21 +1175,25 @@
       const sortBy = $("sort").value;
       const topN = +$("topn").value;
       const src = (base.reranked || []).map((x) => Object.assign({}, x));
-      let shown = [], hidden = [];
+      let shown = [], hidden = [], stats = null;
 
       if (!f) {
         shown = src.slice(0, topN);
-      } else {                                  // фильтр идёт по порядку реранка — как на бэкенде
+      } else {                                  // фильтр идёт по порядку реранка — как на бэкенде:
+        let passed = 0, keptUnknown = 0;        // досматриваем ВЕСЬ срез, капа на скрытые нет
         for (const it of src) {
           const { ok, reasons, unknown } = filterEval(it, f);
           if (ok) {
-            if (unknown.length) it.filter_unknown = unknown;
+            passed++;
+            if (unknown.length) { keptUnknown++; it.filter_unknown = unknown; }
             if (shown.length < topN) shown.push(it);
-          } else if (hidden.length < 20) {
+          } else {
             it.filter_reasons = reasons;        // rank остаётся исходным: «где стояло бы без фильтра»
             hidden.push(it);
           }
         }
+        stats = { scanned: passed + hidden.length, passed, shown: shown.length,
+                  hidden: hidden.length, kept_unknown: keptUnknown, dedup_skipped: 0 };
       }
       if (sortBy === "rating")
         shown.sort((a, b) => (a.rating == null) - (b.rating == null)
@@ -1174,7 +1204,7 @@
       if (f || sortBy !== "relevance") shown.forEach((it, i) => { it.rank = i + 1; });
 
       const d = Object.assign({}, base, { reranked: shown, sort_by: sortBy, offline: true });
-      if (f) { d.filters = f; d.filtered_out = hidden; }
+      if (f) { d.filters = f; d.filtered_out = hidden; d.filter_stats = stats; }
       const bj = base.judge;
       if ($("judge").checked && bj && bj.matched) {
         const totalRel = ((bj.metrics || {}).reranked || {}).total_rel;
@@ -1218,8 +1248,8 @@
       const d = buildOffline(base);
       JUDGED = !!(d.judge && d.judge.matched);
       setStatus(d, "");
-      LAST = d.reranked; LAST_D = d; PAGE = 1;
-      renderResults();
+      LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;
+      renderResults(); renderFiltered();
     }
 
     async function search() {
@@ -1248,8 +1278,8 @@
         JUDGED = !!(d.judge && d.judge.matched);
         setStatus(d, (t.total != null
           ? ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank})${load}` : ""));
-        LAST = d.reranked; LAST_D = d; PAGE = 1;   // новый запрос — всегда с первой страницы
-        renderResults();
+        LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;   // новый запрос — обе страницы с начала
+        renderResults(); renderFiltered();
       } catch (e) {
         $("results").innerHTML = "";
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
@@ -1423,7 +1453,7 @@
         document.body.classList.remove("map-open");
         closePill();
         q.value = "";
-        LAST = null; LAST_D = null; PAGE = 1; JUDGED = false;
+        LAST = null; LAST_D = null; PAGE = 1; PAGE_F = 1; JUDGED = false;
         $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
         $("msg").innerHTML = "";
         $("metrics").firstElementChild.innerHTML = "";
@@ -1496,6 +1526,19 @@
       PAGE = p;
       renderResults();
       $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    // клики по пагинатору внутри «Скрыто фильтром» — своё состояние, основную выдачу не трогаем
+    $("filtered").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-page]");
+      if (!b || b.disabled) return;
+      e.preventDefault();                       // клик внутри <summary>/<details> не должен его схлопывать
+      const fo = (LAST_D && LAST_D.filtered_out) || [];
+      const pages = Math.ceil(fo.length / PAGE_SIZE_F);
+      const p = +b.dataset.page;
+      if (p < 1 || p > pages || p === PAGE_F) return;
+      PAGE_F = p;
+      renderFiltered();
     });
 
     // Подсветка пина при наведении на карточку (и обратная сторона — в syncMap)
