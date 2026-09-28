@@ -35,9 +35,12 @@ log = logging.getLogger("demo")
 
 # ─────────────────────────── параметры ───────────────────────────
 CONFIG = "configs/pipeline.yaml"
-DEFAULT_POOL = 50           # демо-дефолт: реранк 50 док (≈2× быстрее 100, топ-10 почти не меняется).
-                            # NB: в eval (07) прод-глубина = 100; это только UI-скорость.
-DEFAULT_TOPN = 10
+DEFAULT_POOL = 100          # ПРОД-глубина: реранкер переупорядочивает весь пул 100 — как в eval (07)
+                            # и в generate_candidates. Было 50 ради скорости UI на CPU/MPS.
+DEFAULT_TOPN = 100          # отдаём фронту ВСЮ переранжированную глубину: он листает её сам
+                            # (по 10 на страницу) и своей пагинацией показывает скрытых фильтром.
+GRADIO_TOPN = 10            # ...но встроенный Gradio-UI рисует две колонки карточек HTML-ом —
+                            # 100 штук там нечитаемы, поэтому у его слайдера свой дефолт.
 RERANK_MAX_LEN = 512        # полный контекст (как в проде/eval). Можно снизить до 256 ради скорости,
                             # но это режет качество — держим 512.
 DEMO_DOC_CHARS = 1500       # полный текст документа реранкеру (как в проде).
@@ -1211,7 +1214,7 @@ def build_ui():
             rr = gr.Dropdown(list(RERANKERS_UI), value=list(RERANKERS_UI)[0], label="Реранкер",
                              info=RERANKER_INFO, scale=2)
             pool = gr.Slider(30, 200, DEFAULT_POOL, step=10, label="Глубина пула ретривера", scale=1)
-            topn = gr.Slider(5, 20, DEFAULT_TOPN, step=1, label="Показать топ-N", scale=1)
+            topn = gr.Slider(5, 20, GRADIO_TOPN, step=1, label="Показать топ-N", scale=1)
         with gr.Row():
             sort = gr.Radio(list(SORT_UI), value=list(SORT_UI)[0], label="Сортировка выдачи",
                             info="рейтинг/отзывы пересортируют топ-N по релевантности (не весь пул)",
