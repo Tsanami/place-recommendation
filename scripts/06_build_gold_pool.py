@@ -8,8 +8,9 @@
      frozen- и ft-реранкером, топ-N каждого добавляется в пул. Без этого gold
      слеп к местам, которые реранкеры поднимают с глубины (а сравнение
      frozen vs ft — главная цель gold).
-  2. Полные карточки: neurosummary целиком + до 3 отзывов (не обрубок в 180 симв).
-  3. Выход — jsonl под 10_gold_annotate.py (+ gold_queries.jsonl со стратами
+  2. В пул пишутся только пары {qid, pid, found_by}: документ места строит выгрузчик задач
+     судьи (gold_pool_to_tasks.py) по pid — src/place_cards (поля card больше нет, 2026-09-28).
+  3. Выход — jsonl под gold_pool_to_tasks.py / 10_gold_annotate.py (+ gold_queries.jsonl со стратами
      из секций queries.txt: до '___' broad, до '----' narrow, после — corner).
      Разметка в терминале, не в Excel: абсолютные оценки 0-3, блайнд-квота,
      pre-labels, resume.
@@ -19,10 +20,10 @@
         --per-source 12 --rerank-top 10 --pool-depth 100
 
 Дальше:
-    python scripts/08_llm_judge.py ... (pre-labels на неблайндовых парах)
-    python scripts/10_gold_annotate.py
+    python scripts/gold_pool_to_tasks.py ... → судья (08 Groq / judge_local_kaggle) → 07 --gold-judge
+    python scripts/10_gold_annotate.py (опц., ручная разметка — человек видит документ для судьи)
 """
-import re, sys, argparse, json, logging
+import sys, argparse, json, logging
 from pathlib import Path
 from collections import Counter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,8 +41,6 @@ RERANKERS = {
     "rr_frozen": "BAAI/bge-reranker-v2-m3",
     "rr_ft":     "Tsanami/bge-reranker-msk-ft",   # тег v1
 }
-MAX_REVIEWS = 3          # отзывов в карточку
-MAX_NEUROSUMMARY = 1200  # обрезка описания (полный текст, не 180 симв.)
 
 
 def read_queries_with_strata(path):
@@ -58,77 +57,6 @@ def read_queries_with_strata(path):
         out.append({"qid": f"g{len(out):03d}", "query": line,
                     "strata": strata_order[si]})
     return out
-
-
-# Метки секций внутри text_block (собран make_full_dataset.py, порядок фиксирован)
-_TB_LABELS = ("Название", "Категории", "Рейтинг", "Описание", "Особенности", "Отзывы", "Метро", "Адрес")
-_TB_RE = re.compile(r"^(" + "|".join(_TB_LABELS) + r"):[ \t]*", re.MULTILINE)
-
-
-def parse_text_block(tb):
-    """Разбирает text_block на секции {метка: текст}.
-    В фактической схате нет отдельных колонок neurosummary/reviews — они
-    лежат внутри text_block ('Описание: ...', 'Отзывы: r1 | r2 | ...')."""
-    tb = str(tb or "")
-    out, ms = {}, list(_TB_RE.finditer(tb))
-    for i, m in enumerate(ms):
-        end = ms[i + 1].start() if i + 1 < len(ms) else len(tb)
-        out[m.group(1)] = tb[m.end():end].strip()
-    return out
-
-
-def build_card(meta_row):
-    """Полная карточка места из метаданных.
-    Фактическая схема places_metadata.csv: title, categories, totalScore,
-    reviewsCount, address, metro, text_block (neurosummary и отзывы — внутри
-    text_block). Фолбэки оставлены на случай смены схемы, но первым идёт
-    реальное имя колонки."""
-    def col(*names, default=""):
-        for n in names:
-            v = meta_row.get(n)
-            if v is not None and str(v).strip() and str(v).lower() != "nan":
-                return v
-        return default
-
-    sec = parse_text_block(col("text_block"))
-
-    # neurosummary: отдельной колонки нет → секция 'Описание' (фолбэк — весь text_block)
-    ns = str(col("neurosummary", "description") or sec.get("Описание") or col("text_block"))
-    ns = " ".join(ns.split())[:MAX_NEUROSUMMARY]
-
-    # reviews: отдельной колонки нет → секция 'Отзывы', отзывы разделены ' | '
-    reviews = col("reviews", default=None)
-    if isinstance(reviews, str):
-        reviews = [r.strip() for r in reviews.replace("||", "\n").split("\n") if r.strip()]
-    elif reviews is None:
-        reviews = [r.strip() for r in sec.get("Отзывы", "").split(" | ") if r.strip()]
-    reviews = [" ".join(str(r).split()) for r in list(reviews)[:MAX_REVIEWS]]
-
-    # categories: колонка 'categories', строка через '; '
-    cats = col("categories", default=[])
-    if isinstance(cats, str):
-        cats = [c.strip() for c in cats.split(";") if c.strip()]
-
-    extra = []
-    if col("address"):
-        extra.append(f"Адрес: {col('address')}")
-    if col("metro"):
-        extra.append(f"Метро: {col('metro')}")
-    rating = col("totalScore", "rating")               # реальная колонка рейтинга — totalScore
-    n_rev = col("reviewsCount", "reviews_count", "n_reviews")
-    if rating:
-        try:
-            extra.append(f"Рейтинг: {float(rating):.1f}" +
-                         (f" ({n_rev} отзывов)" if n_rev else ""))
-        except (TypeError, ValueError):
-            pass
-
-    return {
-        "title": str(col("title")),
-        "categories": list(cats),
-        "neurosummary": ("  ".join(extra) + ("  " if extra else "") + ns).strip(),
-        "reviews": reviews,
-    }
 
 
 def parse_rerankers(spec):
@@ -227,7 +155,6 @@ def main():
                     seen.add(pid)
                     fout.write(json.dumps({
                         "qid": q["qid"], "pid": int(pid), "found_by": "all",
-                        "card": build_card(ctx.meta_by_pid.loc[pid]),
                     }, ensure_ascii=False) + "\n")
                     n_pairs += 1; n_raw += 1
                 if i % 10 == 0:
@@ -273,7 +200,6 @@ def main():
                     "qid": q["qid"],
                     "pid": int(pid),
                     "found_by": "+".join(sorted(pool[pid])),  # служебное, разметчику не показывается
-                    "card": build_card(ctx.meta_by_pid.loc[pid]),
                 }
                 fout.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 n_pairs += 1

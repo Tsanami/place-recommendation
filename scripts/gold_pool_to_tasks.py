@@ -75,7 +75,9 @@ def main():
                                 "pid": pid, "brief": brief}, ensure_ascii=False) + "\n")
             written += 1
 
-    print(f"записано {written} задач → {args.out}")
+    with open(f"{args.out}.meta.json", "w", encoding="utf-8") as f:   # происхождение задач
+        json.dump({"doc": args.doc}, f, ensure_ascii=False)
+    print(f"записано {written} задач → {args.out} (документ {args.doc})")
     print(f"  запросов: {len({d['qid'] for d in pool if d['qid'] in qid2query})}")
     if skipped_noquery:
         print(f"  ПРОПУЩЕНО {skipped_noquery} пар (qid нет в gold_queries)")

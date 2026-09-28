@@ -11,8 +11,8 @@ select_calib_pairs.py — отбор 200 пар (query, place) для калиб
 Отбор детерминирован (seed_A, seed_B в шапке) → повторный запуск даёт те же 200 пар.
 
 На выход — ДВА файла (разделение обязательно, иначе разметчик увидит метку судьи → якорение):
-  data/calib_200.jsonl      — видимое человеку: {qid, pid, query, card}
-                              card усечён до того же, что видел LLM (neuro 400, 2 отзыва ×200).
+  data/calib_200.jsonl      — видимое человеку: {qid, pid, query, brief}
+                              brief = документ для судьи (src/place_cards) — ровно то, что видит LLM.
   data/calib_200_key.jsonl  — скрытый ключ: {qid, pid, stratum, llm_label}. НЕ давать разметчику.
 
 Офлайн: только чтение jsonl, без API/GPU/jina/FAISS.
@@ -23,6 +23,8 @@ select_calib_pairs.py — отбор 200 пар (query, place) для калиб
 import sys, json, argparse, random
 from pathlib import Path
 from collections import Counter, defaultdict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # корень репо → src.place_cards
 
 # ---------------------- параметры (шапка, не разбрасывать) ----------------------
 POOL     = "outputs_results/gold_pool_v3_new.jsonl"   # популяция пар (все судимы)
@@ -37,10 +39,7 @@ SEED_A = 42               # свой seed на страт A
 SEED_B = 43               # свой seed на страт B
 BOUNDARY_GRADES = (1, 2)  # «спорная середина» для страта B
 
-# усечение карточки до того, что реально видел LLM-судья (card_brief в 08_llm_judge.py)
-GOLD_NEURO_CHARS  = 400
-GOLD_REVIEW_CHARS = 200
-GOLD_MAX_REVIEWS  = 2
+META     = "vectorized_output/places_metadata.csv"    # из неё строится документ для судьи (brief)
 
 
 def read_jsonl(path):
@@ -57,23 +56,9 @@ def read_jsonl(path):
     return out
 
 
-def truncate_card_to_llm_view(card):
-    """Усекает карточку до материала, который видел LLM-судья (08.card_brief):
-    neurosummary → 400 симв, до 2 отзывов по 200 симв. Файл = что видит человек = что видел LLM."""
-    cats = card.get("categories") or []
-    if isinstance(cats, str):
-        cats = [cats]
-    ns = " ".join(str(card.get("neurosummary", "")).split())[:GOLD_NEURO_CHARS]
-    revs = []
-    for r in (card.get("reviews") or [])[:GOLD_MAX_REVIEWS]:
-        revs.append(" ".join(str(r).split())[:GOLD_REVIEW_CHARS])
-    return {"title": str(card.get("title", "")).strip(),
-            "categories": list(cats), "neurosummary": ns, "reviews": revs}
-
-
 def load_inputs(pool_path, cache_path, queries_path):
     """Возвращает (population, cache, qtext, qstrata).
-    population — список dict {qid, pid, card} только по парам, у которых ЕСТЬ оценка судьи."""
+    population — список dict {qid, pid} только по парам, у которых ЕСТЬ оценка судьи."""
     pool = read_jsonl(pool_path)
     cache = {}
     for r in read_jsonl(cache_path):
@@ -91,7 +76,7 @@ def load_inputs(pool_path, cache_path, queries_path):
         if r["qid"] not in qtext:
             no_query += 1
             continue
-        population.append({"qid": r["qid"], "pid": int(r["pid"]), "card": r.get("card") or {}})
+        population.append({"qid": r["qid"], "pid": int(r["pid"])})
     return population, cache, qtext, qstrata, no_judge, no_query
 
 
@@ -123,7 +108,7 @@ def build_records(A, B, pop_by_key, cache):
     for stratum, keys in (("A", A), ("B", B)):
         for k in keys:
             qid, pid = k
-            vis.append({"qid": qid, "pid": pid, "card": pop_by_key[k]["card"]})
+            vis.append({"qid": qid, "pid": pid})
             key.append({"qid": qid, "pid": pid, "stratum": stratum, "llm_label": cache[k]})
     return vis, key
 
@@ -140,7 +125,7 @@ def self_test():
         for pi in range(10):
             pid = qi * 100 + pi
             g = (qi + pi) % 4               # равномерно раскидываем 0-3
-            pop.append({"qid": qid, "pid": pid, "card": {"title": f"m{pid}"}})
+            pop.append({"qid": qid, "pid": pid})
             cache[(qid, pid)] = g
     pop_by_key = {(p["qid"], p["pid"]): p for p in pop}
     n_a, n_b = 40, 20
@@ -168,6 +153,7 @@ def main():
     ap.add_argument("--cache", default=CACHE)
     ap.add_argument("--queries", default=QUERIES)
     ap.add_argument("--out-vis", default=OUT_VIS)
+    ap.add_argument("--meta", default=META, help="метаданные мест — для документа для судьи (brief)")
     ap.add_argument("--out-key", default=OUT_KEY)
     ap.add_argument("--n-a", type=int, default=N_A)
     ap.add_argument("--n-b", type=int, default=N_B)
@@ -202,12 +188,14 @@ def main():
     assert not any("llm_label" in r or "stratum" in r for r in vis), \
         "УТЕЧКА: метка/страта попала в размечаемый файл"
 
+    from src.place_cards import PlaceCards
+    cards = PlaceCards.from_csv(args.meta)
     Path(args.out_vis).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out_vis, "w", encoding="utf-8") as f:
         for r in vis:
             r_out = {"qid": r["qid"], "pid": r["pid"],
                      "query": qtext[r["qid"]],
-                     "card": truncate_card_to_llm_view(r["card"])}
+                     "brief": cards.document(r["pid"], "judge")}
             f.write(json.dumps(r_out, ensure_ascii=False) + "\n")
     with open(args.out_key, "w", encoding="utf-8") as f:
         for kr in key:

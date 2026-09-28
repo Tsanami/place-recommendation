@@ -29,6 +29,7 @@ CRITERIA="${CRITERIA:-$REPO/gold_criteria.md}"                 # единая ш
 META="${META:-$REPO/vectorized_output/places_metadata.csv}"    # для сборки train (text_block)
 OUT="${OUT:-$REPO/judge_cache_qwen72b.jsonl}"                  # кэш оценок {q,pid,g}
 TRAIN_OUT="${TRAIN_OUT:-$REPO/train_llm03_qwen72b.jsonl}"       # итоговый train (FlagEmbedding)
+DOC="${DOC:-reranker}"             # документ места в триплетах (src/place_cards): reranker = прод; raw = как v1–v3
 
 VENV="${VENV:-$HOME/venvs/vllm}"          # ОТДЕЛЬНЫЙ venv c vllm (НЕ FlagEmbedding — конфликт transformers!)
 MODEL="${MODEL:-Qwen/Qwen2.5-72B-Instruct-AWQ}"   # int4 ~40 ГБ → влезает в A100 80GB
@@ -114,7 +115,7 @@ echo "[$(date '+%F %T')] Судейство завершено. Кэш: $OUT ($(
 # СБОРКА TRAIN (CPU, дёшево; не фатально — при сбое соберёшь build_triplets вручную)
 # ─────────────────────────────────────────────────────────────────────────
 if python scripts/build_triplets.py --tasks "$TASKS" --grades "$OUT" --meta "$META" \
-      --out "$TRAIN_OUT" --out-debug "${TRAIN_OUT%.jsonl}_debug.jsonl"; then
+      --doc "$DOC" --out "$TRAIN_OUT" --out-debug "${TRAIN_OUT%.jsonl}_debug.jsonl"; then
   TRAIN_MSG="собран: $TRAIN_OUT ($(wc -l < "$TRAIN_OUT") триплетов)"
 else
   TRAIN_MSG="СБОРКА НЕ УДАЛАСЬ — кэш цел ($OUT), собери build_triplets.py вручную"

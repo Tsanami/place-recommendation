@@ -14,10 +14,9 @@
 
 Форматы входа (jsonl, по строке на запись):
   gold_queries.jsonl : {"qid": "g001", "query": "текст", "strata": "broad|narrow|corner"}
-  gold_pool.jsonl    : {"qid": "g001", "pid": 123, "card": {"title": "...",
-                        "categories": ["..."], "neurosummary": "...",
-                        "reviews": ["...", "..."]},
-                        ... служебные поля (modes, ranks, scores) игнорируются ...}
+  gold_pool.jsonl    : {"qid": "g001", "pid": 123, ... служебные поля игнорируются ...}
+  --meta             : places_metadata.csv — человек видит ДОКУМЕНТ ДЛЯ СУДЬИ этого места
+                       (src/place_cards), ровно тот текст, что видит LLM-судья → κ чистая
   judge_cache.jsonl  : {"q": "g001", "pid": 123, "g": 2}   # формат кэша 08_llm_judge.py
 
 Выход:
@@ -35,11 +34,11 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # корень репо → src.place_cards
+
 # ---------------------- параметры по умолчанию ----------------------
 SEED = 42                 # блайнд-квота и перемешивание пар — детерминированы
 BLIND_FRACTION = 0.20     # доля запросов в блайнд-квоте (стратифицированно)
-MAX_REVIEWS_SHOWN = 3     # сколько отзывов показывать в карточке
-REVIEW_CHARS = 300        # обрезка отзыва при показе
 CRITERIA_FILE = "gold_criteria.md"  # файл с критериями шкалы (показывается по '?')
 
 CRITERIA_FALLBACK = """
@@ -100,28 +99,13 @@ def pick_blind(queries, fraction, seed, blind_file):
 
 
 # ---------------------- показ карточки ----------------------
-def render_card(query, card, prelabel, progress):
+def render_card(query, brief, prelabel, progress):
+    """brief — документ для судьи (src/place_cards): человек видит ровно то, что LLM-судья."""
     lines = []
     lines.append("=" * 72)
     lines.append(f"[{progress}]  ЗАПРОС: {query}")
     lines.append("-" * 72)
-    lines.append(f"Название:   {card.get('title', '—')}")
-    cats = card.get("categories") or []
-    if isinstance(cats, str):
-        cats = [cats]
-    lines.append(f"Категории:  {', '.join(cats) if cats else '—'}")
-    ns = (card.get("neurosummary") or "").strip()
-    lines.append(f"Описание:   {ns if ns else '— (нет neurosummary)'}")
-    reviews = card.get("reviews") or []
-    if reviews:
-        lines.append("Отзывы:")
-        for r in reviews[:MAX_REVIEWS_SHOWN]:
-            r = " ".join(str(r).split())
-            if len(r) > REVIEW_CHARS:
-                r = r[:REVIEW_CHARS] + "…"
-            lines.append(f"  • {r}")
-    else:
-        lines.append("Отзывы:     — (нет отзывов)")
+    lines.append(str(brief).strip() or "— (нет данных о месте)")
     if prelabel is not None:
         lines.append("-" * 72)
         lines.append(f"Черновик судьи: {prelabel}   (можешь не соглашаться)")
@@ -182,6 +166,8 @@ def main():
     ap = argparse.ArgumentParser(description="Ручная разметка gold-набора")
     ap.add_argument("--queries", default="gold_queries.jsonl")
     ap.add_argument("--pool", default="gold_pool.jsonl")
+    ap.add_argument("--meta", default="vectorized_output/places_metadata.csv",
+                    help="метаданные мест: из них строится документ для судьи (его и видит человек)")
     ap.add_argument("--judge-cache", default="judge_cache.jsonl",
                     help="кэш 08_llm_judge.py; допускается отсутствие файла")
     ap.add_argument("--out", default="gold_labels.jsonl")
@@ -201,10 +187,12 @@ def main():
     if bad:
         sys.exit(f"[!] В пуле {len(bad)} записей с qid, которых нет в запросах "
                  f"(пример: {bad[0]['qid']}). Проверь входные файлы.")
-    no_card = sum(1 for r in pool if not r.get("card"))
-    if no_card:
-        print(f"[!] У {no_card} записей пула нет card — они будут пропущены")
-        pool = [r for r in pool if r.get("card")]
+    from src.place_cards import PlaceCards
+    cards = PlaceCards.from_csv(args.meta)
+    no_meta = sum(1 for r in pool if int(r["pid"]) not in cards)
+    if no_meta:
+        print(f"[!] У {no_meta} записей пула нет места в метаданных — они будут пропущены")
+        pool = [r for r in pool if int(r["pid"]) in cards]
 
     # pre-labels судьи (может не быть)
     judge = {}
@@ -254,7 +242,7 @@ def main():
         is_blind = qid in blind
         prelabel = None if is_blind else judge.get((qid, pid))
         progress = f"{total - len(queue) + i + 1}/{total}" + (" БЛАЙНД" if is_blind else "")
-        print("\n" + render_card(qtext[qid], rec["card"], prelabel, progress))
+        print("\n" + render_card(qtext[qid], cards.document(rec["pid"], "judge"), prelabel, progress))
 
         while True:
             ans = input("> ").strip().lower()
@@ -271,7 +259,7 @@ def main():
             elif ans == "?":
                 print(criteria)
             elif ans == "k":
-                print(render_card(qtext[qid], rec["card"], prelabel, progress))
+                print(render_card(qtext[qid], cards.document(rec["pid"], "judge"), prelabel, progress))
             elif ans == "s":
                 queue.append(queue.pop(i))  # в конец очереди
                 print("[i] Пара отложена в конец")

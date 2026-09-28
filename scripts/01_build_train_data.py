@@ -67,9 +67,9 @@ NEG_GRADE_MAX = 1             # негатив = оценка судьи ≤ э�
 DEEP_NEG_K    = 100           # глубина candgen для добора НИЗКОРАНГОВЫХ нулей (хвост ретривера,
                               # rank>RETRIEVE_K): on-distribution замена корпусному рандому.
                               # ≤ прод retrieval_k → те же пары, что реранкер видит на инференсе.
-# Документы места (src/place_cards, термины — CONTEXT.md). Умолчания = как у арок v2/v3:
-JUDGE_DOC     = "thin"          # что видит судья (Groq и --export-tasks); thin — train-метки v2/v3
-TRIPLET_DOC   = "raw"           # текст pos/neg в триплетах; raw — формат обучения арок v1–v3
+# Документы места (src/place_cards, термины — CONTEXT.md). train = eval = прод:
+JUDGE_DOC     = "judge"         # что видит судья (Groq и --export-tasks) — как у gold; thin = метки v2/v3
+TRIPLET_DOC   = "reranker"      # текст pos/neg в триплетах — как в проде; raw = формат арок v1–v3
 JUDGE_MODEL   = "llama-3.3-70b-versatile"   # НЕ 8b (κ с 70b всего 0.36, шкала бимодальна)
 JUDGE_BATCH   = 15            # мест в одном вызове судьи (30 в один промпт — риск пропусков)
 JUDGE_MAX_TOKENS = 2048       # max_completion_tokens (страховка от обрыва JSON-вывода)
@@ -284,10 +284,10 @@ def main():
     ap.add_argument("--export-tasks", default=None,
                     help="выгрузить задачи {query,pid,rank,brief} для внешнего судьи (Kaggle vLLM) и выйти")
     ap.add_argument("--judge-doc", choices=["judge", "thin"], default=JUDGE_DOC,
-                    help="документ места для судьи (Groq и --export-tasks): judge — обогащённый, как у gold; "
-                         "thin — как train-метки v2/v3")
+                    help="документ места для судьи (Groq и --export-tasks): judge — обогащённый, как у gold "
+                         "(дефолт); thin — как train-метки v2/v3")
     ap.add_argument("--doc", choices=["reranker", "raw"], default=TRIPLET_DOC,
-                    help="документ места в триплетах: reranker — как в проде; raw — как у арок v1–v3")
+                    help="документ места в триплетах: reranker — как в проде (дефолт); raw — как у арок v1–v3")
     ap.add_argument("--debug-print", type=int, default=0,
                     help="распечатать пары (ранг, оценка) для первых N запросов")
     args = ap.parse_args()
@@ -301,9 +301,12 @@ def main():
     if criteria is None:
         log.warning("Нет %s — судья пойдёт с дефолтной шкалой (train≠eval критерии!)", CRITERIA_FILE)
 
-    # Кэш — отдельный на каждую модель (оценки разных судей НЕ смешивать в одном train!)
+    # Кэш — отдельный на каждую модель И документ судьи (оценки по разным документам НЕ смешивать;
+    # у thin имя без суффикса — как у кэшей, собранных до 2026-09-28)
     import re as _re
-    cache_path = args.cache or f"judge_cache_train__{_re.sub(r'[^0-9a-zA-Z]+', '_', args.judge_model)}.jsonl"
+    doc_suffix = "" if args.judge_doc == "thin" else f"__{args.judge_doc}"
+    cache_path = args.cache or (f"judge_cache_train__{_re.sub(r'[^0-9a-zA-Z]+', '_', args.judge_model)}"
+                                f"{doc_suffix}.jsonl")
     # reasoning-модели (qwen) без 'none' сыплют длинный CoT → обрыв JSON → все нули
     if args.reasoning_effort == "auto":
         reasoning_effort = "none" if "qwen" in args.judge_model.lower() else None
@@ -328,8 +331,10 @@ def main():
                     f.write(json.dumps({"query": q, "pid": int(pid), "rank": rk, "brief": brief},
                                        ensure_ascii=False) + "\n")
                     n += 1
-        log.info("✅ Задачи для судьи: %s (%d запросов, %d пар). Дальше — judge_local_kaggle.py на Kaggle.",
-                 args.export_tasks, len(queries), n)
+        with open(f"{args.export_tasks}.meta.json", "w", encoding="utf-8") as f:   # происхождение → build_triplets
+            json.dump({"doc": args.judge_doc}, f, ensure_ascii=False)
+        log.info("✅ Задачи для судьи: %s (%d запросов, %d пар, документ %s). Дальше — judge_local_kaggle.py.",
+                 args.export_tasks, len(queries), n, args.judge_doc)
         return
 
     cache = J.load_cache(cache_path)
@@ -382,9 +387,13 @@ def main():
     with open(args.out_debug, "w", encoding="utf-8") as f:
         for r in debug_recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with open(f"{args.out}.meta.json", "w", encoding="utf-8") as f:   # едет в ревизию HF (train sbatch)
+        json.dump({"doc": args.doc, "judge_doc": args.judge_doc, "judge_model": args.judge_model},
+                  f, ensure_ascii=False)
 
     log.info("─" * 60)
-    log.info("Примеров записано: %d → %s", stats["written"], args.out)
+    log.info("Примеров записано: %d → %s (документ %s, судья видел %s)",
+             stats["written"], args.out, args.doc, args.judge_doc)
     log.info("Пропущено (нет pos ИЛИ < %d on-distribution негативов): %d",
              N_NEG, stats["skipped_no_pos_or_neg"])
     log.info("Пустой пул ретривера: %d", stats["empty_pool"])

@@ -157,9 +157,17 @@ def main():
     with open(args.out_debug, "w", encoding="utf-8") as f:
         for r in debug_recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    # происхождение триплетов → едет в ревизию HF вместе с весами (train_reranker_a100.sbatch)
+    tasks_meta = Path(f"{args.tasks}.meta.json")
+    judge_doc = (json.loads(tasks_meta.read_text(encoding="utf-8")).get("doc") if tasks_meta.exists()
+                 else "thin (до 2026-09-28 не записывался)")
+    with open(f"{args.out}.meta.json", "w", encoding="utf-8") as f:
+        json.dump({"doc": args.doc, "judge_doc": judge_doc, "tasks": args.tasks, "grades": args.grades},
+                  f, ensure_ascii=False)
 
     log.info("─" * 60)
-    log.info("Триплетов записано: %d → %s", stats["written"], args.out)
+    log.info("Триплетов записано: %d → %s (документ %s, судья видел %s)",
+             stats["written"], args.out, args.doc, judge_doc)
     log.info("Пропущено (нет pos ИЛИ < %d on-distribution негативов): %d",
              M01.N_NEG, stats["skipped_no_pos_or_neg"])
     if missing:
