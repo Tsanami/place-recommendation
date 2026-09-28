@@ -31,56 +31,12 @@ gold_pool_to_tasks.py — gold-пул → задачи судьи {qid, query, p
 import json, argparse, sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # корень репо → src.textblock
-from src.textblock import compact_text_block                    # общая с rerank_stage3.doc_fn (материал = у реранкера)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # корень репо → src.place_cards
 from src.place_cards import PlaceCards                          # документ для судьи строится только здесь
-
-# DOC_MAX_CHARS дублирует rerank_stage3.DOC_MAX_CHARS (~512 токенов). Держать синхронным:
-# судья ДОЛЖЕН видеть ровно то, что скорит реранкер (doc_fn = text_block[:DOC_MAX_CHARS]).
-DOC_MAX_CHARS = 1500
-
-# ─────────────────────────────────────────────────────────────────────
-# card_brief — ПЕРЕНЕСЕНА ДОСЛОВНО из scripts/08_llm_judge.py (тонкий режим).
-# ─────────────────────────────────────────────────────────────────────
-GOLD_NEURO_CHARS = 400
-GOLD_REVIEW_CHARS = 200
-GOLD_MAX_REVIEWS = 2
-
-
-def card_brief(card):
-    parts = [str(card.get("title", "")).strip()]
-    cats = card.get("categories") or []
-    if isinstance(cats, list):
-        cats = "; ".join(str(c) for c in cats)
-    if cats:
-        parts.append(str(cats))
-    ns = " ".join(str(card.get("neurosummary", "")).split())[:GOLD_NEURO_CHARS]
-    if ns:
-        parts.append(ns)
-    for r in (card.get("reviews") or [])[:GOLD_MAX_REVIEWS]:
-        r = " ".join(str(r).split())[:GOLD_REVIEW_CHARS]
-        if r:
-            parts.append("отзыв: " + r)
-    return " | ".join(p for p in parts if p)
 
 
 def read_jsonl(path):
     return [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
-
-
-def build_textblock_map(meta_csv, max_chars):
-    """pid → text_block[:max_chars]. РОВНО как rerank_stage3.doc_fn:
-    meta.set_index('place_id'); str(text_block)[:max_chars] (без чистки пробелов)."""
-    import pandas as pd
-    from src.textblock import load_extra_map
-    extra = load_extra_map()                    # та же карта Часы/Аспекты, что у rerank_stage3.doc_fn
-    if extra:
-        print(f"обогащение Часы/Аспекты: карта {len(extra)} мест")
-    df = pd.read_csv(meta_csv).set_index("place_id")
-    tb = df["text_block"]
-    # compact_text_block(extra=...) == то, что применяет rerank_stage3.doc_fn → судья видит РОВНО вход реранкера
-    return {int(pid): compact_text_block(str(v), max_chars=max_chars, extra=extra.get(int(pid)))
-            for pid, v in tb.items()}
 
 
 def main():
