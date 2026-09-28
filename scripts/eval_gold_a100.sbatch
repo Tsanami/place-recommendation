@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
-# Пере-07 по ВСЕМ аркам абляции на A100: прод-верный документ (--doc prod).
+# Пере-07 по ВСЕМ аркам абляции на A100: прод-верный документ (--doc reranker).
 #
 # Зачем: арки учились на СЫРОМ text_block[:1500] (01_build_train_data → R.doc_text),
 # а боевой путь (app_demo → rerank_stage3.make_doc_fn) кормит их обогащённым документом
 # (схлопнутые «Особенности» + Часы/Аспекты). Документы расходятся у ~90% мест пула.
 # Старая таблица снята в режиме raw → этот прогон даёт ПРОД-ВЕРНЫЕ числа,
-# а разница «prod − raw» = цена train/inference skew.
+# а разница «reranker − raw» = цена train/inference skew.
 #
 # Пул берём ФАЙЛОМ (--pool-file): он заморожен и уже отсужен, поэтому ретривер не нужен →
 # на кластере НЕ требуются jina + FAISS + BM25 и vectorized_output целиком (669 МБ),
@@ -19,7 +19,7 @@
 #   judge_files/judge_cache_goldcrit_llama_cot.jsonl
 #   outputs_results/gold_queries.jsonl
 #   vectorized_output/places_metadata.csv        (~62 МБ)
-#   data/aspects_hours_map.csv                   (нужен ТОЛЬКО для --doc prod)
+#   data/aspects_hours_map.csv                   (нужен ТОЛЬКО для --doc reranker)
 #
 # Запуск:
 #   sbatch scripts/eval_gold_a100.sbatch                 # прод-документ (дефолт)
@@ -47,7 +47,7 @@ JUDGE="${JUDGE:-$REPO/judge_files/judge_cache_goldcrit_llama_cot.jsonl}"
 QUERIES="${QUERIES:-$REPO/outputs_results/gold_queries.jsonl}"
 META="${META:-$REPO/vectorized_output/places_metadata.csv}"
 
-DOC="${DOC:-prod}"                        # prod = как в демке/проде; raw = формат обучения арок
+DOC="${DOC:-reranker}"                    # reranker (бывш. prod) = как в демке/проде; raw = формат обучения арок
 REL_THR="${REL_THR:-2}"                   # порог бинарной релевантности g≥N (как в таблице)
 OUTDIR="${OUTDIR:-$REPO/results}"
 ARMS="${ARMS:-frozen v1 v2-bm25gold v2-glm v2-qwen v3-glm v3-qwen}"
@@ -66,7 +66,7 @@ exec >>"$LOG_OUT" 2>>"$LOG_ERR"
 START_TS=$(date +%s)
 echo "════════════════════════════════════════════════════════════════"
 echo "[$(date '+%F %T')] Пере-07 ${JOB_ID} на $(hostname)"
-echo "  документ = $DOC   (prod = compact+Часы/Аспекты, raw = сырой text_block)"
+echo "  документ = $DOC   (reranker = compact+Часы/Аспекты, raw = сырой text_block)"
 echo "  арки     = $ARMS"
 echo "  пул      = $POOL"
 echo "  судья    = $JUDGE"
@@ -90,10 +90,10 @@ PY
 for f in "$POOL" "$JUDGE" "$QUERIES" "$META"; do
   [[ -s "$f" ]] || { echo "[FATAL] нет или пуст: $f" >&2; exit 1; }
 done
-if [[ "$DOC" == "prod" ]]; then
-  # без карты Часы/Аспекты «prod» тихо выродится в «почти raw» → числа будут несравнимы
+if [[ "$DOC" == "reranker" ]]; then
+  # fail-fast ДО занятия GPU; сам модуль (src/place_cards) тоже упадёт без карты, но уже на узле
   [[ -s "$REPO/data/aspects_hours_map.csv" ]] \
-    || { echo "[FATAL] --doc prod требует data/aspects_hours_map.csv (иначе документ не тот)" >&2; exit 1; }
+    || { echo "[FATAL] --doc reranker требует data/aspects_hours_map.csv (иначе документ не тот)" >&2; exit 1; }
 fi
 
 python - "$POOL" "$JUDGE" <<'PY' || { echo "[FATAL] битый JSONL — перезалей (rsync -avP) и сверь md5" >&2; exit 1; }
@@ -172,7 +172,7 @@ rc = {arm: round(r["m"].get("recall@100", 0), 4) for arm, r in rows.items()}
 note = (f"\nrecall@100 по аркам: {rc}\n"
         f"(должен совпадать у ВСЕХ — все реордерят один пул; если разъехался, пул подменился)\n"
         f"документ: {doc} — "
-        + ("прод-верный (compact + Часы/Аспекты, как в демке)" if doc == "prod"
+        + ("прод-верный (compact + Часы/Аспекты, как в демке)" if doc == "reranker"
            else "формат обучения арок (сырой text_block)"))
 print(note)
 with open(os.path.join(outdir, f"ablation_{doc}.md"), "w", encoding="utf-8") as f:

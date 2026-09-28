@@ -95,7 +95,7 @@ def main():
     ctx = load_context(args.config)
     pool_size = args.pool_size or ctx.cfg.get("pool_size", 100)
 
-    from rerank_stage3 import load_reranker, make_rerank_scorer, make_doc_fn
+    from rerank_stage3 import load_reranker, make_rerank_scorer
     scorers = {}
     for name in [s.strip() for s in args.rerankers.split(",") if s.strip()]:
         if name not in RERANKERS:
@@ -105,7 +105,7 @@ def main():
         scorers[name] = make_rerank_scorer(tok, model)
     if not scorers:
         sys.exit("Не загружено ни одного реранкера")
-    doc_fn = make_doc_fn(ctx.meta_by_pid)
+    doc_fn = lambda pid: ctx.cards.document(pid, "reranker")
 
     if args.query:
         show_query(ctx, args.query, scorers, doc_fn, args.mode, pool_size, args.top)

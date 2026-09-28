@@ -7,11 +7,11 @@
     GRADED nDCG@10 (2^g-1). Путь под LLM-only gold (без ручной разметки, по решению рук-ля).
 Гоняет пайплайн (ретривер + опц. реранкер), считает метрики на выдаче каждой системы.
 
-ВАЖНО — каким документом кормим кросс-энкодер (`--doc`):
-  • prod (дефолт) — ровно то, что видит БОЕВОЙ путь (app_demo → rerank_stage3.make_doc_fn):
+ВАЖНО — каким документом кормим кросс-энкодер (`--doc`, документы — src/place_cards):
+  • reranker (дефолт; до 2026-09-28 назывался prod) — ровно то, что видит БОЕВОЙ путь (демка):
     схлопнутые «Особенности» + подмешанные Часы/Аспекты. Числа предсказывают поведение демки.
-  • raw — сырой text_block[:doc_max_chars] (src.retrieval.doc_text). Это формат, на котором арки
-    ОБУЧАЛИСЬ (01_build_train_data), поэтому режим нужен для воспроизведения старых таблиц.
+  • raw — сырой text_block[:1500]. Это формат, на котором арки v1–v3 ОБУЧАЛИСЬ
+    (01_build_train_data), поэтому режим нужен для воспроизведения старых таблиц.
 Документы расходятся у ~90% мест пула (Часы/Аспекты сдвигают окно, у части мест возвращаются
 отзывы) → таблицы, снятые в разных режимах, между собой НЕ сравнимы. Режим пишется в --out.
 
@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 from src.artifacts import load_context
 from src import retrieval as R
+from src.place_cards import PlaceCards, load_extra_map, DEFAULT_EXTRA_MAP
 
 
 def read_jsonl(path):
@@ -181,43 +182,12 @@ def rerank(tok, model, query, docs, device, batch=64):
     return np.concatenate(out)
 
 
-def make_eval_doc_fn(ctx, mode):
-    """Документ места для кросс-энкодера.
-
-    prod — та же функция, что в боевом пути (rerank_stage3.make_doc_fn): схлопнутые «Особенности»
-           + Часы/Аспекты из data/aspects_hours_map.csv. Eval предсказывает поведение демки/прода.
-    raw  — сырой text_block[:doc_max_chars] (R.doc_text): формат, на котором арки ОБУЧАЛИСЬ.
-    """
-    max_chars = ctx.cfg.get("doc_max_chars", 1500)
-    if mode == "prod":
-        from rerank_stage3 import make_doc_fn
-        fn = make_doc_fn(ctx.meta_by_pid, max_chars=max_chars)
-        _assert_prod_differs(ctx, fn, max_chars)
-        return fn
-    return lambda pid: R.doc_text(ctx, pid)
-
-
-def _assert_prod_differs(ctx, fn, max_chars, n=200):
-    """prod-документ ОБЯЗАН отличаться от сырого — иначе режим бессмысленен.
-
-    НАСТУПАЛИ: на кластере --doc prod дал таблицу, совпавшую с raw до последнего знака.
-    Причина: `compact_text_block` при ненайденных секциях (нет переводов строк / другой формат
-    text_block) и пустой карте Часы/Аспекты молча возвращает tb[:max_chars] = РОВНО сырой
-    документ. Прогон выглядит успешным, числа правдоподобны, а меряется не то. Проверяем явно."""
-    idx = list(ctx.meta_by_pid.index)[:n]
-    same = sum(1 for pid in idx
-               if str(ctx.meta_by_pid.loc[pid].get("text_block", ""))[:max_chars] == fn(pid))
-    if idx and same == len(idx):
-        sys.exit(
-            f"[FATAL] --doc prod НЕ отличается от raw ни на одном из {len(idx)} мест — "
-            f"прод-режим выродился в сырой документ.\n"
-            f"        Проверь: (1) data/aspects_hours_map.csv доступен из текущего каталога "
-            f"(CWD={Path.cwd()});\n"
-            f"        (2) text_block в {getattr(ctx, 'meta_path', 'places_metadata.csv')} содержит "
-            f"переводы строк и метки секций («Особенности:», «Отзывы:»).\n"
-            f"        Иначе compact_text_block вырождается в tb[:N] и таблица совпадёт с raw.")
-    log.info("prod-документ отличается от сырого у %d/%d мест — режим применён",
-             len(idx) - same, len(idx))
+def make_eval_doc_fn(ctx, kind):
+    """Документ места для кросс-энкодера (src/place_cards; термины — CONTEXT.md).
+    reranker — как в демке/проде (схлопнутые «Особенности» + Часы/Аспекты): числа предсказывают демку.
+    raw      — сырой text_block[:1500]: формат, на котором арки v1–v3 ОБУЧАЛИСЬ.
+    Гейт «обогащённый документ не выродился в сырой» — внутри модуля (падает при первом документе)."""
+    return lambda pid: ctx.cards.document(pid, kind)
 
 
 def load_eval_ctx(args):
@@ -233,16 +203,17 @@ def load_eval_ctx(args):
         if Path(args.config).exists():
             cfg = yaml.safe_load(open(args.config, encoding="utf-8")) or {}
     except Exception as e:                       # без конфига работаем на дефолтах — не падаем
-        log.warning("Конфиг не прочитан (%s) — дефолты pool_size=100, doc_max_chars=1500", e)
+        log.warning("Конфиг не прочитан (%s) — дефолт pool_size=100", e)
     cfg.setdefault("pool_size", 100)
-    cfg.setdefault("doc_max_chars", 1500)
     meta = pd.read_csv(args.meta).set_index("place_id")
+    extra_path = cfg.get("place_extra_map", DEFAULT_EXTRA_MAP)
+    cards = PlaceCards(meta, load_extra_map(extra_path), extra_source=extra_path)
     device = ("cuda" if torch.cuda.is_available()
               else "mps" if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
               else "cpu")
     log.info("Лёгкий контекст (--pool-file): %d мест из %s, device=%s — ретривер не грузится",
              len(meta), args.meta, device)
-    return SimpleNamespace(meta_by_pid=meta, cfg=cfg, device=device)
+    return SimpleNamespace(meta_by_pid=meta, cfg=cfg, device=device, cards=cards)
 
 
 def load_pool_file(path):
@@ -277,8 +248,8 @@ def run_graded(args):
     pool_size = ctx.cfg["pool_size"]
     pool_by_qid = load_pool_file(args.pool_file) if args.pool_file else None
     doc_fn = make_eval_doc_fn(ctx, args.doc)
-    log.info("Документ для реранкера: %s", "prod (compact + Часы/Аспекты, как в демке)"
-             if args.doc == "prod" else "raw (сырой text_block — формат обучения арок)")
+    log.info("Документ для реранкера: %s", "reranker (compact + Часы/Аспекты, как в демке)"
+             if args.doc == "reranker" else "raw (сырой text_block — формат обучения арок)")
     reranker = None
     if args.reranker:
         log.info("Реранкер: %s", args.reranker)
@@ -312,7 +283,7 @@ def run_graded(args):
     thr = args.rel_threshold
     print(f"\n=== Gold (LLM 0-3): {tag} ===")
     print(f"  документ: {args.doc}"
-          f"{' (как в проде/демке)' if args.doc == 'prod' else ' (формат обучения арок)'}"
+          f"{' (как в проде/демке)' if args.doc == 'reranker' else ' (формат обучения арок)'}"
           f" | пул: {'файл ' + args.pool_file if args.pool_file else 'ретривер'}")
     print(f"  запросов {Q} (с ≥1 релевантным g≥{thr}: {Qr}) | покрытие топ-10 {coverage:.1%}")
     print(f"\n  ОСНОВНЫЕ (бинарно, relevant = g≥{thr} — надёжная граница судьи):")
@@ -346,10 +317,10 @@ def main():
     ap.add_argument("--rel-threshold", type=int, default=2,
                     help="порог бинарной релевантности g≥N (дефолт 2 = надёжная граница судьи "
                          "{0,1}|{2,3}; 1 — мягче, 3 — только сильные позитивы)")
-    ap.add_argument("--doc", choices=["prod", "raw"], default="prod",
-                    help="документ для кросс-энкодера: prod = как в демке/проде (compact_text_block "
-                         "+ Часы/Аспекты, дефолт); raw = сырой text_block (формат обучения арок, "
-                         "для воспроизведения старых таблиц). Режимы НЕ сравнимы между собой")
+    ap.add_argument("--doc", choices=["reranker", "raw"], default="reranker",
+                    help="документ для кросс-энкодера (src/place_cards): reranker = как в демке/проде "
+                         "(+ Часы/Аспекты, дефолт; раньше звался prod); raw = сырой text_block (формат "
+                         "обучения арок, для воспроизведения старых таблиц). Режимы НЕ сравнимы между собой")
     ap.add_argument("--pool-file", default=None,
                     help="замороженный пул {qid,pid} (gold_pool_full100.jsonl) вместо ретрива — "
                          "не требует jina/FAISS/BM25 (кластер). Только для --gold-judge")

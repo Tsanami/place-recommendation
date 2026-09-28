@@ -18,7 +18,8 @@ rrf_weights:
   fulltext: 1.0
   photo: 0.4
 pool_size: 100                         # размер пула кандидатов в реранкер
-doc_max_chars: 1500                    # усечение текста места для реранкера (~512 ток.)
+# Документы места (для реранкера/судьи/индекса) и их бюджеты — в src/place_cards.py, не здесь.
+place_extra_map: data/aspects_hours_map.csv   # Часы/Аспекты для документов reranker/judge
 
 # ── Генерация обучающих данных (Этап дообучения) ──
 qwen_model: Qwen/Qwen2.5-72B-Instruct-AWQ

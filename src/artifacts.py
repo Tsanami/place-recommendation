@@ -19,6 +19,8 @@ from typing import Optional, Callable
 import numpy as np
 import pandas as pd
 
+from src.place_cards import PlaceCards, load_extra_map, DEFAULT_EXTRA_MAP
+
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger(__name__)
@@ -72,6 +74,7 @@ class Context:
     bm25: object
     pid_list: list
     tokenize: Callable
+    cards: PlaceCards          # карточки мест и их документы (src/place_cards.py)
 
 
 def _load_config(path):
@@ -143,6 +146,8 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True, with_model
     meta_by_pid = meta.set_index("place_id")
     pid_list = meta["place_id"].tolist()
     log.info("Метаданные: %d мест", len(meta))
+    extra_path = cfg.get("place_extra_map", DEFAULT_EXTRA_MAP)
+    cards = PlaceCards(meta, load_extra_map(extra_path), extra_source=extra_path)
 
     # ── BM25 (кэшируется в pickle) ──
     bm25, tokenize = None, _make_tokenizer()
@@ -155,8 +160,7 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True, with_model
             log.info("BM25 загружен из кэша")
         else:
             log.info("Строю BM25 (лемматизация, ~1-2 мин)...")
-            texts = meta["text_block"].fillna("").tolist()
-            tok_corpus = [tokenize(t) for t in texts]
+            tok_corpus = [tokenize(cards.document(p, "index")) for p in pid_list]
             bm25 = BM25Okapi(tok_corpus)
             with open(cache, "wb") as f:
                 pickle.dump(bm25, f)
@@ -165,4 +169,4 @@ def load_context(config_path="configs/pipeline.yaml", with_bm25=True, with_model
     return Context(cfg=cfg, device=device, model=model,
                    text_index=text_index, photo_mean_index=photo_mean_index,
                    meta=meta, meta_by_pid=meta_by_pid, bm25=bm25,
-                   pid_list=pid_list, tokenize=tokenize)
+                   pid_list=pid_list, tokenize=tokenize, cards=cards)

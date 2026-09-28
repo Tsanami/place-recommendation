@@ -203,8 +203,8 @@ def main():
 
     rerankers, doc_fn, rerank_pool = {}, None, None
     if not args.no_rerank and not args.full_pool:          # full-pool не нужны реранкеры
-        from rerank_stage3 import rerank_pool, make_doc_fn  # (query, pids, doc_fn, scorer) -> [pid]
-        doc_fn = make_doc_fn(ctx.meta_by_pid)               # pid -> усечённый text_block
+        from rerank_stage3 import rerank_pool                # (query, pids, doc_fn, scorer) -> [pid]
+        doc_fn = lambda pid: ctx.cards.document(pid, "reranker")   # как в проде (src/place_cards)
         spec = parse_rerankers(args.rerankers)
         log.info("Реранкеры для пулинга (%d): %s", len(spec), spec)
         rerankers = load_rerankers(spec)

@@ -11,7 +11,7 @@ check_place_cards_parity.py — сверка src/place_cards со СТАРЫМИ
   reranker ↔ rerank_stage3.make_doc_fn                        (демка, 06, 07 --doc prod, inspect)
   judge    ↔ gold_pool_to_tasks.build_textblock_map(…, 2000)  (задачи gold и якоря калибровки)
   thin     ↔ 08.card_brief(06.build_card(row))               (01 --export-tasks, train-метки v2/v3)
-  секции   ↔ 06.parse_text_block и app_demo._tb_sections
+  секции   ↔ 06.parse_text_block (app_demo._tb_sections сверен в шаге 1 и удалён)
 
 плюс на РЕАЛЬНЫХ файлах (--tasks путь:документ): brief в задачах, по которым судили, == документ,
 и (--pool) thin по pid == card_brief(card из пула) — можно ли перестать писать card (Q12).
@@ -87,12 +87,9 @@ def main():
         failed |= bool(bad)
         print(f"  {kind:<9} совпало {len(pids) - len(bad)}/{len(pids)}" + (f"  ✗ напр. pid {bad[:5]}" if bad else ""))
 
-    app_tb = _load("app_demo.py", "app_demo_parity")._tb_sections
-    bad = [p for p in pids
-           if not (cards.card(p).sections == P6.parse_text_block(cards.card(p).text_block)
-                   == app_tb(cards.card(p).text_block))]
+    bad = [p for p in pids if cards.card(p).sections != P6.parse_text_block(cards.card(p).text_block)]
     failed |= bool(bad)
-    print(f"  секции    совпало {len(pids) - len(bad)}/{len(pids)} (06.parse_text_block, app_demo._tb_sections)")
+    print(f"  секции    совпало {len(pids) - len(bad)}/{len(pids)} (06.parse_text_block)")
 
     for spec in args.tasks:
         path, _, kind = spec.rpartition(":")

@@ -27,9 +27,10 @@
     python scripts/08_llm_judge.py --config configs/pipeline.yaml \
         --gold gold_grades.json --calibrate-only
 
-Gold-режим (pre-labels для 10_gold_annotate.py) — судит пары пула 06_build_gold_pool.py,
-кэш пишется с qid = g0NN (а НЕ '<pid>#<i>' из eval_llm), карточки берутся из пула:
-    python scripts/08_llm_judge.py --queries gold_queries.jsonl --pool gold_pool.jsonl
+Gold-режим — судит задачи судьи {qid, query, pid, brief} (выгрузка gold_pool_to_tasks.py:
+документ для судьи строит только выгрузчик), кэш пишется с qid = g0NN (а НЕ '<pid>#<i>' из eval_llm):
+    python scripts/gold_pool_to_tasks.py --pool gold_pool.jsonl --queries gold_queries.jsonl --out tasks.jsonl
+    python scripts/08_llm_judge.py --tasks tasks.jsonl
     # + --limit N для 2-3 запросов, --dry-run чтобы собрать промпты без вызова Groq
 """
 import os, sys, json, time, math, argparse, logging, urllib.request, urllib.error
@@ -371,18 +372,18 @@ def _read_jsonl(path):
     return out
 
 def run_gold_mode(args, api_key):
-    """Судит пары из gold_pool.jsonl по qid из gold_queries.jsonl.
+    """Судит задачи судьи {qid, query, pid, brief} (gold_pool_to_tasks.py).
     Кэш пишется в формате {"q": qid, "pid", "g"} — qid здесь g0NN (а НЕ '3278#0'
-    из eval_llm), чтобы 10_gold_annotate.py подхватил pre-labels по своим qid.
-    Карточки берутся прямо из пула → судья видит тот же материал, что человек."""
-    queries = {r["qid"]: r["query"] for r in _read_jsonl(args.queries)}
-    pool, seen = {}, set()
-    for r in _read_jsonl(args.pool):
+    из eval_llm), чтобы 07/10_gold_annotate.py подхватили оценки по своим qid.
+    Документ места (brief) берётся из задачи как есть — его выбрал выгрузчик."""
+    queries, pool, seen = {}, {}, set()
+    for r in _read_jsonl(args.tasks):
         qid, pid = r["qid"], int(r["pid"])
-        if qid not in queries or (qid, pid) in seen:
+        if (qid, pid) in seen:
             continue
         seen.add((qid, pid))
-        pool.setdefault(qid, []).append((pid, r.get("card", {})))
+        queries[qid] = r["query"]
+        pool.setdefault(qid, []).append((pid, r["brief"]))
 
     # единый рубрик train==eval: gold_criteria.md в промпт (если файл есть)
     criteria = None
@@ -407,14 +408,14 @@ def run_gold_mode(args, api_key):
     judged = 0
     for qid in qids:
         query = queries[qid]
-        need = [(pid, card) for pid, card in pool[qid] if (qid, pid) not in cache]
+        need = [(pid, brief) for pid, brief in pool[qid] if (qid, pid) not in cache]
         if not need:
             continue
         # Чанкуем: при 30+ кандидатах один промпт вылезает за TPM-лимит (у 70b 12K/мин) → 413.
         # work — стек; при 413 чанк дробится пополам и возвращается в стек.
         work = [need[i:i + args.chunk] for i in range(0, len(need), args.chunk)]
         if args.dry_run:
-            p0 = build_judge_prompt(query, [card_brief(c) for _, c in work[0]], criteria=criteria, cot=args.cot)
+            p0 = build_judge_prompt(query, [b for _, b in work[0]], criteria=criteria, cot=args.cot)
             log.info("[dry-run] %s «%s» — новых пар: %d → %d промптов, первый: %d симв",
                      qid, query, len(need), len(work), len(p0))
             if judged == 0:
@@ -426,7 +427,7 @@ def run_gold_mode(args, api_key):
 
         while work:
             chunk = work.pop(0)
-            briefs = [card_brief(card) for _, card in chunk]
+            briefs = [brief for _, brief in chunk]
             prompt = build_judge_prompt(query, briefs, criteria=criteria, cot=args.cot)
             try:
                 text = groq_call(prompt, api_key,
@@ -474,9 +475,9 @@ def main():
     ap.add_argument("--cache", default=CACHE_PATH)
     ap.add_argument("--gold", default=None, help="gold_grades.json для калибровки")
     ap.add_argument("--calibrate-only", action="store_true")
-    # ── gold-режим: судить пары пула 06_build_gold_pool.py ──
-    ap.add_argument("--queries", default=None, help="gold_queries.jsonl (qid g0NN) — включает gold-режим")
-    ap.add_argument("--pool", default=None, help="gold_pool.jsonl (пары qid+pid+card)")
+    # ── gold-режим: судить задачи судьи из gold_pool_to_tasks.py ──
+    ap.add_argument("--tasks", default=None,
+                    help="задачи судьи {qid,query,pid,brief} (gold_pool_to_tasks.py) — включает gold-режим")
     ap.add_argument("--criteria", default="gold_criteria.md",
                     help="файл шкалы 0-3 (единый рубрик train==eval); нет файла → дефолтная шкала")
     ap.add_argument("--chunk", type=int, default=15,
@@ -493,8 +494,8 @@ def main():
     load_env()                                   # подхватить .env (GROQ_API_KEY и пр.)
     api_key = os.environ.get("GROQ_API_KEY")
 
-    # ── gold-режим (пары из пула); ctx/eval_llm не нужны ──
-    if args.queries and args.pool:
+    # ── gold-режим (задачи судьи); ctx/eval_llm не нужны ──
+    if args.tasks:
         if not api_key and not args.dry_run:
             sys.exit("GROQ_API_KEY не задан (нужен для gold-режима; или добавь --dry-run)")
         run_gold_mode(args, api_key)

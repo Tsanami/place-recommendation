@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 import pandas as pd
+from src.place_cards import PlaceCards
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -45,8 +46,9 @@ def main():
 
     # Метаданные и тексты — из исходной папки
     meta = pd.read_csv(src / "places_metadata.csv")
-    texts = meta["text_block"].fillna("").tolist()
     pids = meta["place_id"].values.astype(np.int64)
+    cards = PlaceCards(meta)                               # индексу карта Часы/Аспекты не нужна
+    texts = [cards.document(int(p), "index") for p in pids]
     log.info("Перекодирую %d мест моделью %s (тип=%s)", len(texts), args.model, args.encoder)
 
     if args.encoder == "bge":

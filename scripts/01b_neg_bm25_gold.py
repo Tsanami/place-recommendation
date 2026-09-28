@@ -104,7 +104,7 @@ def main():
         # (2) BM25-негативы: похожие по токенам, но не позитив
         bm25_negs = []
         for pid in R.fulltext_search(ctx, q, top_k=BM25_TOPK):
-            txt = R.doc_text(ctx, pid)
+            txt = ctx.cards.document(pid, "raw")
             t = title_of(txt)
             if not txt or t in seen:
                 continue
