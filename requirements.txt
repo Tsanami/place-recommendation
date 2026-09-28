@@ -25,3 +25,5 @@ FlagEmbedding
 # vllm==0.5.4
 openai
 groq
+# Тесты (pytest -q из корня репо)
+pytest

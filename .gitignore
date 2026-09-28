@@ -64,6 +64,8 @@ data/*.csv
 data/*.json
 *.jsonl
 *.json
+# Исключение: фикстуры тестов (снапшот документов реальных мест)
+!tests/fixtures/*.json
 # Исключение: конфиги фронтенда (иначе package.json теряется под *.json)
 !frontend-react/package.json
 !frontend-react/**/*.json
