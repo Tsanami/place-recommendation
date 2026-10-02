@@ -139,6 +139,9 @@ def boot():
     (_PHOTOS, _GEO), а модели дороги — CTX/реранкеры восстанавливают вручную, остальное чиним тут."""
     global CTX
     if CTX is not None:
+        if getattr(CTX, "cards", None) is None:  # CTX создан кодом ДО src/place_cards (reload через обновление)
+            from src.place_cards import PlaceCards
+            CTX.cards = PlaceCards.from_config(CTX.cfg)
         _load_photos()                           # idempotent: перезагрузит карту, если reload её обнулил
         _load_geo()
         return

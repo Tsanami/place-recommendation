@@ -89,7 +89,6 @@ data/*.json
 # Обогащённый якорь (brief=text_block[:1500]) + его ручная разметка — тоже невосполнимо
 !data/calib_200_rich.jsonl
 !data/human_labels_rich.jsonl
-data/aspects_hours_map.csv
 
 # === Результаты экспериментов и логов ===
 outputs_results/*

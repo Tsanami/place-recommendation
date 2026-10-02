@@ -229,7 +229,8 @@ class PlaceCards:
         if not self._extra:
             raise RuntimeError(
                 f"[place_cards] карта Часы/Аспекты пуста или не найдена: {where}. "
-                f"Без неё документы reranker/judge — не те, на которых получены кэши и таблицы.")
+                f"Без неё документы reranker/judge — не те, на которых получены кэши и таблицы. "
+                f"Карта едет с репо (git pull, запуск из корня репо); пересобрать — data/build_aspects_hours_map.py.")
         sample = [self._cards[p] for p in self._order[:GATE_SAMPLE]]
         differ = sum(1 for c in sample if self._render(c, "reranker") != self._render(c, "raw"))
         if sample and differ == 0:
