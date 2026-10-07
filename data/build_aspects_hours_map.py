@@ -12,9 +12,8 @@ build_aspects_hours_map.py — карта pid→{часы, аспекты} дл�
 не совпадают; стабильный ключ = url). Выход: data/aspects_hours_map.csv (place_id, hours, aspects),
 где aspects — УЖЕ отрендеренная компактная строка «name (+P/−N); …» (топ по обсуждаемости).
 
-Карта подхватывается на лету в rerank_stage3.make_doc_fn и scripts/gold_pool_to_tasks.py
-(через src.textblock.load_extra_map) → БЕЗ переиндексации: меняется только doc реранкера и
-карточка судьи, пул ретривера (FAISS/BM25) не трогается.
+Карта подхватывается на лету модулем src/place_cards (документы для реранкера и для судьи)
+→ БЕЗ переиндексации: документ для индекса (FAISS/BM25) не меняется, пул ретривера тот же.
 
 Запуск:
     python data/build_aspects_hours_map.py \

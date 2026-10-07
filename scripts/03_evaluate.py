@@ -92,7 +92,7 @@ def main():
     for e in tqdm(eval_set, desc="Eval"):
         pool = R.rank_for_query(ctx, e["query"], "all", k=pool_size)
         before.append(pool)
-        docs = [R.doc_text(ctx, p) for p in pool]
+        docs = [ctx.cards.document(p, "raw") for p in pool]    # eval_llm-эпоха: сырой документ
         scores = score_pairs(tok, model, e["query"], docs, ctx.device)
         order = np.argsort(-scores)
         after.append([pool[i] for i in order])

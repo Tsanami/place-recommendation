@@ -10,11 +10,15 @@
 """
 import json
 import re
+import sys
 import argparse
 import logging
 from pathlib import Path
 
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # корень репо → src.place_cards
+from src.place_cards import format_text_block                    # формат text_block объявлен там
 
 
 
@@ -53,33 +57,27 @@ def _clean(t):
 
 
 def build_text_block(row):
-    """Порядок от важного к второстепенному (хвост обрезается по лимиту первым)."""
-    parts = []
-    if pd.notna(row.get("title")):
-        parts.append(f"Название: {_clean(row['title'])}")
-    if pd.notna(row.get("categories")):
-        parts.append(f"Категории: {_clean(row['categories'])}")
+    """Секции места из строки выгрузки → text_block. Порядок секций (от важного к второстепенному:
+    хвост обрезается по лимиту первым) и разделители — в src.place_cards.format_text_block."""
+    def text(col):                       # колонка есть → чистый текст (даже пустой), нет → секции нет
+        return _clean(row[col]) if pd.notna(row.get(col)) else None
+
+    rating = None
     if pd.notna(row.get("totalScore")):
         rc = f" ({int(row['reviewsCount'])} отзывов)" if pd.notna(row.get("reviewsCount")) else ""
-        parts.append(f"Рейтинг: {row['totalScore']}{rc}")
-    if pd.notna(row.get("neurosummary")):
-        parts.append(f"Описание: {_clean(row['neurosummary'])}")
-    if pd.notna(row.get("features")):
-        parts.append(f"Особенности: {_clean(row['features'])}")
+        rating = f"{row['totalScore']}{rc}"
+    reviews = None
     if pd.notna(row.get("reviews_json")):
         try:
             rv = json.loads(row["reviews_json"])
-            tx = [_clean(r.get("text", "")) for r in rv if r.get("text")]
-            tx = [t for t in tx if t]
-            if tx:
-                parts.append("Отзывы: " + " | ".join(tx))
+            reviews = [t for t in (_clean(r.get("text", "")) for r in rv if r.get("text")) if t]
         except Exception:
             pass
-    if pd.notna(row.get("metro")):
-        parts.append(f"Метро: {_clean(row['metro'])}")
-    if pd.notna(row.get("address")):
-        parts.append(f"Адрес: {_clean(row['address'])}")
-    return "\n".join(parts).strip()
+    return format_text_block({
+        "Название": text("title"), "Категории": text("categories"), "Рейтинг": rating,
+        "Описание": text("neurosummary"), "Особенности": text("features"), "Отзывы": reviews,
+        "Метро": text("metro"), "Адрес": text("address"),
+    })
 
 
 # ════════════════════════════════════════════════════════════════

@@ -16,11 +16,10 @@
 # после судейства РЕМАП текст→qid (шаг ниже) в финальный кэш.
 #
 # Порядок (login-узел, до sbatch):
-#   # ОБОГАЩЁННЫЙ brief = text_block[:1500] (ровно то, что скорит реранкер; features есть у ~80%):
+#   # brief = документ для судьи (src/place_cards: обогащённый, 2000 симв; --doc thin — исторический):
 #   python scripts/gold_pool_to_tasks.py \
 #       --pool outputs_results/gold_pool_full_goldcrit.jsonl \
-#       --queries outputs_results/gold_queries.jsonl \
-#       --meta vectorized_output/places_metadata.csv --out judge_tasks_gold.jsonl
+#       --queries outputs_results/gold_queries.jsonl --out judge_tasks_gold.jsonl
 #   sbatch scripts/judge_gold_qwen72b_a100.sbatch
 #
 # Синтакс-проверка:  sbatch --test-only scripts/judge_gold_qwen72b_a100.sbatch
@@ -61,7 +60,7 @@ fi
 
 VENV="${VENV:-$HOME/venvs/vllm}"                                    # venv c vllm (НЕ FlagEmbedding)
 MODEL="${MODEL:-Qwen/Qwen2.5-72B-Instruct-AWQ}"                     # int4 ~40 ГБ → влезает в A100 80GB
-MAX_MODEL_LEN="${MAX_MODEL_LEN:-16384}"                             # обогащённый brief (text_block[:1500])
+MAX_MODEL_LEN="${MAX_MODEL_LEN:-16384}"                             # документ для судьи (2000 симв) × chunk + CoT
                                                                    # → худший промпт ~8.4К ток; 16384 с запасом
 BATCH_PROMPTS="${BATCH_PROMPTS:-150}"              # писать кэш каждые N промптов: ранняя диагностика
                                                   # (CoT-нули видно сразу) + resume при обрыве (не 1 llm.chat на всё)

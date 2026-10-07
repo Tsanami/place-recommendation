@@ -100,10 +100,3 @@ def generate_candidates(ctx, query, n_candidates=100, mode="all", weights=None, 
                     "url": r.get("url", "")})
     return out
 
-
-def doc_text(ctx, pid):
-    """Текст места для реранкера (усечённый text_block)."""
-    if pid not in ctx.meta_by_pid.index:
-        return ""
-    tb = str(ctx.meta_by_pid.loc[pid].get("text_block", ""))
-    return tb[:ctx.cfg.get("doc_max_chars", 1500)]

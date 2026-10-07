@@ -182,6 +182,13 @@ python -m FlagEmbedding.finetune.reranker.encoder_only.base \
 
 echo "[$(date '+%F %T')] Обучение завершено. Веса: $OUTPUT_DIR"
 
+# происхождение триплетов (документ места, документ судьи) — едет в ревизию HF вместе с весами
+if [[ -s "${TRAIN_DATA}.meta.json" ]]; then
+  cp "${TRAIN_DATA}.meta.json" "$OUTPUT_DIR/train_data_meta.json"
+else
+  echo "[WARN] нет ${TRAIN_DATA}.meta.json — в ревизии не будет записано, на каком документе учились" >&2
+fi
+
 # ─────────────────────────────────────────────────────────────────────────
 # ПУШ на HF: upload_folder (не upload_file) в ревизию v2-llm03, тег v1 не трогаем
 # ─────────────────────────────────────────────────────────────────────────

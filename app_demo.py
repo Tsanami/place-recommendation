@@ -35,12 +35,14 @@ log = logging.getLogger("demo")
 
 # ─────────────────────────── параметры ───────────────────────────
 CONFIG = "configs/pipeline.yaml"
-DEFAULT_POOL = 50           # демо-дефолт: реранк 50 док (≈2× быстрее 100, топ-10 почти не меняется).
-                            # NB: в eval (07) прод-глубина = 100; это только UI-скорость.
-DEFAULT_TOPN = 10
+DEFAULT_POOL = 100          # ПРОД-глубина: реранкер переупорядочивает весь пул 100 — как в eval (07)
+                            # и в generate_candidates. Было 50 ради скорости UI на CPU/MPS.
+DEFAULT_TOPN = 100          # отдаём фронту ВСЮ переранжированную глубину: он листает её сам
+                            # (по 10 на страницу) и своей пагинацией показывает скрытых фильтром.
+GRADIO_TOPN = 10            # ...но встроенный Gradio-UI рисует две колонки карточек HTML-ом —
+                            # 100 штук там нечитаемы, поэтому у его слайдера свой дефолт.
 RERANK_MAX_LEN = 512        # полный контекст (как в проде/eval). Можно снизить до 256 ради скорости,
-                            # но это режет качество — держим 512.
-DEMO_DOC_CHARS = 1500       # полный текст документа реранкеру (как в проде).
+                            # но это режет качество — держим 512. Документ места — CTX.cards (reranker).
 
 # реранкеры для выбора (метка UI → HF-id[@revision]); фрозен + ветки абляции.
 # Метки КОРОТКИЕ — иначе в узком дропдауне каретка налезает на текст (описание — в info).
@@ -125,7 +127,6 @@ PHOTOS_CSV = "data/photo_map.csv"        # компактная карта pid �
                                          # собрана из places_full_v4.csv, который 132МБ и в git не идёт)
 GEO_CSV = "data/geo_map.csv"             # компактная карта pid → (lat,lng), ~0.2МБ, для расстояния
 CTX = None
-DOC_FN = None
 _PHOTOS = None           # pid -> список URL фото (ленивая загрузка в boot)
 _GEO = None              # pid -> (lat, lng)
 _RERANKERS = {}          # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
@@ -133,22 +134,20 @@ _RR_LOCK = threading.Lock()   # чтобы фон-догрев и запрос �
 
 
 def boot():
-    """Однократная загрузка контекста (jina+FAISS+BM25) и doc_fn. Идемпотентно.
+    """Однократная загрузка контекста (jina+FAISS+BM25+карточки мест). Идемпотентно.
     Само-восстановление после hot-reload: importlib.reload обнуляет модульные глобали
-    (DOC_FN, _PHOTOS), а модели дороги — CTX/реранкеры восстанавливают вручную, остальное чиним тут."""
-    global CTX, DOC_FN
+    (_PHOTOS, _GEO), а модели дороги — CTX/реранкеры восстанавливают вручную, остальное чиним тут."""
+    global CTX
     if CTX is not None:
-        if DOC_FN is None:                       # сброшен reload'ом → пересобрать (дёшево, без моделей)
-            from rerank_stage3 import make_doc_fn
-            DOC_FN = make_doc_fn(CTX.meta_by_pid, max_chars=DEMO_DOC_CHARS)
+        if getattr(CTX, "cards", None) is None:  # CTX создан кодом ДО src/place_cards (reload через обновление)
+            from src.place_cards import PlaceCards
+            CTX.cards = PlaceCards.from_config(CTX.cfg)
         _load_photos()                           # idempotent: перезагрузит карту, если reload её обнулил
         _load_geo()
         return
     from src.artifacts import load_context
-    from rerank_stage3 import make_doc_fn
     log.info("Гружу контекст (jina + FAISS + BM25)...")
     CTX = load_context(CONFIG)
-    DOC_FN = make_doc_fn(CTX.meta_by_pid, max_chars=DEMO_DOC_CHARS)   # короче → быстрее реранк (демо)
     dev = getattr(CTX, "device", "?")
     log.info("Контекст готов: %d мест | device=%s.", len(CTX.meta_by_pid), dev)
     if str(dev) != "cuda":
@@ -331,15 +330,10 @@ def _judge_metrics(items, thr=2, all_grades=None, k=None, shown=None):
 
 
 # ─────────────── «Почему подходит» + саммари: разбор данных места ───────────────
-# Всё ниже работает НА ЛЕТУ из text_block и data/aspects_hours_map.csv — переиндексации нет,
-# FAISS/BM25 не трогаются. Дословность: показываем ТОЛЬКО куски исходного текста места.
+# Всё ниже работает НА ЛЕТУ из карточки места (CTX.cards: отзывы, особенности, аспекты) —
+# переиндексации нет. Дословность: показываем ТОЛЬКО куски исходного текста места.
 import re
 
-# секции text_block (метки из data/make_full_dataset.build_text_block; те же, что в src/textblock)
-_TB_SECT_RE = re.compile(
-    r"(?m)^(Название|Категории|Рейтинг|Описание|Особенности|Отзывы|Метро|Адрес):[ \t]*")
-# аспект из data/aspects_hours_map.csv: «Кофе (+586/−34)» (минус — U+2212, дефис тоже допускаем)
-_ASPECT_RE = re.compile(r"([^;()]+?)\s*\(\+(\d+)\s*/\s*[−-](\d+)\)")
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 # фразы явного негатива: такой фрагмент не «почему подходит», даже если он близок к запросу
 _NEG_RE = re.compile(
@@ -360,17 +354,6 @@ _WHY_EMB = {}            # текст фрагмента -> np.ndarray(1024) н�
 _LEMMA_CACHE = {}        # текст -> frozenset лемм (ctx.tokenize дорогой на длинных строках)
 
 
-def _tb_sections(tb):
-    """text_block → {метка: тело}. Пустой/битый блок → {}."""
-    tb = str(tb or "")
-    ms = list(_TB_SECT_RE.finditer(tb))
-    out = {}
-    for i, m in enumerate(ms):
-        end = ms[i + 1].start() if i + 1 < len(ms) else len(tb)
-        out[m.group(1)] = tb[m.end():end].strip()
-    return out
-
-
 def _lemmas(text):
     """Леммы строки через ctx.tokenize (pymorphy3 + выброс стоп-слов) с кэшем."""
     key = text[:200]
@@ -382,17 +365,12 @@ def _lemmas(text):
     return v
 
 
-def _positive_aspects(pid):
+def _positive_aspects(card):
     """Аспекты места с ПОЛОЖИТЕЛЬНОЙ тональностью → [(имя, плюсы, минусы)], по убыванию плюсов.
-    Источник — агрегат по всем отзывам (data/aspects_hours_map.csv). Негативные не берём НИКОГДА:
+    Источник — агрегат по всем отзывам (card.aspects). Негативные не берём НИКОГДА:
     «почему подходит» из «Персонал (+3/−40)» — ложь, даже если косинус высокий."""
-    from src.textblock import load_extra_map
-    row = load_extra_map().get(int(pid))
-    if not row:
-        return []
     out = []
-    for name, pos, neg in _ASPECT_RE.findall(row.get("aspects") or ""):
-        name, pos, neg = name.strip(" ;"), int(pos), int(neg)
+    for name, pos, neg in card.aspects:
         if not name or pos < WHY_ASPECT_MIN_POS:
             continue
         if pos < WHY_ASPECT_POS_RATIO * max(neg, 1):
@@ -402,12 +380,11 @@ def _positive_aspects(pid):
     return out
 
 
-def _feature_items(body):
-    """«Особенности» → список фич-строк (дословно), без отрицаний и пустышек.
+def _feature_items(features):
+    """Особенности места → список фич-строк (дословно), без отрицаний и пустышек.
     Дедуп по префиксу до ':' — иначе тег-суп Яндекса («тип заведения: X» ×30) съедает все слоты."""
     out, seen = [], set()
-    for it in str(body or "").split(";"):
-        it = " ".join(it.split())
+    for it in features:
         if len(it) < 4 or _FEAT_SKIP_RE.match(it) or _FEAT_NEG_RE.search(it):
             continue
         key = it.split(":", 1)[0].strip().lower()
@@ -418,12 +395,12 @@ def _feature_items(body):
     return out
 
 
-def _review_sentences(body):
-    """«Отзывы» → [(текст, № отзыва, № предложения в отзыве)] дословно. Отзывы разделены « | »,
-    внутри режем по .!?… Отбрасываем слишком короткие/длинные и явно негативные.
+def _review_sentences(reviews):
+    """Отзывы места → [(текст, № отзыва, № предложения в отзыве)] дословно. Внутри отзыва
+    режем по .!?… Отбрасываем слишком короткие/длинные и явно негативные.
     Номера нужны для round-robin отбора кандидатов (см. _pick_candidates)."""
     out = []
-    for ri, rev in enumerate(str(body or "").split(" | ")):
+    for ri, rev in enumerate(reviews):
         si = 0
         for s in _SENT_SPLIT_RE.split(rev):
             s = " ".join(s.split()).strip(" -—·")
@@ -443,13 +420,14 @@ def _place_fragments(pid):
     cached = _WHY_FRAGS.get(pid)
     if cached is not None:
         return cached
-    r = _meta(pid)
-    secs = _tb_sections(r.get("text_block", "")) if r is not None else {}
+    card = CTX.cards.card(pid)
+    if card is None:
+        return []
     frs = [{"text": n, "source": "aspect", "pos": p, "neg": ng}
-           for n, p, ng in _positive_aspects(pid)[:WHY_ASPECT_MAX]]
-    frs += [{"text": f, "source": "feature"} for f in _feature_items(secs.get("Особенности"))[:WHY_FEATURE_MAX]]
+           for n, p, ng in _positive_aspects(card)[:WHY_ASPECT_MAX]]
+    frs += [{"text": f, "source": "feature"} for f in _feature_items(card.features)[:WHY_FEATURE_MAX]]
     frs += [{"text": t, "source": "review", "ri": ri, "si": si}
-            for t, ri, si in _review_sentences(secs.get("Отзывы"))[:WHY_SENT_POOL]]
+            for t, ri, si in _review_sentences(card.reviews)[:WHY_SENT_POOL]]
     if len(_WHY_FRAGS) < WHY_FRAG_CACHE_MAX:
         _WHY_FRAGS[pid] = frs
     return frs
@@ -668,25 +646,24 @@ def _summary(pid):
     pid = int(pid)
     if pid in _SUMMARY_CACHE:
         return _SUMMARY_CACHE[pid]
-    r = _meta(pid)
-    if r is None:
+    card = CTX.cards.card(pid)
+    if card is None:
         return "", None
-    secs = _tb_sections(r.get("text_block", ""))
-    neuro = clean_summary_text(secs.get("Описание", ""))
+    neuro = clean_summary_text(card.description)
     if len(neuro) >= SUMMARY_MIN_NEURO_CHARS:
         out = (_cut_summary(neuro), "neuro")
     else:
-        best = _best_review(secs.get("Отзывы", ""))
+        best = _best_review(card.reviews)
         out = (_cut_summary(best), "review") if best else ("", None)
     if len(_SUMMARY_CACHE) < WHY_FRAG_CACHE_MAX:
         _SUMMARY_CACHE[pid] = out
     return out
 
 
-def _best_review(body):
+def _best_review(reviews):
     """Лучший отзыв из первых SUMMARY_REVIEW_SCAN (порядок Яндекса ≈ по полезности):
     первый достаточно длинный и без явного негатива; иначе самый длинный из просмотренных."""
-    revs = [r for r in str(body or "").split(" | ") if r.strip()][:SUMMARY_REVIEW_SCAN]
+    revs = reviews[:SUMMARY_REVIEW_SCAN]
     cleaned = [clean_summary_text(r) for r in revs]
     for c in cleaned:
         if len(c) >= SUMMARY_MIN_REVIEW_CHARS and not _NEG_RE.search(c):
@@ -805,15 +782,9 @@ def _meta(pid):
 
 
 def _snippet(pid, n=180):
-    """Короткое описание из text_block (блок 'Описание:'), СЫРОЙ текст (экранируем в HTML-рендере)."""
-    r = _meta(pid)
-    if r is None:
-        return ""
-    tb = str(r.get("text_block", ""))
-    marker = "Описание:"
-    if marker in tb:
-        tb = tb.split(marker, 1)[1]
-    tb = " ".join(tb.split())
+    """Начало «Описания» места, СЫРОЙ текст (экранируем в HTML-рендере). Нет описания → ""."""
+    card = CTX.cards.card(pid)
+    tb = " ".join(card.description.split()) if card is not None else ""
     return tb[:n] + ("…" if len(tb) > n else "")
 
 
@@ -852,7 +823,7 @@ def _card_dict(pid):
         "lon": lng,                                           # алиас lng — для карт, где поле зовётся lon
         "dist_center_km": (None if lat is None else
                            round(_haversine_km(MOSCOW_CENTER[0], MOSCOW_CENTER[1], lat, lng), 1)),
-        "snippet": _snippet(pid),                             # СЫРОЙ кусок text_block (как было)
+        "snippet": _snippet(pid),                             # СЫРОЕ начало «Описания» (для дебага)
         "summary": summary,                                   # чистое описание места (см. summary_kind)
         "summary_kind": summary_kind,                          # neuro | review | None
     }
@@ -972,7 +943,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         return [s for s, grp in (("sem", sem), ("bm25", bm), ("photo", ph)) if pid in grp]
 
     # ── реранк (замеряем латентность; модель уже прогрета выше) ──
-    scores = scorer(query, [DOC_FN(pid) for pid in pool])
+    scores = scorer(query, [CTX.cards.document(pid, "reranker") for pid in pool])
     order = list(np.argsort(-scores))
     t2 = time.perf_counter()
 
@@ -1211,7 +1182,7 @@ def build_ui():
             rr = gr.Dropdown(list(RERANKERS_UI), value=list(RERANKERS_UI)[0], label="Реранкер",
                              info=RERANKER_INFO, scale=2)
             pool = gr.Slider(30, 200, DEFAULT_POOL, step=10, label="Глубина пула ретривера", scale=1)
-            topn = gr.Slider(5, 20, DEFAULT_TOPN, step=1, label="Показать топ-N", scale=1)
+            topn = gr.Slider(5, 20, GRADIO_TOPN, step=1, label="Показать топ-N", scale=1)
         with gr.Row():
             sort = gr.Radio(list(SORT_UI), value=list(SORT_UI)[0], label="Сортировка выдачи",
                             info="рейтинг/отзывы пересортируют топ-N по релевантности (не весь пул)",

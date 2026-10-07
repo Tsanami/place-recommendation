@@ -67,6 +67,9 @@ NEG_GRADE_MAX = 1             # негатив = оценка судьи ≤ э�
 DEEP_NEG_K    = 100           # глубина candgen для добора НИЗКОРАНГОВЫХ нулей (хвост ретривера,
                               # rank>RETRIEVE_K): on-distribution замена корпусному рандому.
                               # ≤ прод retrieval_k → те же пары, что реранкер видит на инференсе.
+# Документы места (src/place_cards, термины — CONTEXT.md). train = eval = прод:
+JUDGE_DOC     = "judge"         # что видит судья (Groq и --export-tasks) — как у gold; thin = метки v2/v3
+TRIPLET_DOC   = "reranker"      # текст pos/neg в триплетах — как в проде; raw = формат арок v1–v3
 JUDGE_MODEL   = "llama-3.3-70b-versatile"   # НЕ 8b (κ с 70b всего 0.36, шкала бимодальна)
 JUDGE_BATCH   = 15            # мест в одном вызове судьи (30 в один промпт — риск пропусков)
 JUDGE_MAX_TOKENS = 2048       # max_completion_tokens (страховка от обрыва JSON-вывода)
@@ -74,8 +77,7 @@ REQ_PAUSE     = 2.2          # пауза между вызовами Groq (ща
 SEED          = 42
 CRITERIA_FILE = "gold_criteria.md"           # единая инструкция релевантности train==eval
 
-# переиспользуем плумбинг судьи (08) и карточку места (06) — модули начинаются с цифры,
-# поэтому грузим через importlib
+# переиспользуем плумбинг судьи (08) — модуль начинается с цифры, поэтому грузим через importlib
 def _load_mod(rel_path, name):
     spec = importlib.util.spec_from_file_location(name, ROOT / rel_path)
     m = importlib.util.module_from_spec(spec)
@@ -83,7 +85,6 @@ def _load_mod(rel_path, name):
     return m
 
 J  = _load_mod("scripts/08_llm_judge.py", "judge08")     # groq_call, parse_grades, load_cache...
-P6 = _load_mod("scripts/06_build_gold_pool.py", "pool06")  # build_card(meta_row)
 from sanitize_train_data import get_title                  # дедуп негативов по названию
 
 
@@ -129,9 +130,10 @@ def load_train_queries(train_path, eval_path, gold_path):
 # Оценка кандидатов судьёй (кэш + resume). q = текст запроса.
 # ─────────────────────────────────────────────────────────────────────
 def judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
-                     model, reasoning_effort=None, mock=False, rank=None):
+                     model, reasoning_effort=None, mock=False, rank=None, judge_doc=JUDGE_DOC):
     """Возвращает {pid: grade 0-3} для всех cand. Новые оценки кэширует.
-    model — id модели-судьи; reasoning_effort — для reasoning-моделей (qwen: 'none')."""
+    model — id модели-судьи; reasoning_effort — для reasoning-моделей (qwen: 'none');
+    judge_doc — какой документ места видит судья (src/place_cards)."""
     need = [pid for pid in cand if (q, pid) not in cache]
     # work — стек чанков; при 413 (запрос > TPM-лимита) чанк дробится пополам и возвращается в стек
     work = [need[i:i + JUDGE_BATCH] for i in range(0, len(need), JUDGE_BATCH)]
@@ -140,7 +142,7 @@ def judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
         if mock:
             grades = {pid: _mock_grade(rank[pid]) for pid in chunk}
         else:
-            briefs = [J.card_brief(P6.build_card(ctx.meta_by_pid.loc[pid])) for pid in chunk]
+            briefs = [ctx.cards.document(pid, judge_doc) for pid in chunk]
             try:
                 text = J.groq_call(J.build_judge_prompt(q, briefs, criteria=criteria), api_key,
                                    model=model, reasoning_effort=reasoning_effort,
@@ -179,7 +181,7 @@ def _mock_grade(rk):
 # ─────────────────────────────────────────────────────────────────────
 # Сборка триплета из оценок
 # ─────────────────────────────────────────────────────────────────────
-def assemble(q, cand, rank, grades, ctx, rng, deep_neg_source=None):
+def assemble(q, cand, rank, grades, ctx, rng, deep_neg_source=None, doc=TRIPLET_DOC):
     """Собирает триплет ТОЛЬКО из candgen этой query (on-distribution, требование руководителя:
     негативы = пары с той же query, item из реального кандгена, иначе сдвиг распределения на инференсе).
 
@@ -192,6 +194,8 @@ def assemble(q, cand, rank, grades, ctx, rng, deep_neg_source=None):
     deep_neg_source: callable()->[pid] ИЛИ список pid хвоста candgen (без судимого cand).
                      ЛЕНИВЫЙ: вызывается ТОЛЬКО если hard-негативов < N_NEG → когда их хватает,
                      ретрив не запускается (оптимизация). None → добора нет (шим без ретривера).
+    doc: документ места для текстов pos/neg (src/place_cards). Ключ дедупа сетевых дублей — ВСЕГДА
+         по сырому документу, чтобы смена doc не меняла отбор негативов.
     Возвращает (record_train, record_debug) или (None, None)."""
     pos_pids = sorted((p for p in cand if grades.get(p) == POS_GRADE), key=lambda p: rank[p])
     if MAX_POS:
@@ -203,16 +207,16 @@ def assemble(q, cand, rank, grades, ctx, rng, deep_neg_source=None):
     neg_pids, seen_titles = [], set()
     # названия позитивов — в стоп-лист (сетевые дубли: один текст, разные pid → позитив в негативы)
     for p in pos_pids:
-        doc = R.doc_text(ctx, p)
-        seen_titles.add(get_title(doc) or doc[:60].lower())
+        raw = ctx.cards.document(p, "raw")
+        seen_titles.add(get_title(raw) or raw[:60].lower())
 
     def _try_add(pid):
         if pid in pos_set or pid in neg_pids:
             return False
-        doc = R.doc_text(ctx, pid)
-        if not doc:
+        raw = ctx.cards.document(pid, "raw")
+        if not raw:
             return False
-        key = get_title(doc) or doc[:60].lower()
+        key = get_title(raw) or raw[:60].lower()
         if key in seen_titles:
             return False
         seen_titles.add(key)
@@ -245,8 +249,8 @@ def assemble(q, cand, rank, grades, ctx, rng, deep_neg_source=None):
         return None, None   # не набрали on-distribution негативов → дроп (не рандомим корпусом)
 
     deep_set = set(deep_list)
-    pos_txt = [R.doc_text(ctx, p) for p in pos_pids]
-    neg_txt = [R.doc_text(ctx, p) for p in neg_pids]
+    pos_txt = [ctx.cards.document(p, doc) for p in pos_pids]
+    neg_txt = [ctx.cards.document(p, doc) for p in neg_pids]
     rec_train = {"query": q, "pos": pos_txt, "neg": neg_txt}
     rec_debug = {
         "query": q,
@@ -279,6 +283,11 @@ def main():
                     help="оффлайн: псевдо-оценки по рангу без Groq (только для теста логики)")
     ap.add_argument("--export-tasks", default=None,
                     help="выгрузить задачи {query,pid,rank,brief} для внешнего судьи (Kaggle vLLM) и выйти")
+    ap.add_argument("--judge-doc", choices=["judge", "thin"], default=JUDGE_DOC,
+                    help="документ места для судьи (Groq и --export-tasks): judge — обогащённый, как у gold "
+                         "(дефолт); thin — как train-метки v2/v3")
+    ap.add_argument("--doc", choices=["reranker", "raw"], default=TRIPLET_DOC,
+                    help="документ места в триплетах: reranker — как в проде (дефолт); raw — как у арок v1–v3")
     ap.add_argument("--debug-print", type=int, default=0,
                     help="распечатать пары (ранг, оценка) для первых N запросов")
     args = ap.parse_args()
@@ -292,9 +301,12 @@ def main():
     if criteria is None:
         log.warning("Нет %s — судья пойдёт с дефолтной шкалой (train≠eval критерии!)", CRITERIA_FILE)
 
-    # Кэш — отдельный на каждую модель (оценки разных судей НЕ смешивать в одном train!)
+    # Кэш — отдельный на каждую модель И документ судьи (оценки по разным документам НЕ смешивать;
+    # у thin имя без суффикса — как у кэшей, собранных до 2026-09-28)
     import re as _re
-    cache_path = args.cache or f"judge_cache_train__{_re.sub(r'[^0-9a-zA-Z]+', '_', args.judge_model)}.jsonl"
+    doc_suffix = "" if args.judge_doc == "thin" else f"__{args.judge_doc}"
+    cache_path = args.cache or (f"judge_cache_train__{_re.sub(r'[^0-9a-zA-Z]+', '_', args.judge_model)}"
+                                f"{doc_suffix}.jsonl")
     # reasoning-модели (qwen) без 'none' сыплют длинный CoT → обрыв JSON → все нули
     if args.reasoning_effort == "auto":
         reasoning_effort = "none" if "qwen" in args.judge_model.lower() else None
@@ -315,12 +327,14 @@ def main():
             for q in queries:
                 cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)[:RETRIEVE_K]
                 for rk, pid in enumerate(cand, 1):
-                    brief = J.card_brief(P6.build_card(ctx.meta_by_pid.loc[pid]))
+                    brief = ctx.cards.document(pid, args.judge_doc)
                     f.write(json.dumps({"query": q, "pid": int(pid), "rank": rk, "brief": brief},
                                        ensure_ascii=False) + "\n")
                     n += 1
-        log.info("✅ Задачи для судьи: %s (%d запросов, %d пар). Дальше — judge_local_kaggle.py на Kaggle.",
-                 args.export_tasks, len(queries), n)
+        with open(f"{args.export_tasks}.meta.json", "w", encoding="utf-8") as f:   # происхождение → build_triplets
+            json.dump({"doc": args.judge_doc}, f, ensure_ascii=False)
+        log.info("✅ Задачи для судьи: %s (%d запросов, %d пар, документ %s). Дальше — judge_local_kaggle.py.",
+                 args.export_tasks, len(queries), n, args.judge_doc)
         return
 
     cache = J.load_cache(cache_path)
@@ -338,7 +352,7 @@ def main():
         rank = {pid: i + 1 for i, pid in enumerate(cand)}   # 1-based ранг (для читаемости)
         grades = judge_candidates(q, cand, ctx, criteria, api_key, cache, cache_path,
                                   model=args.judge_model, reasoning_effort=reasoning_effort,
-                                  mock=args.mock_judge, rank=rank)
+                                  mock=args.mock_judge, rank=rank, judge_doc=args.judge_doc)
 
         if qi <= args.debug_print:
             pairs = sorted(((rank[p], grades[p], p) for p in cand))
@@ -352,7 +366,7 @@ def main():
         deep_src = lambda q=q, cand_set=cand_set: [
             p for p in R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=DEEP_NEG_K) if p not in cand_set]
 
-        rec_train, rec_debug = assemble(q, cand, rank, grades, ctx, rng, deep_src)
+        rec_train, rec_debug = assemble(q, cand, rank, grades, ctx, rng, deep_src, doc=args.doc)
         if rec_train is None:
             # либо нет позитива, либо не набрали N_NEG on-distribution негативов
             stats["skipped_no_pos_or_neg"] += 1
@@ -373,9 +387,13 @@ def main():
     with open(args.out_debug, "w", encoding="utf-8") as f:
         for r in debug_recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with open(f"{args.out}.meta.json", "w", encoding="utf-8") as f:   # едет в ревизию HF (train sbatch)
+        json.dump({"doc": args.doc, "judge_doc": args.judge_doc, "judge_model": args.judge_model},
+                  f, ensure_ascii=False)
 
     log.info("─" * 60)
-    log.info("Примеров записано: %d → %s", stats["written"], args.out)
+    log.info("Примеров записано: %d → %s (документ %s, судья видел %s)",
+             stats["written"], args.out, args.doc, args.judge_doc)
     log.info("Пропущено (нет pos ИЛИ < %d on-distribution негативов): %d",
              N_NEG, stats["skipped_no_pos_or_neg"])
     log.info("Пустой пул ретривера: %d", stats["empty_pool"])

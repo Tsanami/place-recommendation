@@ -66,7 +66,9 @@ def main():
     ap.add_argument("--meta", default="vectorized_output/places_metadata.csv")
     ap.add_argument("--out", default="train_llm03.jsonl")
     ap.add_argument("--out-debug", default="train_llm03_debug.jsonl")
-    ap.add_argument("--doc-max-chars", type=int, default=1500, help="усечение text_block (как в проде)")
+    ap.add_argument("--doc", choices=["reranker", "raw"], default=M01.TRIPLET_DOC,
+                    help="документ места в триплетах (src/place_cards): reranker — как в проде; "
+                         "raw — как у арок v1–v3")
     ap.add_argument("--with-retriever", action="store_true",
                     help="грузить jina+FAISS+BM25 (load_context) для добора низкоранговых candgen-нулей")
     ap.add_argument("--config", default="configs/pipeline.yaml", help="для --with-retriever")
@@ -89,12 +91,13 @@ def main():
         from src.artifacts import load_context
         log.info("Гружу ретривер (jina+FAISS+BM25) для добора низкоранговых нулей...")
         ctx = load_context(args.config)
-        ctx.cfg["doc_max_chars"] = args.doc_max_chars
     else:
+        from src.place_cards import PlaceCards, load_extra_map, DEFAULT_EXTRA_MAP
         meta = pd.read_csv(args.meta)
         ctx = SimpleNamespace(meta_by_pid=meta.set_index("place_id"),
-                              pid_list=meta["place_id"].tolist(),
-                              cfg={"doc_max_chars": args.doc_max_chars})
+                              pid_list=meta["place_id"].tolist(), cfg={},
+                              cards=PlaceCards(meta, load_extra_map(DEFAULT_EXTRA_MAP),
+                                               extra_source=DEFAULT_EXTRA_MAP))
         log.warning("Без --with-retriever: добор нулями НЕДОСТУПЕН → запросы без N_NEG негативов дропнутся")
     rng = random.Random(M01.SEED)
     if args.with_retriever:
@@ -131,7 +134,7 @@ def main():
                 p for p in R.rank_for_query(ctx, q, mode=M01.RETRIEVE_MODE, k=args.deep_neg_k)
                 if p not in cand_set]
 
-        rec_train, rec_debug = M01.assemble(q, cand, rank, grades, ctx, rng, deep_src)
+        rec_train, rec_debug = M01.assemble(q, cand, rank, grades, ctx, rng, deep_src, doc=args.doc)
         if rec_train is None:
             stats["skipped_no_pos_or_neg"] += 1
             continue
@@ -154,9 +157,17 @@ def main():
     with open(args.out_debug, "w", encoding="utf-8") as f:
         for r in debug_recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    # происхождение триплетов → едет в ревизию HF вместе с весами (train_reranker_a100.sbatch)
+    tasks_meta = Path(f"{args.tasks}.meta.json")
+    judge_doc = (json.loads(tasks_meta.read_text(encoding="utf-8")).get("doc") if tasks_meta.exists()
+                 else "thin (до 2026-09-28 не записывался)")
+    with open(f"{args.out}.meta.json", "w", encoding="utf-8") as f:
+        json.dump({"doc": args.doc, "judge_doc": judge_doc, "tasks": args.tasks, "grades": args.grades},
+                  f, ensure_ascii=False)
 
     log.info("─" * 60)
-    log.info("Триплетов записано: %d → %s", stats["written"], args.out)
+    log.info("Триплетов записано: %d → %s (документ %s, судья видел %s)",
+             stats["written"], args.out, args.doc, judge_doc)
     log.info("Пропущено (нет pos ИЛИ < %d on-distribution негативов): %d",
              M01.N_NEG, stats["skipped_no_pos_or_neg"])
     if missing:

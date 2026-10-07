@@ -104,7 +104,9 @@ def main():
         # (2) BM25-негативы: похожие по токенам, но не позитив
         bm25_negs = []
         for pid in R.fulltext_search(ctx, q, top_k=BM25_TOPK):
-            txt = R.doc_text(ctx, pid)
+            # НАМЕРЕННО raw, а не reranker: позитив приходит готовым текстом из train_data_clean без pid,
+            # его документ не сменить → негативы в другом формате дали бы модели подсказку «pos≠neg по формату»
+            txt = ctx.cards.document(pid, "raw")
             t = title_of(txt)
             if not txt or t in seen:
                 continue

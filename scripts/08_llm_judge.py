@@ -1,44 +1,29 @@
 #!/usr/bin/env python3
 """
-Шаг 8 — LLM-as-judge через Groq (graded nDCG). GPU НЕ нужен.
+Шаг 8 — LLM-судья через Groq: оценки 0-3 для задач судьи + калибровка по человеку. GPU НЕ нужен.
 ==========================================================================
-Зачем: текущий eval меряет по единственному relevant_pid и бинарно (0/1) —
-занижает метрики (на «уютная кофейня» релевантны десятки мест, засчитан один)
-и упирается в разрешение «один запрос». Судья оценивает КАЖДОЕ место из топ-K
-по шкале 0-3 → graded nDCG перестаёт наказывать за «правильно, но не тот pid».
-
+Бэкенд судьи: читает задачи {qid, query, pid, brief} (gold_pool_to_tasks.py; документ места выбирает
+ТОЛЬКО выгрузчик — src/place_cards) и пишет кэш {q=qid, pid, g}. Формат кэша общий с
+judge_local_kaggle.py (vLLM) и judge_glm_zai.py → 07 --gold-judge и build_triplets едят любой.
 Дизайн:
-  • Кэш оценок по (query, pid), НЕ по системе → одно место на один запрос
-    получает одну оценку; при сравнении frozen-vs-ft оба реранкера скорятся
-    из общего кэша (честно + экономно + resume после обрыва/рейт-лимита).
-  • Одна LLM-оценка на запрос батчем по всем местам (не K вызовов).
+  • Кэш по (qid, pid) → одна оценка на пару, resume после обрыва/рейт-лимита.
+  • Батч мест в одном промпте (--chunk); при 413 (запрос > TPM-лимита) чанк дробится.
   • temperature=0 — воспроизводимость.
-  • Хук калибровки по gold (--gold): согласованность judge↔человек.
-    БЕЗ калибровки числам судьи НЕ доверять (порог в методологии).
+  • --gold: согласованность кэша с человеком (quadratic κ). Без калибровки абсолютам не доверять.
+Плумбинг (groq_call, build_judge_prompt, parse_grades, load_cache) переиспользует 01_build_train_data.
+Режим eval_llm (судить топ реранкеров на eval_llm.json) удалён 2026-09-28 — его вытеснил 07 --gold-judge.
 
-ВАЖНО: судья — прокси. Доверять относительному порядку систем, абсолют — после
-калибровки по gold. Gold после сборки заморозить, на нём не тюнить.
-
-Запуск (нужен GROQ_API_KEY в окружении / Kaggle Secrets):
-    python scripts/08_llm_judge.py --config configs/pipeline.yaml \
-        --systems frozen=BAAI/bge-reranker-v2-m3 ft=Tsanami/bge-reranker-msk-ft \
-        --out judge_results.json
-Калибровка (когда будет gold):
-    python scripts/08_llm_judge.py --config configs/pipeline.yaml \
-        --gold gold_grades.json --calibrate-only
-
-Gold-режим (pre-labels для 10_gold_annotate.py) — судит пары пула 06_build_gold_pool.py,
-кэш пишется с qid = g0NN (а НЕ '<pid>#<i>' из eval_llm), карточки берутся из пула:
-    python scripts/08_llm_judge.py --queries gold_queries.jsonl --pool gold_pool.jsonl
+Запуск (нужен GROQ_API_KEY в окружении / .env):
+    python scripts/gold_pool_to_tasks.py --pool gold_pool.jsonl --queries gold_queries.jsonl --out tasks.jsonl
+    python scripts/08_llm_judge.py --tasks tasks.jsonl --cache judge_gold.jsonl
     # + --limit N для 2-3 запросов, --dry-run чтобы собрать промпты без вызова Groq
+Калибровка кэша по человеку:
+    python scripts/08_llm_judge.py --cache judge_gold.jsonl --gold gold_grades.json
 """
-import os, sys, json, time, math, argparse, logging, urllib.request, urllib.error
+import os, sys, json, time, argparse, logging
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
-from src.artifacts import load_context
-from src import retrieval as R
 
 
 def load_env(path=None):
@@ -63,11 +48,7 @@ def load_env(path=None):
 # ─────────────────────────────────────────────────────────────────────
 GROQ_URL     = "https://api.groq.com/openai/v1/chat/completions"
 JUDGE_MODEL  = "llama-3.3-70b-versatile"
-TOP_K        = 5           # сколько верхних мест реранкера судить
-POOL_SIZE    = 100          # глубина пула-кандидатов (вход реранкера)
-RETRIEVE_MODE = "all"
 TEMPERATURE  = 0.0
-BRIEF_CHARS  = 200          # длина описания места, отдаваемого судье (экономим токены)
 MAX_RETRIES  = 6            # ретраи на 429/5xx с бэкоффом
 CACHE_PATH   = "judge_cache.jsonl"   # (query, pid, grade) — resume
 REQ_PAUSE    = 2.2          # пауза между вызовами (щадим рейт-лимит)
@@ -78,52 +59,8 @@ log = logging.getLogger(__name__)
 
 
 # ═════════════════════════════════════════════════════════════════════
-# Graded nDCG
-# ═════════════════════════════════════════════════════════════════════
-def dcg(grades):
-    return sum((2**g - 1) / math.log2(i + 2) for i, g in enumerate(grades))
-
-def ndcg_at_k(ranked_pids, grade_map, k):
-    gains = [grade_map.get(p, 0) for p in ranked_pids[:k]]
-    ideal = sorted(grade_map.values(), reverse=True)[:k]
-    idcg = dcg(ideal)
-    return dcg(gains) / idcg if idcg > 0 else 0.0
-
-
-# ═════════════════════════════════════════════════════════════════════
 # Промпт судьи и парсинг
 # ═════════════════════════════════════════════════════════════════════
-def place_brief(ctx, pid):
-    if pid not in ctx.meta_by_pid.index:
-        return ""
-    r = ctx.meta_by_pid.loc[pid]
-    tb = str(r.get("text_block", ""))[:BRIEF_CHARS]
-    return f"{r.get('title','')} | {r.get('categories','')} | {tb}".strip()
-
-
-GOLD_NEURO_CHARS = 400      # длина описания в gold-бриф (человек видит те же поля)
-GOLD_REVIEW_CHARS = 200
-GOLD_MAX_REVIEWS = 2
-
-def card_brief(card):
-    """Бриф места из карточки пула (title/categories/neurosummary/reviews) —
-    ТЕ ЖЕ поля, что видит разметчик в 10_gold_annotate.py, чтобы судья и человек
-    оценивали идентичный материал."""
-    parts = [str(card.get("title", "")).strip()]
-    cats = card.get("categories") or []
-    if isinstance(cats, list):
-        cats = "; ".join(str(c) for c in cats)
-    if cats:
-        parts.append(str(cats))
-    ns = " ".join(str(card.get("neurosummary", "")).split())[:GOLD_NEURO_CHARS]
-    if ns:
-        parts.append(ns)
-    for r in (card.get("reviews") or [])[:GOLD_MAX_REVIEWS]:
-        r = " ".join(str(r).split())[:GOLD_REVIEW_CHARS]
-        if r:
-            parts.append("отзыв: " + r)
-    return " | ".join(p for p in parts if p)
-
 # Дефолтная шкала (если не передан внешний критерий). Держать текст неизменным —
 # от него зависит воспроизводимость закэшированных оценок eval.
 _DEFAULT_SCALE = """Шкала релевантности:
@@ -294,23 +231,6 @@ def append_cache(path, qid, grades):
             f.write(json.dumps({"q": qid, "pid": int(pid), "g": int(g)}) + "\n")
 
 
-def grade_query(ctx, qid, query, pids, api_key, cache, cache_path):
-    """Гарантирует оценку всех pids для запроса. Возвращает {pid: grade}. Кэширует новые."""
-    need = [p for p in pids if (qid, p) not in cache]
-    if need:
-        briefs = [place_brief(ctx, p) for p in need]
-        text = groq_call(build_judge_prompt(query, briefs), api_key)
-        idx_g = parse_grades(text, len(need))
-        new = {}
-        for i, p in enumerate(need):
-            g = idx_g.get(i, 0)          # не оценил судья → 0 (консервативно)
-            cache[(qid, p)] = g
-            new[p] = g
-        append_cache(cache_path, qid, new)
-        time.sleep(REQ_PAUSE)
-    return {p: cache[(qid, p)] for p in pids}
-
-
 # ═════════════════════════════════════════════════════════════════════
 # Калибровка по gold (согласованность judge↔человек)
 # ═════════════════════════════════════════════════════════════════════
@@ -371,18 +291,18 @@ def _read_jsonl(path):
     return out
 
 def run_gold_mode(args, api_key):
-    """Судит пары из gold_pool.jsonl по qid из gold_queries.jsonl.
+    """Судит задачи судьи {qid, query, pid, brief} (gold_pool_to_tasks.py).
     Кэш пишется в формате {"q": qid, "pid", "g"} — qid здесь g0NN (а НЕ '3278#0'
-    из eval_llm), чтобы 10_gold_annotate.py подхватил pre-labels по своим qid.
-    Карточки берутся прямо из пула → судья видит тот же материал, что человек."""
-    queries = {r["qid"]: r["query"] for r in _read_jsonl(args.queries)}
-    pool, seen = {}, set()
-    for r in _read_jsonl(args.pool):
+    из eval_llm), чтобы 07/10_gold_annotate.py подхватили оценки по своим qid.
+    Документ места (brief) берётся из задачи как есть — его выбрал выгрузчик."""
+    queries, pool, seen = {}, {}, set()
+    for r in _read_jsonl(args.tasks):
         qid, pid = r["qid"], int(r["pid"])
-        if qid not in queries or (qid, pid) in seen:
+        if (qid, pid) in seen:
             continue
         seen.add((qid, pid))
-        pool.setdefault(qid, []).append((pid, r.get("card", {})))
+        queries[qid] = r["query"]
+        pool.setdefault(qid, []).append((pid, r["brief"]))
 
     # единый рубрик train==eval: gold_criteria.md в промпт (если файл есть)
     criteria = None
@@ -407,14 +327,14 @@ def run_gold_mode(args, api_key):
     judged = 0
     for qid in qids:
         query = queries[qid]
-        need = [(pid, card) for pid, card in pool[qid] if (qid, pid) not in cache]
+        need = [(pid, brief) for pid, brief in pool[qid] if (qid, pid) not in cache]
         if not need:
             continue
         # Чанкуем: при 30+ кандидатах один промпт вылезает за TPM-лимит (у 70b 12K/мин) → 413.
         # work — стек; при 413 чанк дробится пополам и возвращается в стек.
         work = [need[i:i + args.chunk] for i in range(0, len(need), args.chunk)]
         if args.dry_run:
-            p0 = build_judge_prompt(query, [card_brief(c) for _, c in work[0]], criteria=criteria, cot=args.cot)
+            p0 = build_judge_prompt(query, [b for _, b in work[0]], criteria=criteria, cot=args.cot)
             log.info("[dry-run] %s «%s» — новых пар: %d → %d промптов, первый: %d симв",
                      qid, query, len(need), len(work), len(p0))
             if judged == 0:
@@ -426,7 +346,7 @@ def run_gold_mode(args, api_key):
 
         while work:
             chunk = work.pop(0)
-            briefs = [card_brief(card) for _, card in chunk]
+            briefs = [brief for _, brief in chunk]
             prompt = build_judge_prompt(query, briefs, criteria=criteria, cot=args.cot)
             try:
                 text = groq_call(prompt, api_key,
@@ -458,114 +378,36 @@ def run_gold_mode(args, api_key):
 
 
 # ═════════════════════════════════════════════════════════════════════
-def parse_systems(items):
-    out = []
-    for it in items:
-        name, _, model = it.partition("=")
-        out.append((name, model))
-    return out
-
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/pipeline.yaml")
-    ap.add_argument("--systems", nargs="+", default=["frozen=BAAI/bge-reranker-v2-m3"],
-                    help="имя=путь_реранкера, можно несколько")
-    ap.add_argument("--out", default="judge_results.json")
+    ap.add_argument("--tasks", default=None,
+                    help="задачи судьи {qid,query,pid,brief} (gold_pool_to_tasks.py) — судить")
     ap.add_argument("--cache", default=CACHE_PATH)
-    ap.add_argument("--gold", default=None, help="gold_grades.json для калибровки")
-    ap.add_argument("--calibrate-only", action="store_true")
-    # ── gold-режим: судить пары пула 06_build_gold_pool.py ──
-    ap.add_argument("--queries", default=None, help="gold_queries.jsonl (qid g0NN) — включает gold-режим")
-    ap.add_argument("--pool", default=None, help="gold_pool.jsonl (пары qid+pid+card)")
+    ap.add_argument("--gold", default=None,
+                    help="gold_grades.json [{query,pid,grade}] — калибровка кэша по человеку")
     ap.add_argument("--criteria", default="gold_criteria.md",
                     help="файл шкалы 0-3 (единый рубрик train==eval); нет файла → дефолтная шкала")
     ap.add_argument("--chunk", type=int, default=15,
                     help="мест в одном промпте судьи (30+ не влезает в TPM-лимит Groq → 413)")
     ap.add_argument("--limit", type=int, default=None, help="ограничить число запросов (для смоук-теста)")
-    ap.add_argument("--dry-run", action="store_true", help="gold: собрать промпты, НЕ звать Groq")
+    ap.add_argument("--dry-run", action="store_true", help="собрать промпты, НЕ звать Groq")
     ap.add_argument("--cot", action="store_true",
                     help="CoT-режим: судья возвращает {idx:{parsing,reasoning,score}} (разбор ДО балла), "
                          "парсер берёт score. Синхронно с judge_local_kaggle.py --cot. Для CoT снизь --chunk (~6-8).")
     ap.add_argument("--max-tokens", type=int, default=None,
                     help="лимит выходных токенов (max_completion_tokens). Для --cot ставь 2000-3000, иначе JSON обрежется.")
     args = ap.parse_args()
+    if not args.tasks and not args.gold:
+        ap.error("нужен --tasks (судить) и/или --gold (калибровка кэша)")
 
     load_env()                                   # подхватить .env (GROQ_API_KEY и пр.)
-    api_key = os.environ.get("GROQ_API_KEY")
-
-    # ── gold-режим (пары из пула); ctx/eval_llm не нужны ──
-    if args.queries and args.pool:
+    if args.tasks:
+        api_key = os.environ.get("GROQ_API_KEY")
         if not api_key and not args.dry_run:
-            sys.exit("GROQ_API_KEY не задан (нужен для gold-режима; или добавь --dry-run)")
+            sys.exit("GROQ_API_KEY не задан (или добавь --dry-run)")
         run_gold_mode(args, api_key)
-        return
-
-    if not api_key and not args.calibrate_only:
-        sys.exit("GROQ_API_KEY не задан (Kaggle Secrets / env)")
-
-    ctx = load_context(args.config)
-    eval_set = json.load(open(ctx.cfg["eval_path"], encoding="utf-8"))
-    cache = load_cache(args.cache)
-
-    # ── режим только-калибровка ──
-    if args.calibrate_only:
-        if not args.gold:
-            sys.exit("--calibrate-only требует --gold")
-        gold = json.load(open(args.gold, encoding="utf-8"))
-        judge_map = {(q, p): g for (q, p), g in cache.items()}
-        calibrate(judge_map, gold)
-        return
-
-    systems = parse_systems(args.systems)
-    log.info("Системы: %s", [s[0] for s in systems])
-
-    import rerank_stage3 as RR
-    # загрузка реранкеров + скореры
-    scorers = {}
-    for name, model in systems:
-        tok, mdl = RR.load_reranker(model)
-        scorers[name] = RR.make_rerank_scorer(tok, mdl)
-    doc_fn = RR.make_doc_fn(ctx.meta_by_pid)
-
-    per_system = {name: [] for name, _ in systems}
-    for qi, e in enumerate(eval_set):
-        query, qid = e["query"], str(e.get("relevant_pid", qi)) + f"#{qi}"
-        pool = R.generate_candidates(ctx, query, n_candidates=POOL_SIZE, mode=RETRIEVE_MODE)
-        pool_pids = [c["place_id"] for c in pool]
-        if not pool_pids:
-            continue
-        # топ-K каждой системы на ОДНОМ пуле
-        tops = {name: RR.rerank_pool(query, pool_pids, doc_fn, sc)[:TOP_K]
-                for name, sc in scorers.items()}
-        union = list(dict.fromkeys(p for t in tops.values() for p in t))  # уникальные, для оценки
-        grade_map = grade_query(ctx, qid, query, union, api_key, cache, args.cache)
-        for name in per_system:
-            per_system[name].append(ndcg_at_k(tops[name], grade_map, TOP_K))
-        if (qi + 1) % 20 == 0:
-            log.info("обработано %d/%d запросов", qi + 1, len(eval_set))
-
-    # агрегат
-    print(f"\n{'система':<12} graded_nDCG@{TOP_K}")
-    print("─" * 30)
-    summary = {}
-    for name in per_system:
-        v = round(float(np.mean(per_system[name])), 4) if per_system[name] else 0.0
-        summary[name] = v
-        print(f"{name:<12} {v:.4f}")
-    if len(summary) == 2:
-        (a, va), (b, vb) = list(summary.items())
-        print(f"\nΔ ({b} − {a}) = {vb - va:+.4f}")
-
-    calib = {}
     if args.gold:
-        gold = json.load(open(args.gold, encoding="utf-8"))
-        calib = calibrate({(q, p): g for (q, p), g in cache.items()}, gold)
-
-    json.dump({"model": JUDGE_MODEL, "top_k": TOP_K, "pool_size": POOL_SIZE,
-               "n_queries": len(eval_set), "graded_ndcg": summary,
-               "per_query": per_system, "calibration": calib},
-              open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    log.info("Сохранено: %s", args.out)
+        calibrate(load_cache(args.cache), json.load(open(args.gold, encoding="utf-8")))
 
 
 if __name__ == "__main__":

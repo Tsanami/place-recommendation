@@ -392,8 +392,8 @@
           <input id="pool" type="number" value="100" min="20" max="200" step="10"
                  class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none" />
         </label>
-        <label class="flex-1" title="сколько мест достать всего (листаются по 10)">результатов
-          <input id="topn" type="number" value="30" min="5" max="100" step="5"
+        <label class="flex-1" title="сколько мест достать всего (листаются по 10); 100 = вся глубина пула">результатов
+          <input id="topn" type="number" value="100" min="5" max="200" step="10"
                  class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none" />
         </label>
       </div>
@@ -401,6 +401,11 @@
       <label class="flex items-center gap-3 cursor-pointer" title="Оценки судьи 0-3 на карточках + метрики. Работает для запросов из gold-набора.">
         <span class="tgl"><input id="judge" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
         <span>оценки судьи</span>
+      </label>
+
+      <label class="flex items-center gap-3 cursor-pointer" title="Блок «Почему подходит» на карточках: 0-2 дословных фрагмента из отзывов/аспектов места, подобранных под запрос. Фича в разработке; на CPU/MPS заметно добавляет к времени ответа — здесь её можно выключить.">
+        <span class="tgl"><input id="whyOn" type="checkbox" checked /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>«почему подходит» <span class="text-xs text-ink/45">beta</span></span>
       </label>
 
       <label class="flex items-center gap-3 cursor-pointer" title="Рисовать из fixtures.json без бэкенда — для итераций по UI. Включается автоматически, если бэкенд недоступен.">
@@ -844,6 +849,7 @@
     // «Почему подходит» — ТОЛЬКО поле why (0-2 дословных фрагмента из данных места).
     // Никаких фолбэков на фичи места: нет поля или пусто → блок не рисуется целиком.
     function whyFragments(item) {
+      if (!$("whyOn").checked) return [];           // тумблер в dev-сайдбаре (фича в разработке)
       if (!Array.isArray(item.why)) return [];
       return item.why.map((x) => String(x || "").trim()).filter(Boolean).slice(0, WHY_MAX);
     }
@@ -1268,6 +1274,7 @@
             query, reranker: $("rr").value,
             pool_size: +$("pool").value, top_n: +$("topn").value,
             sort_by: $("sort").value, judge: $("judge").checked,
+            why: $("whyOn").checked,
             filters: activeFilters(),
           }),
         });
@@ -1275,9 +1282,10 @@
         if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("results").innerHTML = ""; $("go").disabled = false; return; }
         const t = d.timing_ms || {};
         const load = t.model_load ? ` · <span class="text-amber-600">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
+        const whyMs = t.why ? ` + why ${t.why}` : "";
         JUDGED = !!(d.judge && d.judge.matched);
         setStatus(d, (t.total != null
-          ? ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank})${load}` : ""));
+          ? ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank}${whyMs})${load}` : ""));
         LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;   // новый запрос — обе страницы с начала
         renderResults(); renderFiltered();
       } catch (e) {
@@ -1593,7 +1601,7 @@
       applyRerankerSource();
       if (!OFFLINE) loadRerankers();          // вернулись к бэкенду — список арок оттуда
     });
-    for (const id of ["sort", "judge", "fcat", "frating", "fdist", "offline"])
+    for (const id of ["sort", "judge", "whyOn", "fcat", "frating", "fdist", "offline"])
       $(id).addEventListener("change", () => { if ($("q").value.trim()) search(); });
     // ручной выбор пользователя важнее автовключения по /health
     $("judge").addEventListener("change", () => { $("judge").dataset.touched = "1"; });
