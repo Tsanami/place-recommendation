@@ -11,6 +11,10 @@ backend/api.py — FastAPI-бэкенд каскада retrieve→rerank (под
   POST /search     — {query, reranker?, pool_size?, top_n?, sort_by?, judge?, filters?, why?}
                      → {retriever:[...], reranked:[...], metrics_k, timing_ms, judge?}
                      Полный формат ответа и все поля карточки — docs/search_contract.md
+  POST /search/stream — то же тело, ответ по этапам (SSE): event stage в начале каждого этапа,
+                     затем event result — тот же объект, что /search. Отсюда статусы лоадера фронта
+  POST /why        — {query, pids} → «почему подходит» для карточек одной страницы выдачи
+                     (поэтапная выдача — §10 docs/search_contract.md)
 
 ЗАПУСКАТЬ ИЗ КОРНЯ РЕПО (app_demo грузит configs/pipeline.yaml относительно CWD):
 
@@ -26,6 +30,8 @@ backend/api.py — FastAPI-бэкенд каскада retrieve→rerank (под
 CORS открыт (allow_origins=*) — фронт на другом origin (Vercel/Netlify/локально) свободно ходит в API.
 """
 import sys
+import json
+import queue
 import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -34,13 +40,17 @@ from contextlib import asynccontextmanager
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import app_demo as demo
 
 _FRONTEND = Path(__file__).resolve().parents[1] / "frontend-html"   # single-file UI отдаём с бэкенда
+STREAM_PING_S = 10      # /search/stream: пинг-комментарий, ТОЛЬКО если каскад молчит дольше. Туннель
+                        # (cloudflared ~100 с) рвёт молчащий запрос → 504 на холодной арке. События
+                        # пинга не ждут: этап/выдача уходят в поток в момент появления
 
 
 def _preload_and_warm():
@@ -82,6 +92,11 @@ class SearchReq(BaseModel):
                                                 #   запрос. Выключать, если нужна минимальная латентность
 
 
+class WhyReq(BaseModel):
+    query: str
+    pids: list[int]                             # карточки одной страницы выдачи (фронт шлёт по 10)
+
+
 @app.get("/")
 def index():
     """UI с того же origin → одна ссылка (туннель) отдаёт и фронт, и API; CORS/Backend URL не нужны."""
@@ -90,7 +105,7 @@ def index():
         return FileResponse(str(f))
     return JSONResponse({"service": "places retrieve→rerank",
                          "note": "frontend-html/index.html не найден — есть только API",
-                         "endpoints": ["/health", "/rerankers", "/search"]})
+                         "endpoints": ["/health", "/rerankers", "/search", "/search/stream", "/why"]})
 
 
 @app.get("/showcase.json")
@@ -129,15 +144,77 @@ def categories(n: int = 40):
     return {"categories": demo.top_categories(n)}
 
 
-@app.post("/search")
-def search(req: SearchReq):
-    label = req.reranker or list(demo.RERANKERS_UI)[0]
+def _guarded(fn, *args, **kwargs):
+    """Исключение → {"error": ...} со статусом 200 (с CORS) вместо голого 500 — иначе браузер
+    видит «нет ACAO» и врёт про CORS. Трейс — в логи uvicorn."""
     try:
-        return demo.cascade_data(req.query, label, req.pool_size, req.top_n,
-                                 sort_by=req.sort_by, judge=req.judge, filters=req.filters,
-                                 why=req.why)
+        return fn(*args, **kwargs)
     except Exception as e:
         import traceback
-        traceback.print_exc()   # трейс в логи uvicorn
-        # вернуть JSON (200, с CORS) вместо голого 500 — иначе браузер видит «нет ACAP» и врёт про CORS
+        traceback.print_exc()
         return {"error": f"server_error: {type(e).__name__}: {e}"}
+
+
+def _cascade(req, on_stage=None):
+    """Один вызов каскада на /search и /search/stream — ответы обоих совпадают по построению."""
+    label = req.reranker or list(demo.RERANKERS_UI)[0]
+    return _guarded(demo.cascade_data, req.query, label, req.pool_size, req.top_n,
+                    sort_by=req.sort_by, judge=req.judge, filters=req.filters, why=req.why,
+                    on_stage=on_stage)
+
+
+@app.post("/search")
+def search(req: SearchReq):
+    return _cascade(req)
+
+
+def _sse(event, data):
+    """Кадр SSE. JSON — как у JSONResponse (/search): NaN недопустим, иначе фронт не распарсит;
+    ловим его и отдаём ошибкой в result, а не обрываем поток (stage-событие просто пропускаем)."""
+    try:
+        body = json.dumps(jsonable_encoder(data), ensure_ascii=False, allow_nan=False)
+    except ValueError as e:
+        if event != "result":
+            return ": skip\n\n"
+        body = json.dumps({"error": f"server_error: ValueError: {e}"}, ensure_ascii=False)
+    return f"event: {event}\ndata: {body}\n\n"
+
+
+@app.post("/search/stream")
+def search_stream(req: SearchReq):
+    """Та же выдача, что /search, но по этапам (SSE): event stage {stage, ...} в НАЧАЛЕ каждого
+    этапа каскада (model_load | retrieval | rerank | why), затем ровно один event result —
+    тот же объект, что вернул бы /search (или {"error": ...}). Каскад считается в фоновом
+    потоке, события идут в поток сразу; ": ping" — только когда каскад молчит STREAM_PING_S."""
+    events = queue.Queue()
+
+    def work():
+        d = {"error": "server_error: каскад завершился без ответа"}
+        try:
+            d = _cascade(req, on_stage=lambda name, info: events.put(("stage", dict(info, stage=name))))
+        finally:                                 # result приходит ВСЕГДА — фронт не ждёт вечно
+            events.put(("result", d))
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def stream():
+        yield ": open\n\n"                       # заголовки и первые байты — сразу
+        while True:
+            try:
+                event, data = events.get(timeout=STREAM_PING_S)
+            except queue.Empty:
+                yield ": ping\n\n"
+                continue
+            yield _sse(event, data)
+            if event == "result":
+                return
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/why")
+def why(req: WhyReq):
+    """«Почему подходит» отдельной порцией: фронт рисует выдачу из /search/stream без why
+    и догружает блоки по странице (10 карточек) — см. app_demo.why_data."""
+    return _guarded(demo.why_data, req.query, req.pids)
