@@ -36,6 +36,7 @@ import pandas as pd
 from src.artifacts import load_context
 from src import retrieval as R
 from src.place_cards import PlaceCards, load_extra_map, DEFAULT_EXTRA_MAP
+from src.ranking_metrics import query_metrics, mean_over_queries   # формулы метрик выдачи
 
 
 def read_jsonl(path):
@@ -46,67 +47,43 @@ def dcg_graded(grades):
     return sum((2 ** g - 1) / math.log2(i + 2) for i, g in enumerate(grades))
 
 
-def _dcg_lin(gains):
-    return sum(g / math.log2(i + 2) for i, g in enumerate(gains))
+TABLE_KS = (1, 5, 10, 100)      # глубины таблицы; 100 = весь пул (recall@100 — потолок ретривера)
 
 
-def eval_all(ranked_lists, grade_maps, rel_thr=2, ks=(1, 5, 10), big_k=100):
-    """Единая таблица метрик по gold-меткам 0-3.
+def _table_row(get):
+    """Ключи таблицы абляции (как в прежних result.json); get(k, метрика) → значение на глубине k."""
+    row = {"ndcg_graded@5": get(5, "ndcg_graded"), "ndcg_graded@10": get(10, "ndcg_graded"),
+           "mrr@10": get(10, "mrr")}
+    for k in (1, 5, 10):
+        row[f"recall@{k}"] = get(k, "recall")
+        row[f"success@{k}"] = get(k, "success")
+    row["recall@100"] = get(100, "recall")
+    for k in (5, 10):
+        row[f"precision@{k}"] = get(k, "prec")
+        row[f"ndcg_bin@{k}"] = get(k, "ndcg_bin")
+    row["map@10"] = get(10, "map")
+    return row
 
-    graded (по оценкам 0-3, gain 2^g-1) — вторичное: судья надёжен на границе {0,1}|{2,3},
-      но шумит внутри 2↔3 (калибровка κ≈0.30) → graded nDCG не подтверждён.
-    бинарное (relevant = g≥rel_thr, дефолт 2 = надёжная граница судьи) — основное:
-      recall@k, success/hit@k, precision@k, mrr@10, map@10, БИНАРНЫЙ nDCG@k, recall@big_k (потолок).
-    Усреднение: graded — по всем Q с оценками; бинарное — по Qr (запросы с ≥1 релевантным).
-    Возвращает (metrics dict, Q, Qr, coverage_top10)."""
-    a = defaultdict(float)
-    Q = Qr = 0
-    cov_num = cov_den = 0
-    for ranked, gm in zip(ranked_lists, grade_maps):
-        if not gm:
-            continue
-        Q += 1
-        # --- graded nDCG@{5,10} ---
-        for k in (5, 10):
-            gains = [gm.get(p, 0) for p in ranked[:k]]
-            idcg = dcg_graded(sorted(gm.values(), reverse=True)[:k])
-            a[f"ndcg_graded@{k}"] += dcg_graded(gains) / idcg if idcg > 0 else 0.0
-        top10 = ranked[:10]
-        cov_num += sum(1 for p in top10 if p in gm); cov_den += len(top10)
 
-        # --- бинарное (relevant = g≥rel_thr) ---
-        rel = {p for p, g in gm.items() if g >= rel_thr}
-        Rn = len(rel)
-        if Rn == 0:
-            continue
-        Qr += 1
-        first = next((i for i, p in enumerate(ranked) if p in rel), None)
-        if first is not None and first < 10:
-            a["mrr@10"] += 1.0 / (first + 1)
-        for k in ks:
-            found = sum(1 for p in ranked[:k] if p in rel)
-            a[f"recall@{k}"] += found / Rn
-            a[f"success@{k}"] += 1.0 if found > 0 else 0.0
-        a[f"recall@{big_k}"] += sum(1 for p in ranked[:big_k] if p in rel) / Rn
-        for k in (5, 10):
-            a[f"precision@{k}"] += sum(1 for p in ranked[:k] if p in rel) / k
-            gains = [1 if p in rel else 0 for p in ranked[:k]]
-            idcg = _dcg_lin([1] * min(Rn, k))
-            a[f"ndcg_bin@{k}"] += _dcg_lin(gains) / idcg if idcg > 0 else 0.0
-        ap, hits = 0.0, 0                                   # MAP@10 (усечённый AP)
-        for i, p in enumerate(ranked[:10]):
-            if p in rel:
-                hits += 1
-                ap += hits / (i + 1)
-        a["map@10"] += ap / min(Rn, 10)
+def gold_table(qids, ranked_lists, grade_maps, rel_thr=2):
+    """Таблица метрик по оценкам 0-3 поверх src.ranking_metrics (формулы — там, одни на 07/демку/фронт).
 
-    graded_keys = {f"ndcg_graded@{k}" for k in (5, 10)}
-    metrics = {}
-    for m, v in a.items():
-        denom = Q if m in graded_keys else Qr
-        metrics[m] = round(v / denom, 4) if denom else 0.0
-    coverage = round(cov_num / cov_den, 3) if cov_den else 0.0
-    return metrics, Q, Qr, coverage
+    бинарное (relevant = g≥rel_thr, дефолт 2 = надёжная граница судьи) — основное, усреднено по
+      запросам с ≥1 релевантным в пуле (Qr); graded nDCG — вторичное (судья шумит внутри 2↔3),
+      усреднено по всем запросам с оценками (Q).
+    Возвращает (метрики, Q, Qr, покрытие топ-10, метрики каждого запроса) — последнее для парных
+    тестов «арка A vs арка B» на одних и тех же запросах (None = не определено: R = 0)."""
+    per_k = {k: [query_metrics(r, g, k, rel_thr) for r, g in zip(ranked_lists, grade_maps)]
+             for k in TABLE_KS}
+    mean = {k: mean_over_queries(rows) for k, rows in per_k.items()}
+    metrics = {key: (round(v, 4) if v is not None else 0.0)
+               for key, v in _table_row(lambda k, name: mean[k][name]).items()}
+    per_query = [{"qid": q, "total_rel": per_k[10][i]["total_rel"],
+                  "metrics": _table_row(lambda k, name, i=i: per_k[k][i][name])}
+                 for i, q in enumerate(qids) if per_k[10][i] is not None]
+    cov = mean[10]["coverage"]
+    return (metrics, mean[10]["queries"], mean[10]["queries_with_relevant"],
+            round(cov, 3) if cov is not None else 0.0, per_query)
 
 
 def eval_graded(ranked_lists, grade_maps, k=10):
@@ -255,7 +232,7 @@ def run_graded(args):
         log.info("Реранкер: %s", args.reranker)
         reranker = load_reranker(args.reranker, ctx.device)
 
-    ranked_lists, grade_maps, missed = [], [], 0
+    ranked_lists, grade_maps, used_qids, missed = [], [], [], 0
     for qid in qids:
         query = qid2query[qid]
         if pool_by_qid is not None:
@@ -275,10 +252,11 @@ def run_graded(args):
             pool = [pool[i] for i in np.argsort(-scores)]
         ranked_lists.append(pool)
         grade_maps.append(grade_by_qid[qid])
+        used_qids.append(qid)
     if missed:
         log.warning("%d запросов без пула в %s — пропущены", missed, args.pool_file)
 
-    m, Q, Qr, coverage = eval_all(ranked_lists, grade_maps, rel_thr=args.rel_threshold)
+    m, Q, Qr, coverage, per_query = gold_table(used_qids, ranked_lists, grade_maps, rel_thr=args.rel_threshold)
     tag = f"с реранкером {args.reranker}" if args.reranker else "только ретривер"
     thr = args.rel_threshold
     print(f"\n=== Gold (LLM 0-3): {tag} ===")
@@ -301,7 +279,8 @@ def run_graded(args):
     json.dump({"reranker": args.reranker, "rel_threshold": thr,
                # doc/pool_source — иначе через месяц не отличить, в каком режиме снята таблица
                "doc": args.doc, "pool_source": args.pool_file or "retriever",
-               "metrics": m, "coverage_top10": coverage, "n_queries": Q, "n_queries_rel": Qr},
+               "metrics": m, "coverage_top10": coverage, "n_queries": Q, "n_queries_rel": Qr,
+               "per_query": per_query},          # для парного теста арок по запросам
               open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     log.info("Сохранено: %s", args.out)
 

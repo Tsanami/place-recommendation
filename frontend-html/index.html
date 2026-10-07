@@ -537,18 +537,21 @@
       const mm = d.judge.metrics || {};
       const m = mm.reranked, base = mm.retriever;
       if (!m) return "";
-      const dlt = (cur, prev) => {               // вклад реранкера относительно ретривера
+      // метрики приходят НЕокруглёнными (src/ranking_metrics) — округляем здесь;
+      // null = метрика не определена (в пуле нет ни одного релевантного места) → «—», а не 0
+      const fmt = (v, digits = 3) => (v == null ? "—" : String(+v.toFixed(digits)));
+      const dlt = (cur, prev, digits = 3) => {   // вклад реранкера относительно ретривера
         if (prev == null || cur == null) return "";
-        const x = +(cur - prev).toFixed(3);
+        const x = +(cur - prev).toFixed(digits);
         if (Math.abs(x) < 1e-9) return ` <span class="text-ink/30">=</span>`;
         const c = x > 0 ? "text-green-600" : "text-red-500";
         return ` <span class="${c}">${x > 0 ? "+" : ""}${x}</span>`;
       };
-      const cell = (label, val, prev, hint) => `
+      const cell = (label, val, prev, hint, digits = 3) => `
         <div class="px-2.5 py-1.5 rounded-xl bg-cream" title="${hint}">
           <div class="text-[10px] uppercase tracking-wide text-ink/45">${label}</div>
-          <div class="font-mono text-[13px] font-semibold">${val}${dlt(
-              typeof val === "number" ? val : null, prev)}</div>
+          <div class="font-mono text-[13px] font-semibold">${fmt(val, digits)}${dlt(
+              typeof val === "number" ? val : null, prev, digits)}</div>
         </div>`;
       const recall = m.recall != null
         ? cell("recall@" + kLabel(m), m.recall, base ? base.recall : null,
@@ -562,7 +565,7 @@
           ${cell("MAP", m.map, base ? base.map : null, "средняя точность по позициям релевантных")}
           ${cell("MRR", m.mrr, base ? base.mrr : null, "1/позиция первого релевантного")}
           ${recall}
-          ${cell("ср. оценка", m.mean_g, base ? base.mean_g : null, "средний балл судьи по выдаче")}
+          ${cell("ср. оценка", m.mean_g, base ? base.mean_g : null, "средний балл судьи по выдаче", 2)}
           <div class="px-2.5 py-1.5 rounded-xl bg-cream" title="идеальных (g=3) и плохих (g≤1) кандидатов в выдаче">
             <div class="text-[10px] uppercase tracking-wide text-ink/45">состав</div>
             <div class="font-mono text-[13px] font-semibold">
