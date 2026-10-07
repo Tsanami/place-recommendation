@@ -99,6 +99,15 @@ def showcase():
     return FileResponse(str(f)) if f.exists() else JSONResponse([])
 
 
+@app.get("/ranking_metrics.js")
+def ranking_metrics_js():
+    """JS-двойник src/ranking_metrics.py — им фронт пересчитывает метрики в офлайн-режиме."""
+    f = _FRONTEND / "ranking_metrics.js"
+    if f.exists():
+        return FileResponse(str(f), media_type="application/javascript")
+    return JSONResponse({"error": "frontend-html/ranking_metrics.js не найден"}, status_code=404)
+
+
 @app.get("/health")
 def health():
     ready = demo.CTX is not None

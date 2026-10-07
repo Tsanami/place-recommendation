@@ -424,6 +424,8 @@
     </aside>
   </div>
 
+  <!-- метрики выдачи по оценкам судьи: JS-двойник src/ranking_metrics.py (офлайн-пересчёт) -->
+  <script src="ranking_metrics.js"></script>
   <script>
     // ═════════════════════ ПАРАМЕТРЫ ═════════════════════
     const COMPACT_CARDS = true;     // ШАГ 5 (эксперимент): плотные карточки. ОТКАТ — поставить false
@@ -515,10 +517,10 @@
       no_query_map: "Нет outputs_results/gold_queries.jsonl на бэкенде — кэш ключуется по qid, сопоставить с запросом нечем",
       error: "Оценки судьи не загрузились — смотри лог бэкенда",
       not_gold: "Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример с первого экрана",
+      stale_fixtures: "Фикстуры собраны до общего модуля метрик (в них нет оценок пула) — пересобери: python scripts/dump_fixtures.py",
     };
-    // ШАГ 6c. Глубина метрик судьи. Новый контракт: всегда @metrics_k (=10).
-    // Старые фикстуры поля не отдают → null, и офлайн-пересчёт идёт «по числу показанных»,
-    // как считал их бэкенд тогда — иначе клиентские числа разойдутся с фикстурными.
+    // ШАГ 6c. Глубина метрик судьи: всегда @metrics_k (=10). Фикстуры без этого поля собраны до
+    // src/ranking_metrics — офлайн их метрики не пересчитывает (см. buildOffline, stale_fixtures).
     function metricsK(d) {
       const j = d.judge || {}, m = (j.metrics || {}).reranked || {};
       return d.metrics_k != null ? d.metrics_k
@@ -1097,9 +1099,10 @@
 
     // ───────────────── ОФЛАЙН-РЕЖИМ (итерации по UI без бэкенда) ─────────────────
     // fixtures.json = готовые ответы /search (scripts/dump_fixtures.py). Фильтры, сортировку
-    // и метрики считаем на клиенте — ПОВТОРЯЯ порядок бэкенда (фильтр → сортировка → метрики),
-    // чтобы UI вёл себя как настоящий. Отличие одно: фильтр работает по сохранённым топ-N,
-    // без бэкфилла из глубины пула (в офлайне пула нет).
+    // и метрики считаем на клиенте — ПОВТОРЯЯ порядок бэкенда (фильтр → сортировка → метрики);
+    // метрики — теми же формулами (ranking_metrics.js = двойник src/ranking_metrics.py) по
+    // judge.pool_grades. Отличие одно: фильтр работает по сохранённым топ-N, без бэкфилла из
+    // глубины пула (в офлайне пула нет) — фикстуры с --topn 100 снимают и его.
     let FIXTURES = null;      // {нормализованный запрос: ответ /search}
     let FIXTURES_META = null; // шапка fixtures.json (§7 контракта)
     let OFFLINE = false;
@@ -1148,46 +1151,22 @@
       return { ok: reasons.length === 0, reasons, unknown };
     }
 
-    // зеркало app_demo._judge_metrics (thr=2); total_rel берём из фикстуры (потолок по пулу).
-    // k — глубина метрик: срезаем выдачу ДО расчёта, иначе после фильтров/сортировки
-    // клиентские числа считались бы по другому количеству карточек, чем у бэкенда.
-    function judgeMetrics(items, totalRel, k) {
-      const top = k ? items.slice(0, k) : items;
-      const gs = top.map((i) => i.judge_g).filter((g) => g != null);
-      if (!gs.length) return null;
-      const n = gs.length, rel = gs.map((g) => g >= 2);
-      const dcg = (v) => v.reduce((a, x, i) => a + x / Math.log2(i + 2), 0);
-      const ndcgBin = dcg(rel.map((r) => (r ? 1 : 0))) / (dcg(Array(n).fill(1)) || 1);
-      const gain = gs.map((g) => (2 ** g - 1) / 7);
-      const ndcgGr = dcg(gain) / (dcg([...gain].sort((a, b) => b - a)) || 1);
-      let hits = 0, ap = 0;
-      rel.forEach((r, i) => { if (r) { hits++; ap += hits / (i + 1); } });
-      const firstRel = rel.indexOf(true);
-      const r3 = (x) => Math.round(x * 1000) / 1000;
-      const m = {
-        prec: r3(rel.filter(Boolean).length / n), ndcg_bin: r3(ndcgBin), ndcg_graded: r3(ndcgGr),
-        map: hits ? r3(ap / hits) : 0, mrr: firstRel < 0 ? 0 : r3(1 / (firstRel + 1)),
-        success1: rel[0] ? 1 : 0, mean_g: Math.round((gs.reduce((a, g) => a + g, 0) / n) * 100) / 100,
-        bad: gs.filter((g) => g <= 1).length, perfect: gs.filter((g) => g === 3).length,
-        judged: n, shown: items.length, k: k || top.length,
-      };
-      if (totalRel) {
-        m.total_rel = totalRel;
-        m.recall = r3(rel.filter(Boolean).length / totalRel);
-      }
-      return m;
-    }
-
     // Собрать ответ «как от бэкенда» из фикстуры + текущих контролов UI
     function buildOffline(base) {
       const f = activeFilters();
       const sortBy = $("sort").value;
       const topN = +$("topn").value;
+      const judgeOn = $("judge").checked;
+      const bj = base.judge;
+      const k = metricsK(base);
+      // как cascade_data: с оценками судьи шортлист расширяется до metrics_k — метрики всегда @k,
+      // даже если показано меньше (top_n = 5); показ потом режется до top_n
+      const limit = judgeOn && k ? Math.max(topN, k) : topN;
       const src = (base.reranked || []).map((x) => Object.assign({}, x));
       let shown = [], hidden = [], stats = null;
 
       if (!f) {
-        shown = src.slice(0, topN);
+        shown = src.slice(0, limit);
       } else {                                  // фильтр идёт по порядку реранка — как на бэкенде:
         let passed = 0, keptUnknown = 0;        // досматриваем ВЕСЬ срез, капа на скрытые нет
         for (const it of src) {
@@ -1195,7 +1174,7 @@
           if (ok) {
             passed++;
             if (unknown.length) { keptUnknown++; it.filter_unknown = unknown; }
-            if (shown.length < topN) shown.push(it);
+            if (shown.length < limit) shown.push(it);
           } else {
             it.filter_reasons = reasons;        // rank остаётся исходным: «где стояло бы без фильтра»
             hidden.push(it);
@@ -1211,18 +1190,23 @@
         shown.sort((a, b) => (a.reviews_count == null) - (b.reviews_count == null)
           || (b.reviews_count || 0) - (a.reviews_count || 0));
       if (f || sortBy !== "relevance") shown.forEach((it, i) => { it.rank = i + 1; });
+      const metricsItems = k ? shown.slice(0, k) : [];
+      shown = shown.slice(0, topN);
 
       const d = Object.assign({}, base, { reranked: shown, sort_by: sortBy, offline: true });
       if (f) { d.filters = f; d.filtered_out = hidden; d.filter_stats = stats; }
-      const bj = base.judge;
-      if ($("judge").checked && bj && bj.matched) {
-        const totalRel = ((bj.metrics || {}).reranked || {}).total_rel;
-        const k = metricsK(base) || shown.length;      // нет metrics_k (старые фикстуры) → как было
-        d.judge = Object.assign({}, bj, {
-          k, metrics: { reranked: judgeMetrics(shown, totalRel, k),
-                        retriever: (bj.metrics || {}).retriever },
-        });
-      } else if (!$("judge").checked) {
+      if (judgeOn && bj && bj.matched) {
+        if (!bj.pool_grades || !k) {            // фикстура до src/ranking_metrics: пересчитать нечем
+          d.judge = { matched: false, reason: "stale_fixtures", source: bj.source };
+        } else {
+          const m = metricsItems.length     // пустая выдача → null, как app_demo._judge_metrics
+            ? RankingMetrics.queryMetrics(metricsItems.map((it) => it.pid), bj.pool_grades, k) : null;
+          if (m) m.shown = shown.length;
+          d.judge = Object.assign({}, bj, {
+            metrics: { reranked: m, retriever: (bj.metrics || {}).retriever },
+          });
+        }
+      } else if (!judgeOn) {
         delete d.judge;
       }
       return d;
