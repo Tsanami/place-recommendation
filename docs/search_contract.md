@@ -8,6 +8,12 @@
 `metrics_k`, `timing_ms.why`, шапка `fixtures.json`. Изменилась СЕМАНТИКА метрик судьи:
 теперь всегда @10 (было «@сколько показано»).
 
+**2026-10 (ветка refactor/ranking-metrics):** формулы метрик судьи — в `src/ranking_metrics.py`
+(их же используют `07_eval_gold.py` и офлайн-фронт через `frontend-html/ranking_metrics.js`).
+Добавлены `judge.pool_grades`, поля метрик `success`, `depth`, `coverage`. Изменилось: числа
+метрик **не округлены** (округляет фронт); если в пуле запроса нет ни одного релевантного места,
+бинарные метрики — **`null`** (раньше 0.0, что выглядело как провал реранкера).
+
 ---
 
 ## 1. Запрос
@@ -125,7 +131,9 @@
   "source": "judge_cache_goldcrit_llama_cot.jsonl",
   "reason": "ok",             // ok | not_gold | no_cache | no_query_map | error
   "k": 10,
-  "metrics": {"retriever": {...}, "reranked": {...}}   // null, если в топе нет ни одной оценки
+  "metrics": {"retriever": {...}, "reranked": {...}},  // null, если выдача пуста
+  "pool_grades": {"8417": 3, "120": 0, ...}   // оценки ВСЕГО пула запроса (pid → 0..3): по ним
+                                               // офлайн-фронт пересчитывает метрики после фильтров
 }
 ```
 
@@ -135,7 +143,9 @@
 как «оценок судьи нет по технической причине», а не «запрос не из gold».
 
 Метрики (одинаковый набор для `retriever` и `reranked`), **всегда @`k` = `metrics_k` = 10**,
-формулы один в один как в `scripts/07_eval_gold.py` на том же judge-кэше:
+формулы — `src/ranking_metrics.py` (те же, что в `scripts/07_eval_gold.py`). Значения не округлены.
+Если в пуле нет релевантных (`total_rel = 0`), все бинарные метрики (`prec`, `recall`, `success`,
+`success1`, `mrr`, `map`, `ndcg_bin`) — `null`: метрика не определена, показывать «—».
 
 | поле | смысл |
 |---|---|
@@ -146,10 +156,10 @@
 | `ndcg_graded` | graded nDCG@10 по оценкам 0-3 — вторичная (судья шумит на 2↔3) |
 | `map` | MAP@10 = AP / min(всего релевантных, 10) |
 | `mrr` | MRR@10 |
-| `success1` | 1, если первый результат релевантен |
+| `success` / `success1` | 1.0, если в топ-10 / на первом месте есть релевантное, иначе 0.0 |
 | `mean_g` | средняя оценка судьи по оценённым из топ-10 |
 | `bad` / `perfect` | сколько в топ-10 с g≤1 / g=3 |
-| `judged` | сколько из топ-10 имеют оценку (покрытие) |
+| `judged` / `depth` / `coverage` | сколько из топ-10 имеют оценку / сколько мест в топ-10 / judged ÷ depth |
 | `shown` | сколько карточек в выдаче (может быть 3 или 30 — метрики всё равно @10) |
 | `total_rel` / `pool_judged` | релевантных всего / размер размеченного пула |
 
@@ -262,17 +272,19 @@
 ```json
 {"matched": true, "source": "judge_cache_goldcrit_llama_cot.jsonl", "reason": "ok", "k": 10,
  "metrics": {
-   "reranked":  {"k": 10, "prec": 0.9, "ndcg_bin": 0.905, "ndcg_graded": 0.879, "map": 0.815,
-                 "mrr": 1.0, "success1": 1, "mean_g": 2.7, "bad": 1, "perfect": 8,
-                 "judged": 10, "shown": 3, "total_rel": 53, "recall": 0.17, "pool_judged": 100},
+   "reranked":  {"k": 10, "prec": 0.9, "ndcg_bin": 0.9048…, "ndcg_graded": 0.8790…, "map": 0.8150…,
+                 "mrr": 1.0, "success": 1.0, "success1": 1.0, "mean_g": 2.7, "bad": 1, "perfect": 8,
+                 "judged": 10, "depth": 10, "coverage": 1.0, "shown": 3, "total_rel": 53,
+                 "recall": 0.1698…, "pool_judged": 100},
    "retriever": {"k": 10, "prec": 1.0, "ndcg_bin": 1.0, "ndcg_graded": 1.0, "map": 1.0,
-                 "mrr": 1.0, "success1": 1, "mean_g": 3.0, "bad": 0, "perfect": 10,
-                 "judged": 10, "shown": 3, "total_rel": 53, "recall": 0.189, "pool_judged": 100}}}
+                 "mrr": 1.0, "success": 1.0, "success1": 1.0, "mean_g": 3.0, "bad": 0, "perfect": 10,
+                 "judged": 10, "depth": 10, "coverage": 1.0, "shown": 3, "total_rel": 53,
+                 "recall": 0.1886…, "pool_judged": 100}},
+ "pool_grades": {"8417": 3, "120": 0, "…": "… ещё 98 пар"}}
 ```
 
 (`shown: 3` — столько карточек попросили в `top_n`; метрики всё равно @10, бэкенд досчитал
-шортлист до 10. Числа сверены с `scripts/07_eval_gold.eval_all` на той же выдаче — совпадают
-до округления.)
+шортлист до 10. «…» — числа в примере обрезаны для читаемости; в ответе они полные.)
 
 ---
 

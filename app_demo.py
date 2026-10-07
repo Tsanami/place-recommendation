@@ -272,60 +272,16 @@ def judge_status():
             "source": _JUDGE_SRC, "n_queries": len(m)}
 
 
-def _judge_metrics(items, thr=2, all_grades=None, k=None, shown=None):
-    """Метрики «в моменте» по выдаче — ФИКСИРОВАННАЯ глубина k=METRICS_K (не «сколько показано»).
-
-    Формулы один в один как в scripts/07_eval_gold.eval_all (тот же judge-кэш → те же числа):
-      • relevant = g≥thr (порог судьи {0,1}|{2,3}); непокрытая пара трактуется как g=0;
-      • prec@k = (релевантных в топ-k)/k — делим на k, а не на «сколько оценено»;
-      • recall@k = (релевантных в топ-k)/R, где R = ВСЕ релевантные размеченного пула;
-      • nDCG_bin@k: IDCG = идеальные min(R,k) единиц; nDCG_graded@k: идеал — лучшие k оценок ПУЛА;
-      • MAP@k = AP/min(R,k); mrr@k — по первому релевантному в топ-k.
-    Плюс справочные: ср. оценка, число плохих/идеальных, покрытие (judged/shown).
-    Без all_grades (пул не размечен) идеал берём по показанным — числа занижены, помечаем pool_judged=None."""
-    import math
-    k = k or METRICS_K
-    top = items[:k]
-    if not top:
+def _judge_metrics(items, pool_grades, shown):
+    """Метрики «в моменте» по выдаче — src.ranking_metrics (те же формулы, что у 07 и у JS-двойника
+    фронта), ФИКСИРОВАННАЯ глубина METRICS_K, а не «сколько показано». items уже обрезаны до METRICS_K.
+    Значения не округлены — округляет фронт; R = 0 → бинарные метрики null («—»)."""
+    from src.ranking_metrics import query_metrics
+    if not items:
         return None
-    grades = [it.get("judge_g") for it in top]
-    judged = [g for g in grades if g is not None]
-    if not judged:
-        return None
-    gains = [(g or 0) for g in grades]              # непокрытая пара = 0 (как в 07)
-    rel = [g >= thr for g in gains]
-
-    def dcg(vals):
-        return sum(v / math.log2(i + 2) for i, v in enumerate(vals))
-
-    pool = dict(all_grades) if all_grades else {}
-    total_rel = sum(1 for g in pool.values() if g >= thr) if pool else sum(rel)
-    ideal_graded = (sorted(pool.values(), reverse=True)[:k] if pool
-                    else sorted(gains, reverse=True))
-    idcg_bin = dcg([1.0] * min(total_rel, k)) if total_rel else 0.0
-    idcg_gr = dcg([(2 ** g - 1) for g in ideal_graded])
-    hits = 0
-    ap = 0.0
-    for i, r in enumerate(rel):
-        if r:
-            hits += 1
-            ap += hits / (i + 1)
-    m = {"k": k,                                    # глубина метрик (= metrics_k в ответе)
-         "prec": round(sum(rel) / k, 3),
-         "ndcg_bin": round(dcg([1.0 if r else 0.0 for r in rel]) / idcg_bin, 3) if idcg_bin else 0.0,
-         "ndcg_graded": round(dcg([(2 ** g - 1) for g in gains]) / idcg_gr, 3) if idcg_gr else 0.0,
-         "map": round(ap / min(total_rel, k), 3) if total_rel else 0.0,
-         "mrr": round(next((1 / (i + 1) for i, r in enumerate(rel) if r), 0.0), 3),
-         "success1": int(bool(rel and rel[0])),
-         "mean_g": round(sum(judged) / len(judged), 2),
-         "bad": sum(1 for g in judged if g <= 1),   # плохие кандидаты в топе — сигнал для дебага
-         "perfect": sum(1 for g in judged if g == 3),   # идеальные попадания
-         "judged": len(judged),                     # сколько из top-k имеют оценку судьи
-         "shown": len(items) if shown is None else shown}   # карточек В ВЫДАЧЕ (метрики всё равно @k)
-    if pool:                                        # потолок: сколько релевантных ВСЕГО в пуле
-        m["total_rel"] = total_rel
-        m["recall"] = round(sum(rel) / total_rel, 3) if total_rel else None
-        m["pool_judged"] = len(pool)
+    m = query_metrics([it["pid"] for it in items], pool_grades, k=METRICS_K)
+    if m is not None:
+        m["shown"] = shown                       # карточек В ВЫДАЧЕ (метрики всё равно @METRICS_K)
     return m
 
 
@@ -1049,10 +1005,11 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                 it["judge_g"] = grades.get(it["pid"])
             judge_block = {"matched": True, "source": _JUDGE_SRC, "reason": "ok", "k": METRICS_K,
                            "metrics": {
-                               "retriever": _judge_metrics(metrics_items_q, all_grades=grades,
-                                                           shown=len(retriever)),
-                               "reranked": _judge_metrics(metrics_items_r, all_grades=grades,
-                                                          shown=len(reranked))}}
+                               "retriever": _judge_metrics(metrics_items_q, grades, shown=len(retriever)),
+                               "reranked": _judge_metrics(metrics_items_r, grades, shown=len(reranked))},
+                           # оценки всего пула: по ним офлайн-фронт пересчитывает метрики после
+                           # фильтров/сортировки теми же формулами (frontend-html/ranking_metrics.js)
+                           "pool_grades": {str(p): g for p, g in grades.items()}}
         else:
             # причина важнее факта: «кэша нет» и «запрос не из gold» лечатся по-разному
             judge_block = {"matched": False, "source": _JUDGE_SRC,

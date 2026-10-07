@@ -14,11 +14,12 @@
                       ↓
     rerank (cross-encoder, query+doc вместе) → топ-10
 
-Использование (после Этапов 1-2, есть rank_for_query, META_BY_PID, evalset):
-    from rerank_stage3 import load_reranker, make_rerank_scorer, evaluate_rerank
+Использование:
+    from rerank_stage3 import load_reranker, make_rerank_scorer, rerank_pool
     tok, model = load_reranker()
     scorer = make_rerank_scorer(tok, model)
-    metrics = evaluate_rerank(evalset, retrieve_fn, doc_fn, scorer, pool_size=100)
+    ranked = rerank_pool(query, pool_pids, lambda pid: ctx.cards.document(pid, "reranker"), scorer)
+Метрики выдачи — src/ranking_metrics.py (scripts/07_eval_gold.py).
 """
 import re
 import logging
@@ -94,54 +95,6 @@ def rerank_pool(query, pool_pids, doc_fn, scorer):
     scores = scorer(query, docs)
     order = np.argsort(-scores)
     return [pool_pids[i] for i in order]
-
-
-# ════════════════════════════════════════════════════════════════
-# Метрики до/после реранкинга
-# ════════════════════════════════════════════════════════════════
-def _dcg(rels):
-    return sum(r / np.log2(i + 2) for i, r in enumerate(rels))
-
-def _metrics(ranked_lists, rel_pids, ks=(1, 5, 10)):
-    M = {f"recall@{k}": 0.0 for k in ks}
-    M["mrr@10"] = 0.0
-    M["ndcg@10"] = 0.0
-    Q = len(rel_pids)
-    for ranked, rel in zip(ranked_lists, rel_pids):
-        rk = ranked.index(rel) if rel in ranked else 10**9
-        for k in ks:
-            if rk < k:
-                M[f"recall@{k}"] += 1
-        if rk < 10:
-            M["mrr@10"] += 1.0 / (rk + 1)
-            M["ndcg@10"] += _dcg([1 if j == rk else 0 for j in range(10)])
-    return {m: round(v / Q, 4) for m, v in M.items()}
-
-
-def evaluate_rerank(evalset, retrieve_fn, doc_fn, scorer,
-                    pool_size=100, ks=(1, 5, 10), verbose=True):
-    """
-    retrieve_fn(query, k)->[pids]  — пул из Этапа 2 (например rank_for_query "all").
-    Считает метрики ДО (порядок ретривера) и ПОСЛЕ (порядок реранкера).
-    """
-    from tqdm.auto import tqdm
-    rel = [e["relevant_pid"] for e in evalset]
-    before, after = [], []
-    for e in tqdm(evalset, desc="Реранкинг"):
-        pool = retrieve_fn(e["query"], pool_size)
-        before.append(pool)
-        after.append(rerank_pool(e["query"], pool, doc_fn, scorer))
-
-    m_before = _metrics(before, rel, ks)
-    m_after  = _metrics(after, rel, ks)
-
-    if verbose:
-        print(f"\n{'метрика':<12}{'до реранка':>14}{'после':>12}{'Δ':>10}")
-        print("─" * 48)
-        for k in m_after:
-            d = m_after[k] - m_before[k]
-            print(f"{k:<12}{m_before[k]:>14.4f}{m_after[k]:>12.4f}{d:>+10.4f}")
-    return {"before": m_before, "after": m_after}
 
 
 # ════════════════════════════════════════════════════════════════
