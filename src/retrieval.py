@@ -20,6 +20,11 @@ def _safety_check(query, blocklist=("наркотик", "оружие", "взр�
 
 def encode_query(ctx, query):
     import faiss, torch
+    # omp_set_num_threads действует только на ВЫЗЫВАЮЩИЙ поток (ICV OpenMP): load_context ставит 1
+    # в главном, а бэкенд ищет в рабочих (threadpool /search, поток /search/stream, Gradio). Там faiss
+    # брал все ядра, и на macOS (две копии libomp: faiss + torch) normalize_L2 и search висли на
+    # барьере OpenMP или падали SIGSEGV. Это запись переменной потока — ставим на каждый запрос.
+    faiss.omp_set_num_threads(1)
     kw = {"max_length": ctx.cfg["max_text_len"]}
     if ctx.cfg.get("truncate_dim"):
         kw["truncate_dim"] = ctx.cfg["truncate_dim"]
