@@ -10,8 +10,10 @@
 Запуск:
     python scripts/05_reindex.py --model ./jina-clip-ft --out-dir vectorized_output_ft
 
-После: правишь configs/pipeline.yaml (artifacts_dir + model_name на дообученные)
-и гоняешь scripts/03_evaluate.py — сравниваешь recall@100 и финал.
+После: правишь configs/pipeline.yaml (artifacts_dir + model_name на дообученные) и гоняешь
+scripts/07_eval_gold.py БЕЗ --pool-file (живой ретривер) — сравниваешь recall@100 и финал.
+Новый ретривер = новый пул: при покрытии <100% метрики занижены — доразметь пул
+(06 --full-pool → судья) и только потом сравнивай.
 """
 import sys, json, argparse, logging
 from pathlib import Path
@@ -79,7 +81,8 @@ def main():
         log.warning("Фото-индекс скопирован от старой модели — text→image мог сместиться, перемерь")
 
     log.info("✅ Новый индекс: %s/faiss_text.index", out)
-    log.info("Дальше: artifacts_dir=%s и model_name=%s в конфиг, затем 03_evaluate.py",
+    log.info("Дальше: artifacts_dir=%s и model_name=%s в конфиг, затем 07_eval_gold.py без --pool-file "
+             "(при покрытии <100%% — доразметить новый пул)",
              args.out_dir, args.model)
 
 
