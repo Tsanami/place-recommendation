@@ -244,6 +244,15 @@
     @keyframes shimmer { 0% { opacity: .55 } 50% { opacity: 1 } 100% { opacity: .55 } }
     .sk { background: #EFE9E1; border-radius: 8px; animation: shimmer 1.4s ease-in-out infinite; }
 
+    /* лоадер поэтапной выдачи: строка-статус #progress над выдачей и блок «почему подходит»,
+       который догружается в уже нарисованную карточку (плейсхолдер → фрагменты с проявлением) */
+    #progress[hidden] { display: none; }
+    #msg:empty { display: none; }          /* пока выдачи нет, статус встаёт на место «N мест…» */
+    @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+    .why-in { animation: fade-in .3s ease; }
+    .why-wait { animation: shimmer 1.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { .sk, .why-in, .why-wait { animation: none; } }
+
     /* dev-сайдбар закреплён кликом по язычку (иначе выезжает только по наведению) */
     #devbar.pinned { transform: translateX(0) !important; }
   </style>
@@ -303,6 +312,14 @@
     <!-- строка статуса + пользовательские фильтры -->
     <div class="flex flex-wrap items-center gap-x-5 gap-y-3 mb-4">
       <div id="msg" class="text-[15px] text-ink/60 min-w-0"></div>
+      <!-- крутилка: этап, который бэкенд выполняет СЕЙЧАС (события /search/stream), потом догрузка
+           «почему подходит»; читалке — только смена этапа, без ротации фраз и секундомера -->
+      <div id="progress" hidden role="status" class="flex items-center gap-2 text-[15px] text-ink/60 min-w-0">
+        <span class="w-4 h-4 shrink-0 rounded-full border-2 border-terra/25 border-t-terra motion-safe:animate-spin" aria-hidden="true"></span>
+        <span id="progressText" aria-hidden="true"></span>
+        <span id="progressSr" class="sr-only"></span>
+        <span id="progressDev" class="dev-info dev-inline font-mono text-[12px] text-ink/40" aria-hidden="true"></span>
+      </div>
       <div id="toolbar" class="flex items-center gap-2 text-[13px] w-full overflow-x-auto hide-sb
                   lg:w-auto lg:ml-auto lg:flex-wrap lg:overflow-visible">
         <!-- select'ы скрыты (sr-only), но живут: на них завязана вся логика фильтров -->
@@ -403,7 +420,7 @@
         <span>оценки судьи</span>
       </label>
 
-      <label class="flex items-center gap-3 cursor-pointer" title="Блок «Почему подходит» на карточках: 0-2 дословных фрагмента из отзывов/аспектов места, подобранных под запрос. Фича в разработке; на CPU/MPS заметно добавляет к времени ответа — здесь её можно выключить.">
+      <label class="flex items-center gap-3 cursor-pointer" title="Блок «Почему подходит» на карточках: 0-2 дословных фрагмента из отзывов/аспектов места, подобранных под запрос. Фича в разработке. Догружается после выдачи по страницам (/why) и выдачу не задерживает; выключение экономит кодирование на CPU/MPS.">
         <span class="tgl"><input id="whyOn" type="checkbox" checked /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
         <span>«почему подходит» <span class="text-xs text-ink/45">beta</span></span>
       </label>
@@ -413,6 +430,11 @@
         <span>офлайн (демо-данные)</span>
       </label>
       <div id="offlineInfo" class="text-xs text-ink/45 -mt-2"></div>
+
+      <label class="flex items-center gap-3 cursor-pointer" title="Офлайн: проиграть этапы поиска по timing_ms фикстуры и догрузить «почему подходит» по страницам с задержкой — чтобы видеть и настраивать лоадер без бэкенда.">
+        <span class="tgl"><input id="simDelay" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>имитировать задержки <span class="text-xs text-ink/45">офлайн</span></span>
+      </label>
 
       <div class="pt-3 border-t border-ink/10">
         <div class="text-xs font-semibold text-ink/45 mb-1">Backend URL</div>
@@ -437,6 +459,20 @@
     const MAP_CLUSTER_RADIUS = 46;  // px склейки пинов в кластер
     const MAP_DEFAULT_ON = true;    // карта включена по умолчанию (перекрывается localStorage)
     const MAP_ANIM_MS = 420;        // длительность CSS-перехода дорожки грида (см. #layout)
+    // Крутилка поэтапной выдачи. Подпись = то, что бэкенд делает СЕЙЧАС: этап приходит событием
+    // stage из /search/stream. Несколько фраз = долгий этап, они сменяют друг друга по кругу.
+    const STAGE_TEXT = {
+      model_load: ["Загружаем модель — первый запрос к ней дольше обычного…"],
+      retrieval:  ["Ищем места…"],
+      rerank:     ["Сравниваем {n} с запросом…", "Читаем описания и отзывы…", "Выбираем лучшие…"],
+      why:        ["Анализируем отзывы…"],
+    };
+    const STAGE_MIN_MS = 400;       // подпись этапа держится не меньше (короткий не мелькает); выдача НЕ ждёт
+    const STAGE_ROTATE_MS = 2500;   // смена фразы внутри долгого этапа (реранк пула 100 на MPS ~40 с)
+    const WHY_PREFETCH_PAGES = 1;   // «почему подходит» на столько страниц вперёд — листание без ожидания
+    const WHY_TIMEOUT_MS = 60000;   // /why дольше — блоки страницы не рисуем (плейсхолдер не висит вечно)
+    const SIM_STAGE_MAX_MS = 2000;  // офлайн-имитация: этап длится по timing_ms фикстуры, но не дольше
+    const SIM_WHY_MS = 900;         // офлайн-имитация: «ответ /why» на страницу
     // Тайлы CARTO Voyager. Условия CARTO basemaps: атрибуция «© OpenStreetMap contributors © CARTO»
     // ОБЯЗАТЕЛЬНА; бесплатный тариф — только некоммерческое использование и умеренный трафик,
     // коммерция/высокая нагрузка — платный план. ВАЖНО: без API-ключа CARTO отдаёт тайлы с водяным
@@ -603,6 +639,7 @@
       url = (url || "").trim().replace(/\/+$/, "");
       lsSet(LS.api, url);
       $("api").value = url;
+      STREAM_OK = true;              // другой бэкенд — снова пробуем поток (см. search)
     }
 
     // Статус оценок судьи рядом со статусом бэкенда — видно ДО поиска, есть ли режим вообще.
@@ -875,12 +912,7 @@
       const img = photo
         ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
 
-      const why = whyFragments(item);
-      const whyRow = why.length
-        ? `<div class="why card-why px-3 py-2 mt-3">
-             <span class="why-label text-[11px] font-semibold text-terra uppercase tracking-wide">Почему подходит</span>
-             <div class="text-[13px] text-ink/75 mt-0.5 clamp-2">${esc(why.join(" · "))}</div>
-           </div>` : "";
+      const whyRow = whyBlock(item);
       const sum = cardSummary(item);
       const sumRow = !sum.text ? ""
         : sum.kind === "review"
@@ -934,6 +966,225 @@
           </div>
         </div>`;
       return Array(n).fill(one).join("");
+    }
+
+    // ───────────────── ЛОАДЕР И ПОЭТАПНАЯ ВЫДАЧА ─────────────────
+    // Поиск идёт потоком /search/stream: бэкенд шлёт событие stage в НАЧАЛЕ каждого этапа
+    // (model_load → retrieval → rerank), затем result — ровно то, что вернул бы /search.
+    // «Почему подходит» (на MPS самый медленный: jina по фрагментам) в поток не входит:
+    // карточки рисуются сразу, а блоки догружаются запросами /why по странице (pumpWhy).
+    let SEARCH_TOKEN = 0;      // номер текущего поиска: события и ответы прошлых поисков выбрасываем
+    let SEARCH_CTRL = null;    // AbortController потока текущего поиска
+    let STREAM_OK = true;      // старый бэкенд ответил 404 на поток → до переподключения сразу /search
+    const WHY = { lazy: false, query: "", busy: false, ctrl: null, sim: null, ms: 0, n: 0, err: 0 };
+    const LOADER = { stage: null, info: {}, t0: 0, shownAt: 0, phrase: 0, rotate: null, tick: null, pending: null };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const pageItems = (p) => (LAST ? LAST.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : []);
+
+    function stageLabel(stage, info, i) {
+      const phrases = STAGE_TEXT[stage] || STAGE_TEXT.retrieval;
+      const n = info && info.n;
+      return phrases[i % phrases.length].replace("{n}", n ? `${n} ${plural(n, "место", "места", "мест")}` : "места");
+    }
+    function loaderPaint() {
+      $("progressText").textContent = stageLabel(LOADER.stage, LOADER.info, LOADER.phrase);
+      $("progressSr").textContent = stageLabel(LOADER.stage, LOADER.info, 0);   // читалке — без ротации
+    }
+    function loaderTick() {           // dev: этап и сколько он уже идёт
+      if (LOADER.tick) return;
+      LOADER.tick = setInterval(() => {
+        const L = LOADER;
+        if (L.stage) $("progressDev").textContent = `${L.stage}${L.info.reranker ? " " + L.info.reranker : ""}`
+          + ` · ${((performance.now() - L.t0) / 1000).toFixed(1)} с`;
+      }, 100);
+    }
+    function loaderStart() {
+      loaderStop();
+      Object.assign(LOADER, { stage: "retrieval", info: {}, phrase: 0, shownAt: 0, t0: performance.now() });
+      loaderPaint(); loaderTick();
+      $("progress").hidden = false;
+    }
+    // Этап сменился. Подпись держится не меньше STAGE_MIN_MS (короткий этап не мелькает), долгий этап
+    // листает свои фразы по кругу. Выдачу это НЕ задерживает — откладывается только подпись.
+    function loaderStage(stage, info) {
+      const L = LOADER;
+      clearTimeout(L.pending);
+      const wait = L.shownAt ? Math.max(0, STAGE_MIN_MS - (performance.now() - L.shownAt)) : 0;
+      L.pending = setTimeout(() => {
+        clearInterval(L.rotate);
+        Object.assign(L, { stage, info: info || {}, phrase: 0, shownAt: performance.now(), rotate: null });
+        L.t0 = L.shownAt;
+        if (STAGE_TEXT[stage] && STAGE_TEXT[stage].length > 1)
+          L.rotate = setInterval(() => { L.phrase++; loaderPaint(); }, STAGE_ROTATE_MS);
+        loaderPaint(); loaderTick();
+        $("progress").hidden = false;
+      }, wait);
+    }
+    function loaderStop() {
+      const L = LOADER;
+      clearTimeout(L.pending); clearInterval(L.rotate); clearInterval(L.tick);
+      Object.assign(L, { stage: null, pending: null, rotate: null, tick: null, shownAt: 0 });
+      $("progress").hidden = true;
+    }
+
+    // Кадры SSE из fetch-потока (EventSource не умеет POST). Комментарии («: ping») пропускаем:
+    // это «я жив» на время долгого этапа, чтобы туннель не оборвал запрос; события его не ждут.
+    async function readSSE(resp, onEvent) {
+      const take = (frame) => {
+        let event = "message", data = "";
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).replace(/^ /, "");
+        }
+        if (data) onEvent(event, JSON.parse(data));
+      };
+      if (!resp.body || !resp.body.getReader) {        // браузер без ReadableStream: всё разом в конце
+        (await resp.text()).replace(/\r/g, "").split("\n\n").forEach(take);
+        return;
+      }
+      const reader = resp.body.getReader(), dec = new TextDecoder();
+      let buf = "", i;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true }).replace(/\r/g, "");
+        while ((i = buf.indexOf("\n\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 2); }
+      }
+      if (buf.trim()) take(buf);
+    }
+
+    // Поиск потоком: этапы → onStage, итог — объект как от /search.
+    // null = бэкенд старый (нет /search/stream) — вызывающий откатывается на /search.
+    async function streamSearch(api, body, signal, onStage) {
+      const r = await fetch(api + "/search/stream", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
+      });
+      if (r.status === 404 || r.status === 405) return null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      let result = null;
+      await readSSE(r, (event, data) => {
+        if (event === "stage") onStage(data);
+        else if (event === "result") result = data;
+      });
+      if (!result) throw new Error("соединение оборвалось до выдачи");
+      return result;
+    }
+
+    // Новый поиск или уход на главную: прошлый поток и /why больше не нужны. Бэкенд начатое
+    // досчитает (прервать реранк нельзя), но его события и ответы мы уже не примем.
+    function abortSearch() {
+      SEARCH_TOKEN++;
+      if (SEARCH_CTRL) SEARCH_CTRL.abort();
+      SEARCH_CTRL = null;
+      if (WHY.ctrl) WHY.ctrl.abort();
+      Object.assign(WHY, { lazy: false, query: "", busy: false, ctrl: null, sim: null, ms: 0, n: 0, err: 0 });
+      $("go").disabled = false;      // кнопку держит только текущий поиск
+    }
+
+    // ── «Почему подходит» по частям ──
+    // Карточки выдачи приходят без why и помечаются _whyPending: card() рисует плейсхолдер,
+    // pumpWhy() догружает текущую страницу (затем WHY_PREFETCH_PAGES вперёд) запросами /why
+    // ПО ОДНОМУ (на бэкенде тоже замок: параллельная jina на MPS = OOM) и подменяет плейсхолдеры
+    // у видимых карточек, не перерисовывая страницу — фото не мигают.
+    function markWhyPending(items) {
+      for (const it of items || []) if (!Array.isArray(it.why)) it._whyPending = true;
+    }
+
+    // Блок «почему подходит» карточки: в пути → плейсхолдер со статусом (его заменит applyWhy),
+    // есть фрагменты → блок (fresh — только что догружен, проявляется), нет → ничего (why: [] — норма).
+    // Статус догрузки живёт В БЛОКЕ, а не в строке над выдачей: там он переносил фильтры на вторую
+    // строку, и по окончании догрузки вся выдача прыгала вверх.
+    function whyBlock(item, fresh) {
+      if (!$("whyOn").checked) return "";
+      const label = `<span class="why-label text-[11px] font-semibold text-terra uppercase tracking-wide">Почему подходит</span>`;
+      if (item._whyPending)
+        return `<div class="why card-why why-pending px-3 py-2 mt-3" data-why-pid="${item.pid}" aria-busy="true">
+             ${label}<div class="why-wait text-[13px] text-ink/40 mt-0.5">${esc(STAGE_TEXT.why[0])}</div>
+           </div>`;
+      const why = whyFragments(item);
+      return why.length
+        ? `<div class="why card-why px-3 py-2 mt-3${fresh ? " why-in" : ""}">
+             ${label}<div class="text-[13px] text-ink/75 mt-0.5 clamp-2">${esc(why.join(" · "))}</div>
+           </div>` : "";
+    }
+
+    async function pumpWhy() {
+      if (!WHY.lazy || WHY.busy || !LAST || !$("whyOn").checked) return;
+      let pids = null;
+      const last = Math.min(PAGE + WHY_PREFETCH_PAGES, Math.ceil(LAST.length / PAGE_SIZE));
+      for (let p = PAGE; p <= last && !pids; p++) {
+        const need = pageItems(p).filter((it) => it._whyPending).map((it) => it.pid);
+        if (need.length) pids = need;
+      }
+      if (!pids) return;
+      const token = SEARCH_TOKEN;
+      const ctrl = WHY.ctrl = new AbortController();
+      WHY.busy = true;
+      const timer = setTimeout(() => ctrl.abort(), WHY_TIMEOUT_MS);
+      let res = null;
+      try {
+        res = WHY.sim ? await simWhy(pids, ctrl.signal) : await apiWhy(pids, ctrl.signal);
+      } catch (e) { res = null; }             // сеть/таймаут → блоки страницы пустые, но не вечный шиммер
+      clearTimeout(timer);
+      if (token !== SEARCH_TOKEN) return;      // поиск сменился: его состояние уже сброшено
+      WHY.busy = false; WHY.ctrl = null;
+      applyWhy(pids, res);
+      pumpWhy();                               // пока ждали, могли перелистнуть — догрузить ту страницу
+    }
+
+    async function apiWhy(pids, signal) {
+      const r = await fetch(apiBase() + "/why", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: WHY.query, pids }), signal,
+      });
+      return r.json();
+    }
+
+    // Офлайн-имитация /why: фрагменты из самой фикстуры, с задержкой — тот же путь, что с бэкендом
+    function simWhy(pids, signal) {
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => resolve({
+          items: pids.map((pid) => Object.assign({ pid }, WHY.sim.get(pid) || { why: [], why_meta: [] })),
+          timing_ms: { why: SIM_WHY_MS },
+        }), SIM_WHY_MS);
+        signal.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")); });
+      });
+    }
+
+    function applyWhy(pids, res) {
+      const got = new Map(((res && res.items) || []).map((it) => [it.pid, it]));
+      if (!res || res.error) WHY.err++;
+      else { WHY.ms += (res.timing_ms || {}).why || 0; WHY.n++; }
+      const byPid = new Map(LAST.map((it) => [it.pid, it]));
+      for (const pid of pids) {
+        const it = byPid.get(pid), w = got.get(pid);
+        if (!it) continue;
+        it.why = (w && w.why) || [];             // нет ответа → пусто: блок просто не рисуется
+        it.why_meta = (w && w.why_meta) || [];
+        delete it._whyPending;
+        const ph = $("results").querySelector(`.why-pending[data-why-pid="${pid}"]`);
+        if (ph) ph.outerHTML = whyBlock(it, true);
+      }
+      const el = $("whyMs");
+      if (el) el.textContent = ` · why ${WHY.ms} мс (${WHY.n} запр.)` + (WHY.err ? ` · ошибок why: ${WHY.err}` : "");
+    }
+
+    // Отрисовка ответа /search (из потока или напрямую). lazy — «почему подходит» догружаем по страницам:
+    // крутилка над выдачей гаснет, статус догрузки показывают сами блоки в карточках.
+    function showResult(d, lazy, extraDev) {
+      loaderStop();
+      JUDGED = !!(d.judge && d.judge.matched);
+      setStatus(d, (extraDev || "") + `<span id="whyMs"></span>`);
+      LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;   // новый запрос — обе страницы с начала
+      WHY.lazy = lazy; WHY.query = d.query;
+      if (lazy && $("whyOn").checked) markWhyPending(LAST);
+      renderResults(); renderFiltered();         // renderResults → pumpWhy: догрузка блоков текущей страницы
+    }
+
+    function clearPins() {                       // пины прошлой выдачи не висят над скелетонами новой
+      if (MAP_LAYER) MAP_LAYER.clearLayers();
+      MARKERS = {}; MAP_PTS = [];
+      updateOutlierBadge(0);
     }
 
     // ───────────────── ШАГ 3. КАРТА (Leaflet + CARTO Voyager) ─────────────────
@@ -1080,6 +1331,7 @@
       $("results").innerHTML = page.map(card).join("");
       $("pager").innerHTML = pager(LAST.length, PAGE, PAGE_SIZE);
       syncMap(page);
+      pumpWhy();                       // «почему подходит» этой страницы ещё в пути — догрузить
     }
 
     // «Скрыто фильтром» — своя пагинация и своё состояние (PAGE_F). Раскрытое состояние <details>
@@ -1241,9 +1493,12 @@
       $("metrics").firstElementChild.innerHTML = judgeLine(d);
     }
 
-    function searchOffline(query) {
+    // «Имитировать задержки»: этапы проигрываются по timing_ms фикстуры через ту же крутилку,
+    // а «почему подходит» прячется и отдаётся страницами через тот же pumpWhy, что с бэкендом.
+    async function searchOffline(query, token) {
       const base = FIXTURES && FIXTURES[normQ(query)];
       if (!base) {
+        loaderStop();
         $("msg").innerHTML = `<span class="text-amber-700">Офлайн-режим: для «${esc(query)}» нет готовых данных.</span>`
           + ` <span class="text-ink/50">Выбери пример с первого экрана или подключи бэкенд.</span>`;
         $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
@@ -1251,48 +1506,90 @@
         LAST = null; LAST_D = null;
         return;
       }
+      const sim = $("simDelay").checked;
+      if (sim) {
+        const t = base.timing_ms || {};
+        const info = { model_load: { reranker: base.reranker }, retrieval: {}, rerank: { n: base.pool_size } };
+        for (const [stage, ms] of [["model_load", t.model_load], ["retrieval", t.retrieval], ["rerank", t.rerank]]) {
+          if (!ms) continue;
+          loaderStage(stage, info[stage]);       // те же поля, что шлёт поток (§10 контракта)
+          await sleep(Math.min(ms, SIM_STAGE_MAX_MS));
+          if (token !== SEARCH_TOKEN) return;   // пока «ждали», начался другой поиск
+        }
+      }
       const d = buildOffline(base);
-      JUDGED = !!(d.judge && d.judge.matched);
-      setStatus(d, "");
-      LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;
-      renderResults(); renderFiltered();
+      if (sim) {
+        WHY.sim = new Map();
+        for (const it of d.reranked) {          // buildOffline отдаёт копии — фикстура не портится
+          WHY.sim.set(it.pid, { why: it.why || [], why_meta: it.why_meta || [] });
+          delete it.why; delete it.why_meta;
+        }
+      }
+      showResult(d, sim, "");
+    }
+
+    // Строка таймингов для dev-панели (только живой бэкенд: в фикстурах время чужого прогона)
+    function timingLine(d) {
+      const t = d.timing_ms || {};
+      if (t.total == null) return "";
+      const load = t.model_load ? ` · <span class="text-amber-600">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
+      const whyMs = t.why ? ` + why ${t.why}` : "";
+      return ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank}${whyMs})${load}`;
     }
 
     async function search() {
       const api = apiBase();
       const query = $("q").value.trim();
       if (!query) { $("msg").textContent = "Введите запрос."; return; }
+      abortSearch();                                   // прошлый поток и /why больше не нужны
+      const token = SEARCH_TOKEN;
       document.body.classList.add("searched");        // док уезжает в sticky-хедер
-      $("results").innerHTML = skeletons();            // скелетоны вместо спиннера
+      LAST = null; LAST_D = null; JUDGED = false;       // старая выдача не листается под скелетонами
+      $("results").innerHTML = skeletons();            // скелетоны + крутилка с текущим этапом
       $("pager").innerHTML = ""; $("filtered").innerHTML = "";
-      if (OFFLINE || $("offline").checked || api === null) { searchOffline(query); return; }
+      $("msg").innerHTML = "";
+      $("metrics").firstElementChild.innerHTML = "";
+      $("msgDev").firstElementChild.innerHTML = "";
+      clearPins();
+      loaderStart();
+      if (OFFLINE || $("offline").checked || api === null) { await searchOffline(query, token); return; }
       $("go").disabled = true;
+      const ctrl = SEARCH_CTRL = new AbortController();
+      const body = {
+        query, reranker: $("rr").value,
+        pool_size: +$("pool").value, top_n: +$("topn").value,
+        sort_by: $("sort").value, judge: $("judge").checked,
+        filters: activeFilters(),
+      };
       try {
-        const r = await fetch(api + "/search", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query, reranker: $("rr").value,
-            pool_size: +$("pool").value, top_n: +$("topn").value,
-            sort_by: $("sort").value, judge: $("judge").checked,
-            why: $("whyOn").checked,
-            filters: activeFilters(),
-          }),
+        // «почему подходит» в поток не просим — догрузим по страницам через /why
+        let lazy = true;
+        let d = !STREAM_OK ? null : await streamSearch(api, Object.assign({}, body, { why: false }), ctrl.signal, (s) => {
+          if (token === SEARCH_TOKEN) loaderStage(s.stage, s);
         });
-        const d = await r.json();
-        if (d.error) { $("msg").textContent = "Ошибка: " + d.error; $("results").innerHTML = ""; $("go").disabled = false; return; }
-        const t = d.timing_ms || {};
-        const load = t.model_load ? ` · <span class="text-amber-600">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
-        const whyMs = t.why ? ` + why ${t.why}` : "";
-        JUDGED = !!(d.judge && d.judge.matched);
-        setStatus(d, (t.total != null
-          ? ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank}${whyMs})${load}` : ""));
-        LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;   // новый запрос — обе страницы с начала
-        renderResults(); renderFiltered();
+        if (d === null) {                              // старый бэкенд без потока — как раньше, одним ответом
+          STREAM_OK = false;
+          lazy = false;
+          const r = await fetch(api + "/search", {
+            method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+            body: JSON.stringify(Object.assign({}, body, { why: $("whyOn").checked })),
+          });
+          d = await r.json();
+        }
+        if (token !== SEARCH_TOKEN) return;            // пока ждали, начался другой поиск
+        if (d.error) {
+          loaderStop();
+          $("msg").textContent = "Ошибка: " + d.error; $("results").innerHTML = "";
+          return;
+        }
+        showResult(d, lazy, timingLine(d));
       } catch (e) {
+        if (token !== SEARCH_TOKEN) return;            // оборвали сами: новый поиск или «на главную»
+        loaderStop();
         $("results").innerHTML = "";
         $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
       } finally {
-        $("go").disabled = false;
+        if (token === SEARCH_TOKEN) $("go").disabled = false;
       }
     }
 
@@ -1460,6 +1757,7 @@
         document.body.classList.remove("searched");
         document.body.classList.remove("map-open");
         closePill();
+        abortSearch(); loaderStop();             // идущий поиск и догрузка «почему подходит» не нужны
         q.value = "";
         LAST = null; LAST_D = null; PAGE = 1; PAGE_F = 1; JUDGED = false;
         $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
@@ -1601,8 +1899,21 @@
       applyRerankerSource();
       if (!OFFLINE) loadRerankers();          // вернулись к бэкенду — список арок оттуда
     });
-    for (const id of ["sort", "judge", "whyOn", "fcat", "frating", "fdist", "offline"])
+    for (const id of ["sort", "judge", "fcat", "frating", "fdist", "offline"])
       $(id).addEventListener("change", () => { if ($("q").value.trim()) search(); });
+    // «почему подходит» не перезапускает поиск: блоки догружаются по страницам (/why) поверх выдачи
+    $("whyOn").addEventListener("change", () => {
+      if (!LAST) return;
+      if (WHY.lazy) {                          // вкл → дозагрузить недостающие, выкл → спрятать блоки
+        if ($("whyOn").checked) markWhyPending(LAST);
+        renderResults();
+      } else if (LAST_D && LAST_D.offline) renderResults();   // офлайн без имитации: why уже в фикстуре
+      else if ($("q").value.trim()) search();  // старый бэкенд: why приходит только с выдачей
+    });
+    // имитация задержек есть только офлайн — там и перезапускаем выдачу
+    $("simDelay").addEventListener("change", () => {
+      if ((OFFLINE || $("offline").checked) && $("q").value.trim()) search();
+    });
     // ручной выбор пользователя важнее автовключения по /health
     $("judge").addEventListener("change", () => { $("judge").dataset.touched = "1"; });
     $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); await loadCategories(); });
