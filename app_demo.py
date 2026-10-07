@@ -111,6 +111,7 @@ WHY_ASPECT_MAX = 2            # аспектов в кандидаты (их м�
 WHY_FEATURE_MAX = 2           # фич в кандидаты; остальные слоты — предложениям отзывов (там сигнал)
 WHY_ASPECT_MIN_POS = 5        # аспект «положительный», если ≥5 плюсов ...
 WHY_ASPECT_POS_RATIO = 3.0    # ... и плюсов ≥3× больше минусов (иначе аспект спорный — не показываем)
+WHY_MAX_PIDS = 30             # мест в одном запросе /why: фронт шлёт страницу (10), больше — обрезаем
 
 # ── Саммари карточки (Шаг 2) ──
 SUMMARY_MAX_CHARS = 300       # сколько символов саммари отдаём фронту (режем по границе предложения/слова)
@@ -308,6 +309,9 @@ _FEAT_SKIP_RE = re.compile(r"^(кухня|способ оплаты|цены|а�
 _WHY_FRAGS = {}          # pid -> [{text, source, ...}] — статичные кандидаты места (разбор text_block)
 _WHY_EMB = {}            # текст фрагмента -> np.ndarray(1024) нормированный (FIFO, WHY_EMB_CACHE_MAX)
 _LEMMA_CACHE = {}        # текст -> frozenset лемм (ctx.tokenize дорогой на длинных строках)
+_ENC_LOCK = threading.Lock()   # jina — один проход за раз: ретрив идёт в потоке /search/stream, а
+                               # «почему подходит» — отдельными /why из threadpool; параллельные forward'ы
+                               # на MPS копят LoRA-тензоры до OOM / exit 133. Заодно бережёт кэш _WHY_EMB
 
 
 def _lemmas(text):
@@ -533,6 +537,35 @@ def _attach_why(query, items, q_vec=None):
         it["why_meta"] = meta
 
 
+def _attach_why_safe(query, items):
+    """_attach_why под _ENC_LOCK и без падения поиска: сбой кодировщика (на MPS ловили OOM) →
+    why=[] у всех карточек. Возвращает затраченные миллисекунды (timing_ms.why)."""
+    import time
+    t = time.perf_counter()
+    with _ENC_LOCK:
+        try:
+            _attach_why(query, items)
+        except Exception as e:
+            log.warning("why отключён для этого запроса: %s: %s", type(e).__name__, e)
+            for it in items:
+                it["why"], it["why_meta"] = [], []
+    return round((time.perf_counter() - t) * 1000)
+
+
+def why_data(query, pids):
+    """«Почему подходит» отдельной порцией (POST /why): фронт рисует выдачу без why и догружает
+    блоки по странице. Отбор зависит только от запроса и места (не от арки и не от соседей
+    по выдаче), поэтому фрагменты те же, что дал бы cascade_data(why=True).
+    → {query, items:[{pid, why, why_meta}] в порядке pids без дублей, timing_ms:{why}}."""
+    boot()
+    query = (query or "").strip()
+    if not query:
+        return {"error": "empty_query"}
+    items = [{"pid": p} for p in dict.fromkeys(int(p) for p in pids)][:WHY_MAX_PIDS]
+    ms = _attach_why_safe(query, items)
+    return {"query": query, "items": items, "timing_ms": {"why": ms}}
+
+
 # ─────────────── саммари карточки: neurosummary или чистый отзыв ───────────────
 # Эмодзи по юникод-диапазонам. НЕ трогаем ₽ (U+20BD), № (U+2116), «» (U+00AB/BB), — (U+2014),
 # … (U+2026) — они лежат в соседних блоках, поэтому диапазоны выбраны точечно.
@@ -714,6 +747,9 @@ def top_categories(n=40):
 
 def get_reranker(hf_id):
     """Кэшированная загрузка реранкера по HF-id[@revision] (потокобезопасно)."""
+    hit = _RERANKERS.get(hf_id)
+    if hit is not None:      # загруженная арка не ждёт замок, пока фон-догрев грузит ДРУГУЮ
+        return hit           # (на старте Colab это минуты): в кэш кладём только готовую модель
     with _RR_LOCK:
         if hf_id not in _RERANKERS:
             from rerank_stage3 import load_reranker, make_rerank_scorer
@@ -847,7 +883,7 @@ CSS = """
 
 
 def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False,
-                 sort_by="relevance", judge=False, filters=None, why=True):
+                 sort_by="relevance", judge=False, filters=None, why=True, on_stage=None):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
@@ -865,7 +901,10 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
       нет данных по полю → НЕ скрываем, помечаем filter_unknown («молчит ≠ опровергнуто»).
     why=True: приклеить к КАЖДОЙ карточке выдачи 0-2 дословных фрагмента из данных места,
       объясняющих связь с ЗАПРОСОМ (поле why, см. _attach_why). Считается по ФИНАЛЬНОЙ выдаче
-      (после фильтра и сортировки) — только по ней, retriever/filtered_out не трогаем."""
+      (после фильтра и сортировки) — только по ней, retriever/filtered_out не трогаем.
+    on_stage(name, info): колбэк НАЧАЛА этапа — для поэтапной выдачи (/search/stream, лоадер фронта).
+      name: model_load (только если арка ещё не загружена; info={reranker}) | retrieval |
+      rerank (info={n} — размер пула) | why (info={n}, только при why=True). На результат не влияет."""
     import time
     boot()
     from src import retrieval as R
@@ -876,29 +915,40 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     if reranker_label not in RERANKERS_UI:
         return {"error": f"unknown_reranker: {reranker_label}"}
 
+    def stage(name, **info):
+        if on_stage is not None:
+            on_stage(name, info)
+
     # прогрев реранкера ВНЕ таймингов каскада: первый раз это скачивание ~2ГБ с HF (десятки секунд).
     # Иначе загрузка попадала в «rerank» и давала спайки до 50с.
+    hf_id = RERANKERS_UI[reranker_label]
+    if hf_id not in _RERANKERS:
+        stage("model_load", reranker=reranker_label)
     tL = time.perf_counter()
-    _, _, scorer = get_reranker(RERANKERS_UI[reranker_label])
+    _, _, scorer = get_reranker(hf_id)
     load_ms = round((time.perf_counter() - tL) * 1000)
 
     # ── ретрив (замеряем латентность) ── прод-верно: [:pool_size] (rank_for_query(all) даёт ~3×k)
+    stage("retrieval")
     t0 = time.perf_counter()
-    pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
+    with _ENC_LOCK:                        # jina кодирует запрос — один проход за раз (см. _ENC_LOCK)
+        pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
     if not pool:
         return {"error": "empty_pool"}
     retr_rank = {pid: i for i, pid in enumerate(pool)}
     sem = bm = ph = frozenset()
     if with_sources:                       # 3 доп. поиска (для тегов источников) — вариант B их не показывает
-        sem = set(R.semantic_search(CTX, query, pool_size))
-        bm  = set(R.fulltext_search(CTX, query, pool_size))
-        ph  = set(R.photo_search(CTX, query, pool_size))
+        with _ENC_LOCK:
+            sem = set(R.semantic_search(CTX, query, pool_size))
+            bm  = set(R.fulltext_search(CTX, query, pool_size))
+            ph  = set(R.photo_search(CTX, query, pool_size))
     t1 = time.perf_counter()
 
     def srcs(pid):
         return [s for s, grp in (("sem", sem), ("bm25", bm), ("photo", ph)) if pid in grp]
 
     # ── реранк (замеряем латентность; модель уже прогрета выше) ──
+    stage("rerank", n=len(pool))
     scores = scorer(query, [CTX.cards.document(pid, "reranker") for pid in pool])
     order = list(np.argsort(-scores))
     t2 = time.perf_counter()
@@ -985,14 +1035,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     # ── «почему подходит»: фрагменты под запрос (только по финальной выдаче)
     why_ms = 0
     if why:
-        t3 = time.perf_counter()
-        try:
-            _attach_why(query, reranked)
-        except Exception as e:                    # кодировщик не должен ронять поиск (на MPS ловили OOM)
-            log.warning("why отключён для этого запроса: %s: %s", type(e).__name__, e)
-            for it in reranked:
-                it["why"], it["why_meta"] = [], []
-        why_ms = round((time.perf_counter() - t3) * 1000)
+        stage("why", n=len(reranked))
+        why_ms = _attach_why_safe(query, reranked)   # кодировщик не роняет поиск (на MPS ловили OOM)
 
     # ── оценки судьи (метрика в моменте): только для дословных gold-запросов
     judge_block = None
