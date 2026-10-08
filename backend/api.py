@@ -8,7 +8,7 @@ backend/api.py — FastAPI-бэкенд каскада retrieve→rerank (под
 Эндпоинты:
   GET  /health     — жив ли бэкенд, device, число мест, какие реранкеры прогреты
   GET  /rerankers  — список арок для дропдауна фронта
-  POST /search     — {query, reranker?, pool_size?, top_n?, sort_by?, judge?, filters?, why?}
+  POST /search     — {query, reranker?, pool_size?, top_n?, sort_by?, judge?, filters?, why?, geo?}
                      → {retriever:[...], reranked:[...], metrics_k, timing_ms, judge?}
                      Полный формат ответа и все поля карточки — docs/search_contract.md
   POST /search/stream — то же тело, ответ по этапам (SSE): event stage в начале каждого этапа,
@@ -90,6 +90,8 @@ class SearchReq(BaseModel):
                                                 #   user_lat, user_lng}; валидируется в _norm_filters
     why: bool = True                            # «почему подходит»: 0-2 фрагмента из данных места под
                                                 #   запрос. Выключать, если нужна минимальная латентность
+    geo: bool = True                            # разбор «что + где» («шаурма у покровки»): поиск «что»
+                                                #   в районе места. false — плашка ✕ на фронте
 
 
 class WhyReq(BaseModel):
@@ -133,6 +135,8 @@ def health():
             # доступны ли оценки судьи и ПОЧЕМУ нет: judge-кэш и gold_queries.jsonl не едут
             # с репо (gitignored) — без этого поля пропажа файла молча выглядит как «не gold»
             "judge": demo.judge_status(),
+            # разбор «что + где»: справочник мест загружен? (нет файла → гео молча выключено бы)
+            "geo": demo.geo_status(),
             # контракт выдачи: на какой глубине считаются метрики судьи и как настроен блок «почему»
             # (фронту нужно, чтобы подписывать панель «prec@10», а не «prec@сколько показано»)
             "metrics_k": demo.METRICS_K,
@@ -169,7 +173,7 @@ def _cascade(req, on_stage=None):
     label = req.reranker or list(demo.RERANKERS_UI)[0]
     return _guarded(demo.cascade_data, req.query, label, req.pool_size, req.top_n,
                     sort_by=req.sort_by, judge=req.judge, filters=req.filters, why=req.why,
-                    on_stage=on_stage)
+                    on_stage=on_stage, geo=req.geo)
 
 
 @app.post("/search")

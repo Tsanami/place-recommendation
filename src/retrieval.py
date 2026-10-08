@@ -86,6 +86,50 @@ def rank_for_query(ctx, query, mode="all", weights=None, k=100):
     return [pid for pid, _, _ in weighted_rrf(rankings, weights)]
 
 
+def _full_ranking(index, qv):
+    """Весь FAISS-индекс по убыванию косинуса (Flat на 7k векторов — миллисекунды).
+    ids — place_id (IndexIDMap); -1 (пустые слоты) отбрасываем."""
+    if index is None:
+        return []
+    _, ids = index.search(qv, index.ntotal)
+    return [int(p) for p in ids[0] if p != -1]
+
+
+def full_rankings(ctx, query):
+    """Ветки поиска на ВСЮ глубину корпуса: {semantic, photo, fulltext: [pid…]}.
+    Для гео-запросов («шаурма у покровки»): район выбирается ПОСЛЕ ранжирования, поэтому нужны
+    полные списки. jina кодирует запрос ОДИН раз на семантику и фото (в rank_for_query — дважды).
+    rank_for_query не трогаем: 06/07/build_triplets и обычный поиск демки — побайтно прежние."""
+    import faiss
+    faiss.omp_set_num_threads(1)         # ICV OpenMP — на вызывающий поток (см. encode_query)
+    qv = encode_query(ctx, query)
+    out = {"semantic": _full_ranking(ctx.text_index, qv),
+           "photo": _full_ranking(ctx.photo_mean_index, qv)}
+    qt = ctx.tokenize(query)
+    if qt:
+        scores = ctx.bm25.get_scores(qt)
+        order = np.argsort(scores)[::-1]
+        out["fulltext"] = [int(ctx.pid_list[p]) for p in order if scores[p] > 0]
+    else:
+        out["fulltext"] = []
+    return out
+
+
+def fuse(rankings, weights, k=100, allowed=None):
+    """Взвешенный RRF по веткам из full_rankings: в каждой ветке остаются только места allowed
+    (если задан), обрезка до k, дальше weighted_rrf — как в rank_for_query. Union ~3×k:
+    режь [:k], как прод. → (порядок pid, ветки после фильтра)."""
+    if allowed is not None:
+        allowed = allowed if isinstance(allowed, (set, frozenset, dict)) else set(allowed)
+    branches = {}
+    for name, ids in rankings.items():
+        if not ids:
+            continue
+        kept = ids if allowed is None else [p for p in ids if p in allowed]
+        branches[name] = kept[:k]
+    return [pid for pid, _, _ in weighted_rrf(branches, weights)], branches
+
+
 def generate_candidates(ctx, query, n_candidates=100, mode="all", weights=None, verbose=False):
     """Пул кандидатов с метаданными (вход реранкера)."""
     ok, reason = _safety_check(query)
