@@ -71,6 +71,12 @@ data/*.json
 !frontend-react/**/*.json
 # showcase.json (предпосчитанные примеры выдачи для онбординга) — едет с фронтом
 !frontend-html/showcase.json
+# Гео-запросы «что + где»: снапшот станций hh.ru и справочник мест — нужны демо на Colab/кластере
+!data/metro_hh.json
+!data/gazetteer.json
+# Стресс-набор (замороженный тестовый набор проблемных сценариев) и сводка отчёта по нему
+!data/stress_queries.jsonl
+!results/problem_clusters.json
 
 # Исключение: НЕ игнорировать Python-скрипты внутри папки data/
 !data/*.py
