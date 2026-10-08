@@ -165,6 +165,16 @@
     .menu-item:hover, .menu-item.active { background: #F6F1EB; }
     .menu-item[aria-selected="true"] { color: #E4572E; font-weight: 600; }
 
+    /* ───────── Плашка места из запроса («шаурма у покровки» → 📍 Покровка ✕) ───────── */
+    .geo-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 3px 4px 3px 11px;
+                border-radius: 999px; background: rgba(228,87,46,.10); color: #B8431F; font-size: 13px;
+                vertical-align: middle; white-space: normal; }
+    .geo-chip.is-off { background: #F1ECE5; color: #6B6259; padding-right: 11px; }
+    .geo-chip button { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 999px;
+                       color: inherit; opacity: .7; }
+    .geo-chip button:hover { opacity: 1; background: rgba(228,87,46,.16); }
+    .geo-chip .geo-link { width: auto; height: auto; padding: 0; text-decoration: underline; opacity: .85; }
+
     /* ───────── Карта: плашка выбросов ───────── */
     #mapOutliers { position: absolute; left: 12px; bottom: 12px; z-index: 400; max-width: calc(100% - 80px);
                    padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.94);
@@ -626,10 +636,45 @@
       const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * d) * Math.cos(la2 * d) * Math.sin(dLo / 2) ** 2;
       return 2 * R * Math.asin(Math.sqrt(a));
     }
+    const kmText = (km) => (km < 1 ? Math.round(km * 1000) + " м" : km.toFixed(1) + " км");
     function distLabel(item) {
+      // место задано в запросе («шаурма у покровки») — расстояние до него важнее расстояния до юзера
+      if (item.dist_geo_km != null && LAST_D && LAST_D.geo) {
+        const where = LAST_D.geo.where || "место из запроса";
+        return ` · <span title="до «${esc(where)}»">📍 ${kmText(item.dist_geo_km)}</span>`;
+      }
       if (!USER || item.lat == null || item.lng == null) return "";
-      const km = haversine(USER.lat, USER.lng, item.lat, item.lng);
-      return ` · 🧭 ${km < 1 ? Math.round(km * 1000) + " м" : km.toFixed(1) + " км"}`;
+      return ` · 🧭 ${kmText(haversine(USER.lat, USER.lng, item.lat, item.lng))}`;
+    }
+
+    // ---- место из запроса («что + где», бэкенд: блок geo) ----
+    // ✕ на плашке = искать по всему городу для ЭТОГО текста (geo:false); новый текст — снова с разбором.
+    let GEO_OFF_FOR = null;   // нормализованный запрос, для которого пользователь отменил место
+    function geoChip(d) {
+      const g = d.geo;
+      if (!g) {
+        if (GEO_OFF_FOR && GEO_OFF_FOR === normQ(d.query) && !d.offline)
+          return `<span class="geo-chip is-off">📍 место из запроса не учитываем
+                    <button type="button" class="geo-link" data-geo="on">вернуть</button></span>`;
+        return "";
+      }
+      const what = g.what && normQ(g.what) !== normQ(d.query) ? ` · ищем «${esc(g.what)}»` : "";
+      const radius = g.status === "empty_area"
+        ? " · рядом нет мест из базы — ищем по всему городу"
+        : g.rmax_km != null ? ` · до ${String(+(+g.rmax_km).toFixed(1))} км`
+          + (g.expanded ? " (рядом мало подходящего — радиус шире)" : "") : "";
+      return `<span class="geo-chip" title="Место распознано в запросе: «${esc(g.span || g.where)}»">📍 ${esc(g.where)}${what}${radius}
+                <button type="button" data-geo="off" aria-label="Искать по всему городу" title="Искать по всему городу">✕</button></span>`;
+    }
+    // Пока место задано в запросе, радиус «рядом со мной» не применяется (бэкенд его снимает) — пилюля
+    // это показывает, а не молча «не работает».
+    function syncGeoPills(d) {
+      const geoActive = !!(d && d.geo);
+      $("fdist").disabled = geoActive || !USER;
+      PILLS.fdist && (PILLS.fdist.hint = geoActive
+        ? "Место задано в запросе — радиус считается от него"
+        : "Нужна геолокация: нажмите «📍 рядом со мной»");
+      refreshPill("fdist");
     }
 
     // ---- API base ----
@@ -987,6 +1032,8 @@
     const pageItems = (p) => (LAST ? LAST.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : []);
 
     function stageLabel(stage, info, i) {
+      // место из запроса распознано — бэкенд ищет в его районе (stage retrieval с info.where)
+      if (stage === "retrieval" && info && info.where) return `Ищем места в районе: ${info.where}…`;
       const phrases = STAGE_TEXT[stage] || STAGE_TEXT.retrieval;
       const n = info && info.n;
       return phrases[i % phrases.length].replace("{n}", n ? `${n} ${plural(n, "место", "места", "мест")}` : "места");
@@ -1181,19 +1228,22 @@
       JUDGED = !!(d.judge && d.judge.matched);
       setStatus(d, (extraDev || "") + `<span id="whyMs"></span>`);
       LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;   // новый запрос — обе страницы с начала
-      WHY.lazy = lazy; WHY.query = d.query;
+      // «почему подходит» — по тому же тексту, что видел реранкер: при месте в запросе это «что»
+      WHY.lazy = lazy; WHY.query = d.rerank_query || d.query;
       if (lazy && $("whyOn").checked) markWhyPending(LAST);
       renderResults(); renderFiltered();         // renderResults → pumpWhy: догрузка блоков текущей страницы
     }
 
     function clearPins() {                       // пины прошлой выдачи не висят над скелетонами новой
       if (MAP_LAYER) MAP_LAYER.clearLayers();
-      MARKERS = {}; MAP_PTS = [];
+      if (GEO_LAYER) GEO_LAYER.clearLayers();
+      MARKERS = {}; MAP_PTS = []; GEO_PTS = [];
       updateOutlierBadge(0);
     }
 
     // ───────────────── ШАГ 3. КАРТА (Leaflet + CARTO Voyager) ─────────────────
     let MAP = null, MAP_LAYER = null, MARKERS = {}, MAP_PTS = [];
+    let GEO_LAYER = null, GEO_PTS = [];   // место из запроса: свой слой (не в кластеры пинов выдачи)
     const item_title = (it) => it.title || ("pid " + it.pid);
     // lng — историческое имя поля, lon — алиас из нового контракта
     const itemLng = (it) => (it.lng != null ? it.lng : it.lon);
@@ -1222,7 +1272,28 @@
           })
         : L.layerGroup();
       MAP_LAYER.addTo(MAP);
+      GEO_LAYER = L.layerGroup().addTo(MAP);
       return MAP;
+    }
+
+    // Место из запроса на карте: якоря — точки; у станции/ориентира (мало точек) ещё круг r0 —
+    // «рядом» в понимании поиска. У улицы якорей десятки — только точки вдоль неё.
+    const GEO_CIRCLES_MAX_POINTS = 8;
+    function drawGeoLayer(g) {
+      GEO_PTS = [];
+      if (!GEO_LAYER) return;
+      GEO_LAYER.clearLayers();
+      if (!g || !Array.isArray(g.points) || !g.points.length) return;
+      const circles = g.points.length <= GEO_CIRCLES_MAX_POINTS && g.status !== "empty_area" && g.r0_km;
+      for (const [la, lo] of g.points) {
+        if (la == null || lo == null) continue;
+        if (circles)
+          L.circle([la, lo], { radius: g.r0_km * 1000, color: "#E4572E", weight: 1, opacity: 0.5,
+                               fillOpacity: 0.06, interactive: false }).addTo(GEO_LAYER);
+        L.circleMarker([la, lo], { radius: 5, color: "#B8431F", weight: 2, fillColor: "#fff", fillOpacity: 1 })
+          .bindTooltip("📍 " + esc(g.where || ""), { direction: "top" }).addTo(GEO_LAYER);
+        GEO_PTS.push([la, lo]);
+      }
     }
 
     // Пин может быть спрятан в кластере — тогда подсвечиваем видимого родителя
@@ -1297,13 +1368,15 @@
         MAP_LAYER.addLayer(m);
         MARKERS[it.pid] = m; MAP_PTS.push([it.lat, lng]);
       }
+      drawGeoLayer(LAST_D && LAST_D.geo);             // место из запроса — в кадре вместе с выдачей
+      const fitPts = () => MAP_PTS.concat(GEO_PTS);
       map.invalidateSize();                           // ДО fitBounds, иначе масштаб считается по 0×0
-      updateOutlierBadge(fitToPoints(MAP_PTS, false));
+      updateOutlierBadge(fitToPoints(fitPts(), false));
       // повтор после того, как раскладка досчиталась (переход грида / появление колонки)
       setTimeout(() => {
         if (!mapVisible()) return;
         map.invalidateSize();
-        updateOutlierBadge(fitToPoints(MAP_PTS, false));
+        updateOutlierBadge(fitToPoints(fitPts(), false));
       }, 80);
     }
     const currentPageItems = () =>
@@ -1473,7 +1546,8 @@
       const sortNote = d.sort_by && d.sort_by !== "relevance"
         ? ` · ${d.sort_by === "rating" ? "по рейтингу" : "по отзывам"}` : "";
       $("msg").innerHTML = `${offBadge}<span class="text-ink/80 font-semibold">${n} мест</span>`
-        + ` по запросу «${esc(d.query)}»${sortNote}`;
+        + ` по запросу «${esc(d.query)}»${sortNote}${geoChip(d)}`;
+      syncGeoPills(d);
       $("msgDev").firstElementChild.innerHTML =
         `<div class="text-[12px] text-ink/50 px-4 py-2 rounded-2xl bg-white font-mono">`
         + `пул ${d.pool_size} · реранкер ${esc(d.reranker || "")}${extraDev || ""}</div>`;
@@ -1547,6 +1621,7 @@
         pool_size: +$("pool").value, top_n: +$("topn").value,
         sort_by: $("sort").value, judge: $("judge").checked,
         filters: activeFilters(),
+        geo: GEO_OFF_FOR !== normQ(query),            // ✕ на плашке места — только для этого текста
       };
       try {
         // «почему подходит» в поток не просим — догрузим по страницам через /why
@@ -1912,11 +1987,18 @@
         (p) => {
           USER = { lat: p.coords.latitude, lng: p.coords.longitude };
           $("geo").textContent = "📍 расстояние: вкл";
-          $("fdist").disabled = false;                                  // радиус-фильтр теперь доступен
-          refreshPill("fdist");                                         // и его пилюля тоже
+          syncGeoPills(LAST_D);          // радиус-фильтр доступен, если место не задано в самом запросе
           renderResults();                                              // пересчитать с расстоянием
         },
         () => { $("geo").textContent = "📍 доступ отклонён"; });
+    });
+
+    // плашка места: ✕ — искать по всему городу (geo:false для этого текста), «вернуть» — снова с местом
+    $("msg").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-geo]");
+      if (!b || !LAST_D) return;
+      GEO_OFF_FOR = b.dataset.geo === "off" ? normQ(LAST_D.query) : null;
+      search();
     });
 
     // мобильная карта: полноэкранный оверлей по кнопке
@@ -1927,7 +2009,7 @@
     });
     // плашка выбросов: показать всё, включая дальние точки
     $("mapOutliers").addEventListener("click", () => {
-      fitToPoints(MAP_PTS, true);
+      fitToPoints(MAP_PTS.concat(GEO_PTS), true);
       $("mapOutliers").hidden = true;
     });
     $("mapClose").addEventListener("click", () => document.body.classList.remove("map-open"));

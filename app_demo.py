@@ -1012,6 +1012,11 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         rq = gi.what if what_ok else query  # «что на Патриках»: «что» пустое → ищем исходным текстом
         geo_block = dict(gi.to_dict(), what=rq, status="ok",
                          points=[list(p) for p in gi.points[:GEO_POINTS_MAX]])
+        # место задано в запросе — радиус «рядом со мной» (от координат пользователя) не применяем:
+        # «шаурма у покровки» из дома в Бутово иначе скрыла бы всю выдачу у Покровки
+        if isinstance(filters, dict) and filters.get("max_dist_km"):
+            filters = {k: v for k, v in filters.items() if k != "max_dist_km"}
+            geo_block["user_radius_ignored"] = True
 
     # ── ретрив (замеряем латентность) ── прод-верно: [:pool_size] (rank_for_query(all) даёт ~3×k)
     stage("retrieval", **({"where": gi.where} if gi is not None else {}))

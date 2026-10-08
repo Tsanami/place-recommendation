@@ -126,6 +126,18 @@ def test_geo_empty_area_falls_back_to_global(world, monkeypatch):
     assert all("geo_mult" not in it for it in d["reranked"])
 
 
+def test_user_radius_ignored_when_place_in_query(world):
+    """«рядом со мной 1 км» из дома в Бутово + «шаурма у покровки» — радиус от юзера не скрывает
+    выдачу у Покровки: место из запроса важнее, в ответе это видно."""
+    far_user = {"max_dist_km": 1, "user_lat": 55.55, "user_lng": 37.55}
+    d = run("шаурма у покровки", geo=True, filters=far_user)
+    assert d["geo"]["user_radius_ignored"] is True
+    assert d["reranked"] and not d.get("filtered_out")
+    # без места в запросе фильтр радиуса работает как раньше
+    d = run("тихая кофейня", geo=True, filters=dict(far_user, user_lat=55.0))
+    assert "geo" not in d
+
+
 def test_no_place_in_query_keeps_old_path_even_with_geo(world):
     d = run("тихая кофейня", geo=True)
     assert world.calls["rank_for_query"] == ["тихая кофейня"]
