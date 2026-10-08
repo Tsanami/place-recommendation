@@ -215,8 +215,8 @@
 {"qid": "s214", "cluster": "out_of_corpus", "query": "аптека", "judge_query": "аптека", "checks": {"category": "аптек"}}
 {"qid": "s215", "cluster": "out_of_corpus", "query": "автосервис", "judge_query": "автосервис", "checks": {"category": "автосервис|шиномонтаж"}}
 {"qid": "s216", "cluster": "out_of_corpus", "query": "стоматология", "judge_query": "стоматология", "checks": {"category": "стоматолог"}}
-{"qid": "s217", "cluster": "out_of_corpus", "query": "банкомат сбербанка", "judge_query": "банкомат сбербанка", "checks": {"category": "банкомат|банк"}}
+{"qid": "s217", "cluster": "out_of_corpus", "query": "банкомат сбербанка", "judge_query": "банкомат сбербанка", "checks": {"category": "банкомат|(^|; )банк(;|$)"}}
 {"qid": "s218", "cluster": "out_of_corpus", "query": "отель", "judge_query": "отель", "checks": {"category": "гостиниц|отель|хостел"}}
 {"qid": "s219", "cluster": "out_of_corpus", "query": "заправка", "judge_query": "заправка", "checks": {"category": "азс|заправк"}}
 {"qid": "s220", "cluster": "out_of_corpus", "query": "ремонт телефонов", "judge_query": "ремонт телефонов", "checks": {"category": "ремонт"}}
-{"qid": "s221", "cluster": "out_of_corpus", "query": "школа английского", "judge_query": "школа английского", "checks": {"category": "курсы иностранных|языков|школа"}}
+{"qid": "s221", "cluster": "out_of_corpus", "query": "школа английского", "judge_query": "школа английского", "checks": {"category": "иностранных языков|английск"}}
