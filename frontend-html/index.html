@@ -116,9 +116,15 @@
     .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: #F1ECE5; color: #6B6259;
            white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
     .why { background: #FBF2EE; border-radius: 12px; }
+    /* «почему подходит»: у каждого фрагмента виден источник — цитаты отзывов под подписью,
+       аспект/особенность — строкой с подписью в начале (замечание: «и то, и то — отзыв») */
+    .why-sub { font-size: 11px; color: #A69C92; }
+    .why-quote { font-style: italic; color: #4A443E; }
+    .why-quote + .why-quote { margin-top: 2px; }
     /* summary_kind="review" — это ЧУЖОЙ текст (§9 контракта), поэтому оформляем как цитату */
     .sum-quote { font-style: italic; color: #4A443E; }
     .sum-src { font-size: 11px; color: #A69C92; margin-top: 2px; }
+    .card-sum.sum-off { display: none; }   /* саммари-отзыв уступил место цитатам «почему подходит» */
 
     /* ───────── ШАГ 5. Компактные карточки: ТОЛЬКО под .layout-compact ─────────
        Базовые стили карточки не трогаем — откат = COMPACT_CARDS=false (одна строка в JS). */
@@ -131,6 +137,8 @@
     .layout-compact .tag { font-size: 10px; padding: 2px 7px; }
     .layout-compact .why { margin-top: 8px; padding: 5px 10px; }
     .layout-compact .why-label { font-size: 10px; }
+    .layout-compact .why-sub { font-size: 10px; }
+    .layout-compact .why-quote, .layout-compact .why-line { font-size: 12.5px; line-height: 1.45; }
     .layout-compact .card-sum { margin-top: 8px; font-size: 12.5px; line-height: 1.45; }
     .layout-compact .card-meta { margin-top: 8px; }
 
@@ -454,6 +462,12 @@
     const PAGE_SIZE = 10;           // мест на странице; сколько достать всего — «результатов» в dev-сайдбаре
     const PAGE_SIZE_F = 10;         // скрытых фильтром на странице (у блока своя пагинация)
     const WHY_MAX = 2;              // фрагментов «почему подходит» (контракт отдаёт 0-2)
+    // Подпись источника фрагмента (why_meta[i].source). Цитаты отзывов идут списком под одной подписью
+    const WHY_SRC_LABEL = { review: "В отзывах пишут:", aspect: "Посетители хвалят:", feature: "Особенность места:" };
+    const WHY_DUP_PREFIX = 40;      // цитата — дубль саммари, если её первые N символов уже видны в нём
+    // У места без описания саммари — общий отзыв. Есть цитаты в «почему подходит» → его не показываем,
+    // чтобы отзывы стояли в одном месте карточки. ОТКАТ — false (отзыв остаётся под блоком, как раньше)
+    const WHY_REPLACES_REVIEW_SUMMARY = true;
     const SUMMARY_MAX_LINES = 3;    // clamp саммари — и для neuro, и для цитаты из отзыва
     const MAP_OUTLIER_KM = 25;      // дальше медианного центра выдачи — не масштабируем карту под точку
     const MAP_FIT_PADDING = 40;     // px вокруг bounds
@@ -890,10 +904,50 @@
 
     // «Почему подходит» — ТОЛЬКО поле why (0-2 дословных фрагмента из данных места).
     // Никаких фолбэков на фичи места: нет поля или пусто → блок не рисуется целиком.
-    function whyFragments(item) {
+    // Источник — why_meta[i].source (review | aspect | feature); верим ему, только если why_meta[i].text
+    // совпал с why[i], иначе source=null → строка без подписи (старые данные без why_meta).
+    function whyRaw(item) {
       if (!$("whyOn").checked) return [];           // тумблер в dev-сайдбаре (фича в разработке)
       if (!Array.isArray(item.why)) return [];
-      return item.why.map((x) => String(x || "").trim()).filter(Boolean).slice(0, WHY_MAX);
+      const meta = Array.isArray(item.why_meta) ? item.why_meta : [];
+      return item.why.map((x, i) => {
+        const m = meta[i];
+        return { text: String(x || "").trim(), source: (m && m.text === x && m.source) || null };
+      }).filter((f) => f.text);
+    }
+
+    // Сверка «цитата уже видна в саммари»: без регистра, пробелы схлопнуты, «…» обрезки снято
+    const dupNorm = (s) => String(s || "").replace(/…/g, " ").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+    // Саммари-отзыв (у места нет описания) уступает место цитатам «почему подходит»: отзывы — в одном
+    // месте карточки. Прячем и пока блок догружается: цитаты находятся почти всегда (в фикстурах у 73 из 75
+    // таких карточек), а спрятать после догрузки — значит дёрнуть карточку. Блок выключен или вернулся
+    // без цитат → отзыв на месте.
+    function reviewSummaryHidden(item) {
+      if (!WHY_REPLACES_REVIEW_SUMMARY || !$("whyOn").checked) return false;
+      if (cardSummary(item).kind !== "review") return false;
+      return !!item._whyPending || whyRaw(item).some((f) => f.source === "review");
+    }
+
+    // Фрагменты к показу: без цитат, которые уже видны в саммари под блоком (одна фраза — один раз).
+    // Сверяем только с тем, что на экране: спрятанное саммари не в счёт.
+    function whyItems(item) {
+      const sum = cardSummary(item);
+      const shown = sum.text && !reviewSummaryHidden(item) ? dupNorm(sum.text) : "";
+      const isDup = (f) => {
+        const head = dupNorm(f.text).slice(0, WHY_DUP_PREFIX);
+        return !!head && shown.includes(head);
+      };
+      return whyRaw(item).filter((f) => !(shown && f.source === "review" && isDup(f))).slice(0, WHY_MAX);
+    }
+
+    // Аспект/особенность в строке с подписью: «Пицца» → «пицца» (аббревиатуры вроде «Wi-Fi» не трогаем),
+    // «кухня: китайская» → «кухня — китайская» (иначе два двоеточия подряд после подписи)
+    function whyTagText(f) {
+      let t = f.source === "feature" ? f.text.replace(/\s*:\s*/, " — ") : f.text;
+      const w = t.split(/\s/)[0];
+      if (/^[А-ЯЁA-Z]/.test(w) && w.slice(1) === w.slice(1).toLowerCase()) t = t[0].toLowerCase() + t.slice(1);
+      return t;
     }
 
     // Градиентная подложка вместо фото: тёплые оттенки, оттенок — по pid (стабильно для места)
@@ -921,7 +975,7 @@
       const sum = cardSummary(item);
       const sumRow = !sum.text ? ""
         : sum.kind === "review"
-          ? `<div class="card-sum mt-3">
+          ? `<div class="card-sum mt-3${reviewSummaryHidden(item) ? " sum-off" : ""}">
                <p class="sum-quote text-[13px] leading-relaxed clamp-${SUMMARY_MAX_LINES}">«${esc(sum.text)}»</p>
                <div class="sum-src">из отзыва</div>
              </div>`
@@ -1106,11 +1160,21 @@
         return `<div class="why card-why why-pending px-3 py-2 mt-3" data-why-pid="${item.pid}" aria-busy="true">
              ${label}<div class="why-wait text-[13px] text-ink/40 mt-0.5">${esc(STAGE_TEXT.why[0])}</div>
            </div>`;
-      const why = whyFragments(item);
-      return why.length
-        ? `<div class="why card-why px-3 py-2 mt-3${fresh ? " why-in" : ""}">
-             ${label}<div class="text-[13px] text-ink/75 mt-0.5 clamp-2">${esc(why.join(" · "))}</div>
-           </div>` : "";
+      const why = whyItems(item);
+      if (!why.length) return "";
+      // цитаты отзывов — списком под одной подписью; аспект/особенность — строкой с подписью в начале;
+      // источник неизвестен (данные без why_meta) — отдельной строкой без подписи
+      const quotes = why.filter((f) => f.source === "review");
+      const rows = !quotes.length ? [] : [
+        `<div class="why-sub mt-0.5">${esc(WHY_SRC_LABEL.review)}</div>`,
+        ...quotes.map((f) => `<p class="why-quote text-[13px] leading-snug clamp-2">«${esc(f.text)}»</p>`),
+      ];
+      for (const f of why.filter((x) => x.source !== "review")) {
+        const sub = WHY_SRC_LABEL[f.source];
+        rows.push(`<p class="why-line text-[13px] text-ink/75 mt-0.5 clamp-2">`
+          + (sub ? `<span class="why-sub">${esc(sub)}</span> ${esc(whyTagText(f))}` : esc(f.text)) + `</p>`);
+      }
+      return `<div class="why card-why px-3 py-2 mt-3${fresh ? " why-in" : ""}">${label}${rows.join("")}</div>`;
     }
 
     async function pumpWhy() {
@@ -1169,6 +1233,9 @@
         delete it._whyPending;
         const ph = $("results").querySelector(`.why-pending[data-why-pid="${pid}"]`);
         if (ph) ph.outerHTML = whyBlock(it, true);
+        // саммари-отзыв прятали на время догрузки: цитат не нашлось → вернуть его на карточку
+        const sumEl = $("results").querySelector(`article.card[data-pid="${pid}"] .card-sum`);
+        if (sumEl) sumEl.classList.toggle("sum-off", reviewSummaryHidden(it));
       }
       const el = $("whyMs");
       if (el) el.textContent = ` · why ${WHY.ms} мс (${WHY.n} запр.)` + (WHY.err ? ` · ошибок why: ${WHY.err}` : "");
