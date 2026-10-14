@@ -20,13 +20,20 @@ DIR="${1:-}"; HOST="${2:-}"; REMOTE="${3:-vk-job}"   # путь на класт�
 [[ "$DIR" == "to" || "$DIR" == "from" ]] && [[ -n "$HOST" ]] || {
   echo "использование: bash scripts/stress_sync.sh to|from user@host [папка на кластере, по умолчанию vk-job]" >&2
   exit 2; }
+# «user@host:/путь/» тоже принимаем: путь — родитель папки проекта (иначе rsync создаст «/путь/:vk-job»)
+if [[ "$HOST" == *:* ]]; then
+  P="${HOST#*:}"; HOST="${HOST%%:*}"
+  [[ -n "$P" ]] && REMOTE="${P%/}/$REMOTE"
+fi
+[[ "$REMOTE" == /* ]] && CD="$REMOTE" || CD="~/$REMOTE"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 RS=(rsync -avP)
 [[ "${DRY:-0}" == "1" ]] && RS+=(--dry-run)
 
 if [[ "$DIR" == "to" ]]; then
   LIST="$(mktemp)"; trap 'rm -f "$LIST"' EXIT
-  git -C "$HERE" ls-files > "$LIST"
+  # ноутбуки (64 из 72 МБ) и заброшенный React-фронт кластеру не нужны
+  git -C "$HERE" ls-files | grep -vE '^(notebookes|frontend-react)/|\.ipynb$' > "$LIST"
   echo "── код ветки: $(wc -l < "$LIST") файлов → $HOST:$REMOTE/"
   "${RS[@]}" --files-from="$LIST" "$HERE/" "$HOST:$REMOTE/"
   echo "── артефакты вне git"
@@ -39,12 +46,15 @@ if [[ "$DIR" == "to" ]]; then
     SRC+=("$HERE/./$f")                       # «/./» — граница пути для --relative
   done
   "${RS[@]}" -L --relative "${SRC[@]}" "$HOST:$REMOTE/"
-  echo "готово. На кластере: cd ~/$REMOTE && SMOKE=1 sbatch scripts/stress_a100.sbatch (пробный), затем sbatch scripts/stress_a100.sbatch"
+  echo "готово. На кластере: cd $CD && SMOKE=1 sbatch scripts/stress_a100.sbatch (пробный), затем sbatch scripts/stress_a100.sbatch"
 else
   mkdir -p "$HERE/results/stress_runs" "$HERE/judge_files"
   "${RS[@]}" "$HOST:$REMOTE/results/stress_runs/" "$HERE/results/stress_runs/"
   "${RS[@]}" "$HOST:$REMOTE/judge_files/judge_stress_llama_cot_bytext.jsonl*" "$HERE/judge_files/"
-  "${RS[@]}" "$HOST:$REMOTE/results/problem_clusters.json" "$HOST:$REMOTE/results/problem_clusters_numbers.md" \
-    "$HERE/results/"
+  # по одному удалённому файлу на вызов: rsync 2.6.9 из macOS не принимает два «host:файл» подряд
+  for f in problem_clusters.json problem_clusters_numbers.md; do
+    "${RS[@]}" "$HOST:$REMOTE/results/$f" "$HERE/results/" \
+      || echo "  [нет] results/$f на кластере — соберётся локально: python scripts/stress_report.py"
+  done
   echo "готово: результаты в $HERE/results/ и $HERE/judge_files/"
 fi
