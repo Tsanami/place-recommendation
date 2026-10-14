@@ -24,8 +24,10 @@ gold-кэш Llama (q=qid; приоритет: им построены все т�
 правил про часы/отрицание нет, рейтинг не учитывается): см. CHECKS ниже. Это грубые лексические
 прокси по данным места — их смысл «система явно нарушила условие», а не точная релевантность.
 
-Уровень: «тяжёлый» — падение prec@10 ≥ SEVERE_DROP и интервал целиком ниже 0, ИЛИ проверка без
-судьи проваливается в ≥ SEVERE_FAIL запросов; «заметный» — мягче; иначе «в норме».
+Уровень (см. tier): «тяжёлый» — парная разность ≤ −SEVERE_DROP или непарная (с контролем) ≤
+−SEVERE_DROP_UNPAIRED, интервал целиком ниже 0; ИЛИ проверка без судьи провалена в ≥ SEVERE_FAIL
+запросов и падение видно судье; «заметный» — мягче; иначе «в норме». Бренды и ловушки разбора —
+только по своей проверке.
 «Нет в корпусе» (вне корпуса) — отдельно: это пробел данных, а не поломка ранжирования.
 
 Запуск: python scripts/stress_report.py   (пути — флагами, по умолчанию как в stress_a100.sbatch)
@@ -45,7 +47,8 @@ REL_THR = 2                 # релевантно: оценка ≥ 2 (как �
 DEPTH = 10                  # глубина метрик
 BOOT = 2000                 # bootstrap-повторов
 SEED = 42
-SEVERE_DROP = 0.15          # «тяжёлый»: prec@10 ниже контроля/оригинала на ≥ 0.15 …
+SEVERE_DROP = 0.15          # «тяжёлый»: prec@10 ниже gold-оригинала (парная разность) на ≥ 0.15 …
+SEVERE_DROP_UNPAIRED = 0.30 # … или ниже контроля (непарная: смешана с трудностью запроса) на ≥ 0.30 …
 SEVERE_FAIL = 0.5           # … или проверка без судьи провалена в ≥ 50% запросов
 NOTABLE_DROP = 0.08         # «заметный»
 NOTABLE_FAIL = 0.3
@@ -481,12 +484,17 @@ def cluster_table(rows):
 
 
 # какая проверка без судьи — главная для кластера (в рейтинге тяжести)
+CHECK_ONLY = {"brand", "geo_traps"}   # уровень — только по своей проверке, не по prec@10
 MAIN_CHECK = {"negation": "absent", "hours": "hours", "price": "price", "brand": "title",
               "dish": "mention", "activity": "mention", "amenity_audience": "mention",
               "superlative": "rating", "out_of_corpus": "category", "geo_traps": "geo_parse"}
 
 
 def tier(cluster, s):
+    """Уровень тяжести. Непарная разность с контролем смешивает поломку с трудностью запроса
+    (контроль — gold, на нём выбирали арку), поэтому порог для неё выше; провал проверки без
+    судьи «тяжёлый», только если он виден и в релевантности. Бренды и ловушки разбора судятся
+    своей проверкой (название на 1-м месте / разбор места): их prec@10 занижает дедуп сетей."""
     if cluster == "control":
         return "контроль", None
     if cluster == "out_of_corpus":
@@ -494,13 +502,18 @@ def tier(cluster, s):
     d = (s.get("delta") or {})
     drop = d.get("mean")
     sure = d.get("hi") is not None and d["hi"] < 0
+    paired = d.get("kind", "").startswith("парная")
     main = MAIN_CHECK.get(cluster)
     fail = None
     if cluster == "geo":
         fail, main = (s.get("geo") or {}).get("off_near_fail_rate"), "near10"
     elif main and main in s.get("checks", {}):
         fail = s["checks"][main]["fail_rate"]
-    if (drop is not None and drop <= -SEVERE_DROP and sure) or (fail is not None and fail >= SEVERE_FAIL):
+    if cluster in CHECK_ONLY and fail is not None:
+        return ("тяжёлый" if fail >= SEVERE_FAIL else "заметный" if fail >= NOTABLE_FAIL else "в норме"), main
+    big_drop = drop is not None and sure and drop <= -(SEVERE_DROP if paired else SEVERE_DROP_UNPAIRED)
+    seen_by_judge = drop is not None and drop <= -NOTABLE_DROP
+    if big_drop or (fail is not None and fail >= SEVERE_FAIL and seen_by_judge):
         return "тяжёлый", main
     if (drop is not None and drop <= -NOTABLE_DROP) or (fail is not None and fail >= NOTABLE_FAIL):
         return "заметный", main
@@ -644,6 +657,7 @@ def main():
     info = {"generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "judge": args.judge_name,
             "gold_cache": args.gold_cache, "stress_cache": args.stress_cache,
             "params": {"rel_thr": REL_THR, "depth": DEPTH, "severe_drop": SEVERE_DROP,
+                       "severe_drop_unpaired": SEVERE_DROP_UNPAIRED,
                        "severe_fail": SEVERE_FAIL, "boot": BOOT, "seed": SEED}}
     Path(args.out_json).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out_json).write_text(json.dumps({"info": info, "drift": drift, "ranking": rank,
