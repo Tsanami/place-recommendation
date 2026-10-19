@@ -122,6 +122,14 @@ SUMMARY_MIN_NEURO_CHARS = 20  # «Описание» короче — счита
 # ── Гео (Шаг 3) ──
 MOSCOW_CENTER = (55.7558, 37.6173)   # для dist_center_km: подсветить выбросы за городом
 
+# ── Запросы «что + где» («шаурма у покровки») — src/geo_intent.py ──
+# Место из запроса распознаётся по справочнику; поиск и реранкер получают «что», выдача — места
+# района (R_max от якорей места), порядок = скор реранкера × множитель близости. Параметры радиуса
+# и затухания — в src/geo_intent.py (одни на демку, тесты и отчёт по стресс-набору).
+GAZETTEER = "data/gazetteer.json"    # data/build_gazetteer.py; едет с репо (исключение в .gitignore)
+GEO_PLAUSIBLE_TOP = 200              # глобальный топ по «что»: мало его мест в районе → район шире
+GEO_POINTS_MAX = 50                  # якорей места в ответе (для карты); у длинной улицы их до 50
+
 # ─────────────────────── ленивая загрузка ────────────────────────
 import threading
 PHOTOS_CSV = "data/photo_map.csv"        # компактная карта pid → 5 фото (~3МБ, едет с репо;
@@ -130,6 +138,9 @@ GEO_CSV = "data/geo_map.csv"             # компактная карта pid �
 CTX = None
 _PHOTOS = None           # pid -> список URL фото (ленивая загрузка в boot)
 _GEO = None              # pid -> (lat, lng)
+_GEO_ARR = None          # (pids, lats, lngs) — массивы из _GEO для векторного расстояния до якорей
+_GAZ = None              # справочник мест (src.geo_intent.Gazetteer) для разбора «что + где»
+_GAZ_STATUS = "not_loaded"   # ok | missing | error: … — в /health (иначе гео молча выключено)
 _RERANKERS = {}          # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
 _RR_LOCK = threading.Lock()   # чтобы фон-догрев и запрос не грузили один реранкер дважды
 
@@ -145,6 +156,7 @@ def boot():
             CTX.cards = PlaceCards.from_config(CTX.cfg)
         _load_photos()                           # idempotent: перезагрузит карту, если reload её обнулил
         _load_geo()
+        _load_gaz()
         return
     from src.artifacts import load_context
     log.info("Гружу контекст (jina + FAISS + BM25)...")
@@ -156,6 +168,64 @@ def boot():
                     "На Colab: Runtime → Change runtime type → GPU.", dev)
     _load_photos()
     _load_geo()
+    _load_gaz()
+
+
+def _load_gaz():
+    """Справочник мест для «что + где». Мягко, но ГРОМКО: нет файла → гео-разбор выключен,
+    причина в /health (урок карты Часы/Аспекты: файл не ехал с репо, и всё молча считалось без него)."""
+    global _GAZ, _GAZ_STATUS
+    if _GAZ is not None:
+        return
+    if not os.path.exists(GAZETTEER):
+        _GAZ_STATUS = "missing"
+        log.warning("ГЕО-РАЗБОР ВЫКЛЮЧЕН: нет %s (CWD=%s) — «шаурма у покровки» ищется как раньше, "
+                    "без района. Собрать: python data/build_gazetteer.py", GAZETTEER, os.getcwd())
+        return
+    try:
+        from src.geo_intent import load_gazetteer
+        _GAZ = load_gazetteer(os.path.abspath(GAZETTEER))
+        _GAZ_STATUS = "ok"
+        log.info("Справочник мест: %d локаций, %d названий (%s)",
+                 len(_GAZ.locations), sum(len(v) for v in _GAZ.index.values()), GAZETTEER)
+    except Exception as e:
+        _GAZ_STATUS = f"error: {type(e).__name__}: {e}"
+        log.warning("ГЕО-РАЗБОР ВЫКЛЮЧЕН: справочник %s не загрузился: %s", GAZETTEER, e)
+
+
+def _geo_intent(query):
+    """Разбор «что + где» → GeoIntent | None. Справочник не загружен или разбор упал → None
+    (поиск идёт как раньше, причина — в /health), поиск не роняем."""
+    if _GAZ is None:
+        return None
+    try:
+        from src.geo_intent import parse_geo
+        return parse_geo(query, _GAZ)
+    except Exception as e:
+        log.warning("гео-разбор упал на «%s»: %s: %s — ищу без района", query, type(e).__name__, e)
+        return None
+
+
+def geo_status():
+    """Для /health: работает ли разбор «что + где» и почему нет."""
+    return {"available": _GAZ is not None, "reason": _GAZ_STATUS,
+            "locations": len(_GAZ.locations) if _GAZ is not None else 0}
+
+
+def _geo_dists(points):
+    """{pid: км до ближайшего якоря места из запроса} для всех мест с координатами."""
+    global _GEO_ARR
+    from src.geo_intent import min_dist_km
+    if _GEO_ARR is None or len(_GEO_ARR[0]) != len(_GEO or {}):
+        items = sorted((_GEO or {}).items())
+        _GEO_ARR = (np.array([p for p, _ in items], dtype=np.int64),
+                    np.array([ll[0] for _, ll in items], dtype=np.float64),
+                    np.array([ll[1] for _, ll in items], dtype=np.float64))
+    pids, lats, lngs = _GEO_ARR
+    if not len(pids):
+        return {}
+    d = min_dist_km(lats, lngs, points)
+    return {int(p): float(x) for p, x in zip(pids, d)}
 
 
 def _load_photos():
@@ -668,12 +738,9 @@ def _best_review(reviews):
 
 
 def _haversine_km(lat1, lng1, lat2, lng2):
-    import math
-    r = 6371.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
+    """Одна формула на демку и разбор «что + где» — src.geo_intent.haversine_km."""
+    from src.geo_intent import haversine_km
+    return haversine_km(lat1, lng1, lat2, lng2)
 
 
 def _filter_eval(item, f):
@@ -883,7 +950,7 @@ CSS = """
 
 
 def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sources=False,
-                 sort_by="relevance", judge=False, filters=None, why=True, on_stage=None):
+                 sort_by="relevance", judge=False, filters=None, why=True, on_stage=None, geo=False):
     """СТРУКТУРНЫЙ каскад (общий источник для Gradio HTML и FastAPI JSON).
     Возвращает {query, reranker, pool_size, retriever:[...], reranked:[...]} или {error:...}.
     retriever[i]: {rank, sources:[sem|bm25|photo], ...card}. reranked[i]: {rank, retriever_rank,
@@ -903,8 +970,16 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
       объясняющих связь с ЗАПРОСОМ (поле why, см. _attach_why). Считается по ФИНАЛЬНОЙ выдаче
       (после фильтра и сортировки) — только по ней, retriever/filtered_out не трогаем.
     on_stage(name, info): колбэк НАЧАЛА этапа — для поэтапной выдачи (/search/stream, лоадер фронта).
-      name: model_load (только если арка ещё не загружена; info={reranker}) | retrieval |
-      rerank (info={n} — размер пула) | why (info={n}, только при why=True). На результат не влияет."""
+      name: model_load (только если арка ещё не загружена; info={reranker}) | retrieval
+      (info={where} при гео) | rerank (info={n} — размер пула) | why (info={n}, только при why=True).
+      На результат не влияет.
+    geo=True: разбор «что + где» (src/geo_intent.py). Место нашлось → поиск и реранкер получают
+      «что» (rerank_query в ответе; по нему же «почему подходит» и /why), пул — топ по «что»
+      ВНУТРИ района (R_max от якорей места; мало кандидатов — район шире), порядок = скор
+      реранкера × множитель близости (ближе — выше среди одинаково подходящих). В ответ — блок geo
+      и dist_geo_km/geo_mult на карточках. Места нет / справочник не загружен → путь прежний.
+      По умолчанию выключено: скрипты (dump_fixtures, why_tune, Gradio) ведут себя как раньше;
+      API включает (SearchReq.geo=True)."""
     import time
     boot()
     from src import retrieval as R
@@ -928,20 +1003,59 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     _, _, scorer = get_reranker(hf_id)
     load_ms = round((time.perf_counter() - tL) * 1000)
 
+    # ── «что + где»: место из запроса (без моделей, миллисекунды) ──
+    gi = _geo_intent(query) if geo else None
+    rq = query                             # текст для поиска, реранкера и «почему подходит»
+    geo_block, dist_by_pid, area_r0 = None, None, None
+    if gi is not None:
+        what_ok = bool(gi.what) and bool(CTX.tokenize(gi.what))
+        rq = gi.what if what_ok else query  # «что на Патриках»: «что» пустое → ищем исходным текстом
+        geo_block = dict(gi.to_dict(), what=rq, status="ok",
+                         points=[list(p) for p in gi.points[:GEO_POINTS_MAX]])
+        # место задано в запросе — радиус «рядом со мной» (от координат пользователя) не применяем:
+        # «шаурма у покровки» из дома в Бутово иначе скрыла бы всю выдачу у Покровки
+        if isinstance(filters, dict) and filters.get("max_dist_km"):
+            filters = {k: v for k, v in filters.items() if k != "max_dist_km"}
+            geo_block["user_radius_ignored"] = True
+
     # ── ретрив (замеряем латентность) ── прод-верно: [:pool_size] (rank_for_query(all) даёт ~3×k)
-    stage("retrieval")
+    stage("retrieval", **({"where": gi.where} if gi is not None else {}))
     t0 = time.perf_counter()
-    with _ENC_LOCK:                        # jina кодирует запрос — один проход за раз (см. _ENC_LOCK)
-        pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
+    sem = bm = ph = frozenset()
+    if gi is None:
+        with _ENC_LOCK:                    # jina кодирует запрос — один проход за раз (см. _ENC_LOCK)
+            pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
+        if not pool:
+            return {"error": "empty_pool"}
+        if with_sources:                   # 3 доп. поиска (для тегов источников) — вариант B их не показывает
+            with _ENC_LOCK:
+                sem = set(R.semantic_search(CTX, query, pool_size))
+                bm  = set(R.fulltext_search(CTX, query, pool_size))
+                ph  = set(R.photo_search(CTX, query, pool_size))
+    else:
+        from src.geo_intent import choose_area
+        with _ENC_LOCK:                    # ветки на всю глубину: район выбирается после ранжирования
+            full = R.full_rankings(CTX, rq)
+        weights = CTX.cfg["rrf_weights"]
+        plausible, _ = R.fuse(full, weights, k=GEO_PLAUSIBLE_TOP)
+        dist_all = _geo_dists(gi.points)
+        area_r0, rmax, steps, inside = choose_area(dist_all, gi.r0_km,
+                                                   plausible=plausible[:GEO_PLAUSIBLE_TOP])
+        if inside:
+            pool, branches = R.fuse(full, weights, k=pool_size, allowed=inside)
+            geo_block.update(r0_km=round(area_r0, 2), rmax_km=round(rmax, 2), expanded=steps,
+                             n_in_area=len(inside))
+        else:                              # вокруг места нет мест корпуса → обычный поиск по «что»
+            pool, branches = R.fuse(full, weights, k=pool_size)
+            geo_block.update(status="empty_area", rmax_km=round(rmax, 2), expanded=steps, n_in_area=0)
+            area_r0 = None
+        pool = pool[:pool_size]
+        dist_by_pid = {p: dist_all.get(p) for p in pool}
+        if with_sources:
+            sem, bm, ph = (set(branches.get(n, ())) for n in ("semantic", "fulltext", "photo"))
     if not pool:
         return {"error": "empty_pool"}
     retr_rank = {pid: i for i, pid in enumerate(pool)}
-    sem = bm = ph = frozenset()
-    if with_sources:                       # 3 доп. поиска (для тегов источников) — вариант B их не показывает
-        with _ENC_LOCK:
-            sem = set(R.semantic_search(CTX, query, pool_size))
-            bm  = set(R.fulltext_search(CTX, query, pool_size))
-            ph  = set(R.photo_search(CTX, query, pool_size))
     t1 = time.perf_counter()
 
     def srcs(pid):
@@ -949,8 +1063,15 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
 
     # ── реранк (замеряем латентность; модель уже прогрета выше) ──
     stage("rerank", n=len(pool))
-    scores = scorer(query, [CTX.cards.document(pid, "reranker") for pid in pool])
-    order = list(np.argsort(-scores))
+    scores = scorer(rq, [CTX.cards.document(pid, "reranker") for pid in pool])
+    geo_mult = None
+    if area_r0 is not None:                # гео: скор × близость, при равенстве ближе выше
+        from src.geo_intent import geo_order
+        dists = [dist_by_pid.get(p) if dist_by_pid.get(p) is not None else 1e9 for p in pool]
+        order, mult = geo_order(scores, dists, area_r0)
+        geo_mult = {pid: float(mult[i]) for i, pid in enumerate(pool)}
+    else:
+        order = list(np.argsort(-scores))
     t2 = time.perf_counter()
 
     rr_pos = {pool[idx]: p for p, idx in enumerate(order)}   # pid → позиция в ПОЛНОМ реранке (0-based)
@@ -977,9 +1098,14 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         x = round(float(x), 2)
         return x if x == x and abs(x) != float("inf") else 0.0
     def _extra_re(pid):
-        return {"retriever_rank": retr_rank[pid] + 1,
-                "delta": retr_rank[pid] - rr_pos[pid],   # по ПОЛНЫМ позициям
-                "score": _safe(score_by_pid[pid])}
+        x = {"retriever_rank": retr_rank[pid] + 1,
+             "delta": retr_rank[pid] - rr_pos[pid],      # по ПОЛНЫМ позициям
+             "score": _safe(score_by_pid[pid])}          # скор реранкера (без множителя близости)
+        if dist_by_pid is not None and dist_by_pid.get(pid) is not None:
+            x["dist_geo_km"] = round(dist_by_pid[pid], 2)  # до ближайшего якоря места из запроса
+        if geo_mult is not None:
+            x["geo_mult"] = round(geo_mult[pid], 3)
+        return x
 
     f = _norm_filters(filters)
     filtered_out, filter_stats = [], None
@@ -1036,7 +1162,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     why_ms = 0
     if why:
         stage("why", n=len(reranked))
-        why_ms = _attach_why_safe(query, reranked)   # кодировщик не роняет поиск (на MPS ловили OOM)
+        why_ms = _attach_why_safe(rq, reranked)      # по «что» (гео); кодировщик не роняет поиск
 
     # ── оценки судьи (метрика в моменте): только для дословных gold-запросов
     judge_block = None
@@ -1074,6 +1200,9 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         out["filter_stats"] = filter_stats   # честная арифметика: сколько просмотрено/прошло/скрыто
     if judge_block is not None:
         out["judge"] = judge_block
+    if geo_block is not None:
+        out["geo"] = geo_block               # место из запроса: где искали и какой радиус
+        out["rerank_query"] = rq             # «что»: по нему ищут поиск, реранкер и /why
     return out
 
 
