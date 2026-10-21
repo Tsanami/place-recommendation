@@ -71,6 +71,9 @@ data/*.json
 !frontend-react/**/*.json
 # showcase.json (предпосчитанные примеры выдачи для онбординга) — едет с фронтом
 !frontend-html/showcase.json
+# dev-страница «Трудные сценарии» (report.html): данные из results/problem_clusters.json,
+# собирает scripts/export_stress_report.py — едет с фронтом (без неё страница пустая)
+!frontend-html/stress_report.json
 # Гео-запросы «что + где»: снапшот станций hh.ru и справочник мест — нужны демо на Colab/кластере
 !data/metro_hh.json
 !data/gazetteer.json

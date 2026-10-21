@@ -116,6 +116,25 @@ def showcase():
     return FileResponse(str(f)) if f.exists() else JSONResponse([])
 
 
+@app.get("/report.html")
+def report_page():
+    """dev-страница «Трудные сценарии» (кнопка на главной в Dev Mode); данные — /stress_report.json."""
+    f = _FRONTEND / "report.html"
+    if f.exists():
+        return FileResponse(str(f))
+    return JSONResponse({"error": "frontend-html/report.html не найден"}, status_code=404)
+
+
+@app.get("/stress_report.json")
+def stress_report():
+    """Метрики стресс-набора по сценариям — собирает scripts/export_stress_report.py."""
+    f = _FRONTEND / "stress_report.json"
+    if f.exists():
+        return FileResponse(str(f))
+    return JSONResponse({"error": "нет frontend-html/stress_report.json — python scripts/export_stress_report.py"},
+                        status_code=404)
+
+
 @app.get("/ranking_metrics.js")
 def ranking_metrics_js():
     """JS-двойник src/ranking_metrics.py — им фронт пересчитывает метрики в офлайн-режиме."""
