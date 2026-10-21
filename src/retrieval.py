@@ -4,18 +4,7 @@
 Все функции принимают ctx (из artifacts.load_context).
 Семантика + BM25 + фото (text→image) + взвешенный RRF.
 """
-import re
 import numpy as np
-
-
-def _safety_check(query, blocklist=("наркотик", "оружие", "взрыв")):
-    if not query or not query.strip():
-        return False, "пустой запрос"
-    low = query.lower()
-    for b in blocklist:
-        if b in low:
-            return False, f"отклонено политикой: «{b}»"
-    return True, None
 
 
 def encode_query(ctx, query):
@@ -130,24 +119,4 @@ def fuse(rankings, weights, k=100, allowed=None):
         kept = ids if allowed is None else [p for p in ids if p in allowed]
         branches[name] = kept[:k]
     return [pid for pid, _, _ in weighted_rrf(branches, weights)][:k], branches
-
-
-def generate_candidates(ctx, query, n_candidates=100, mode="all", weights=None, verbose=False):
-    """Пул кандидатов с метаданными (вход реранкера)."""
-    ok, reason = _safety_check(query)
-    if not ok:
-        if verbose:
-            print(f"Заблокировано: {reason}")
-        return []
-    pids = rank_for_query(ctx, query, mode=mode, weights=weights, k=n_candidates)[:n_candidates]
-    out = []
-    for pid in pids:
-        if pid not in ctx.meta_by_pid.index:
-            continue
-        r = ctx.meta_by_pid.loc[pid]
-        out.append({"place_id": pid, "title": r.get("title", ""),
-                    "categories": r.get("categories", ""), "address": r.get("address", ""),
-                    "metro": r.get("metro", ""), "text_block": r.get("text_block", ""),
-                    "url": r.get("url", "")})
-    return out
 
