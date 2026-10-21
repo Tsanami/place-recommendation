@@ -35,26 +35,18 @@ ENC_LOCK = threading.Lock()   # jina — один проход за раз: ре
 
 
 def boot():
-    """Однократная загрузка контекста (jina+FAISS+BM25+карточки мест). Идемпотентно.
-    Само-восстановление после hot-reload: importlib.reload обнуляет модульные глобали
-    (_PHOTOS, _GEO), а модели дороги — CTX/реранкеры восстанавливают вручную, остальное чиним тут."""
+    """Однократная загрузка контекста (jina+FAISS+BM25+карточки мест) и карт. Идемпотентно:
+    повторный вызов только догружает недостающее (карты фото и координат, справочник мест)."""
     global CTX
-    if CTX is not None:
-        if getattr(CTX, "cards", None) is None:  # CTX создан кодом ДО src/place_cards (reload через обновление)
-            from src.place_cards import PlaceCards
-            CTX.cards = PlaceCards.from_config(CTX.cfg)
-        _load_photos()                           # idempotent: перезагрузит карту, если reload её обнулил
-        _load_geo()
-        _load_gaz()
-        return
-    from src.artifacts import load_context
-    log.info("Гружу контекст (jina + FAISS + BM25)...")
-    CTX = load_context(CONFIG)
-    dev = getattr(CTX, "device", "?")
-    log.info("Контекст готов: %d мест | device=%s.", len(CTX.meta_by_pid), dev)
-    if str(dev) != "cuda":
-        log.warning("device=%s (не cuda!) — запросы будут медленными, риск 504 на share-ссылке. "
-                    "На Colab: Runtime → Change runtime type → GPU.", dev)
+    if CTX is None:
+        from src.artifacts import load_context
+        log.info("Гружу контекст (jina + FAISS + BM25)...")
+        CTX = load_context(CONFIG)
+        dev = getattr(CTX, "device", "?")
+        log.info("Контекст готов: %d мест | device=%s.", len(CTX.meta_by_pid), dev)
+        if str(dev) != "cuda":
+            log.warning("device=%s (не cuda!) — запросы будут медленными, риск 504 на ссылке туннеля. "
+                        "На Colab: Runtime → Change runtime type → GPU.", dev)
     _load_photos()
     _load_geo()
     _load_gaz()
