@@ -274,16 +274,18 @@ class World:
     """Подмена состояния сервиса. Знает раскладку модулей — больше её не знает никто."""
 
     def __init__(self, mp, tmp, gaz):
-        import app_demo as svc
+        import src.service as svc
         from src import retrieval as R
+        from src.service import filters, judge_view, rerankers, resources, summary, why
         self.mp, self.svc, self.gaz = mp, svc, gaz
+        self.res, self.why, self.summary, self.filters, self.judge = resources, why, summary, filters, judge_view
         self.files = write_judge_files(tmp)
-        mp.setattr(svc, "boot", lambda: None)
-        mp.setattr(svc, "CTX", make_ctx())
-        mp.setattr(svc, "_PHOTOS", photos())
-        mp.setattr(svc, "_GAZ", gaz)
-        mp.setattr(svc, "_GAZ_STATUS", "ok")
-        mp.setattr(svc, "_RERANKERS", {hf: (None, None, scorer) for hf in svc.RERANKERS_UI.values()})
+        mp.setattr(resources, "boot", lambda: None)
+        mp.setattr(resources, "CTX", make_ctx())
+        mp.setattr(resources, "_PHOTOS", photos())
+        mp.setattr(resources, "_GAZ", gaz)
+        mp.setattr(resources, "_GAZ_STATUS", "ok")
+        mp.setattr(rerankers, "_CACHE", {hf: (None, None, scorer) for hf in rerankers.RERANKERS_UI.values()})
         for name in ("semantic", "fulltext", "photo"):
             mp.setattr(R, f"{name}_search",
                        lambda ctx, query, top_k=100, _n=name: full_branches(query)[_n][:top_k])
@@ -293,18 +295,19 @@ class World:
     def reset(self, judge="ok", geo="all"):
         """Перед каждым сценарием: кэши разбора, эмбеддингов, саммари и категорий — с нуля
         (иначе ответ зависел бы от порядка сценариев), судья и координаты — нужный вариант."""
-        svc, mp = self.svc, self.mp
-        for name in ("_WHY_FRAGS", "_WHY_EMB", "_LEMMA_CACHE", "_SUMMARY_CACHE"):
-            mp.setattr(svc, name, {})
-        mp.setattr(svc, "_CATEGORIES", None)
-        f = self.files
-        mp.setattr(svc, "JUDGE_CACHES", [str(f.missing if judge == "no_cache" else f.cache)])
-        mp.setattr(svc, "GOLD_QUERIES", str(f.missing if judge == "no_query_map" else f.gold))
-        mp.setattr(svc, "_JUDGE", None)
-        mp.setattr(svc, "_JUDGE_SRC", None)
-        mp.setattr(svc, "_JUDGE_STATUS", "not_loaded")
-        mp.setattr(svc, "_GEO", geo_map(self.gaz, geo))
-        mp.setattr(svc, "_GEO_ARR", None)
+        mp = self.mp
+        for name in ("_WHY_FRAGS", "_WHY_EMB", "_LEMMA_CACHE"):
+            mp.setattr(self.why, name, {})
+        mp.setattr(self.summary, "_SUMMARY_CACHE", {})
+        mp.setattr(self.filters, "_CATEGORIES", None)
+        f, jv = self.files, self.judge
+        mp.setattr(jv, "JUDGE_CACHES", [str(f.missing if judge == "no_cache" else f.cache)])
+        mp.setattr(jv, "GOLD_QUERIES", str(f.missing if judge == "no_query_map" else f.gold))
+        mp.setattr(jv, "_JUDGE", None)
+        mp.setattr(jv, "_JUDGE_SRC", None)
+        mp.setattr(jv, "_JUDGE_STATUS", "not_loaded")
+        mp.setattr(self.res, "_GEO", geo_map(self.gaz, geo))
+        mp.setattr(self.res, "_GEO_ARR", None)
 
 
 def install(mp, tmp, gaz):

@@ -21,7 +21,8 @@ import time
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import app_demo as A
+import src.service as svc
+from src.service import items, judge_view, resources, why as W
 
 # 8 запросов ДОСЛОВНО из gold: broad / narrow / сленг / опечатки — как просили в проверке
 QUERIES = [
@@ -57,20 +58,20 @@ def main():
             rows += json.load(open(f, encoding="utf-8"))
         return summarize(rows)
 
-    A.boot()
+    svc.boot()
     from src import retrieval as R
-    print(f"порог сейчас: WHY_MIN_SCORE={A.WHY_MIN_SCORE} | бонус за лемму {A.WHY_LEMMA_BONUS} "
-          f"(макс {A.WHY_LEMMA_BONUS_MAX}) | кандидатов/место {A.WHY_CAND_PER_PLACE}\n")
+    print(f"порог сейчас: WHY_MIN_SCORE={W.WHY_MIN_SCORE} | бонус за лемму {W.WHY_LEMMA_BONUS} "
+          f"(макс {W.WHY_LEMMA_BONUS_MAX}) | кандидатов/место {W.WHY_CAND_PER_PLACE}\n")
 
     all_scored, lat = [], []
     for q in args.queries:
         if args.rerank:
-            d = A.cascade_data(q, args.reranker, args.pool, args.topk)
+            d = svc.cascade_data(q, args.reranker, args.pool, args.topk)
             pids = [it["pid"] for it in d["reranked"]]
         else:
-            pids = R.rank_for_query(A.CTX, q, mode="all", k=args.pool)[:args.topk]
+            pids = R.rank_for_query(resources.CTX, q, mode="all", k=args.pool)[:args.topk]
         t = time.perf_counter()
-        scored = A._why_scored(q, pids)
+        scored = W.scored(q, pids)
         lat.append((time.perf_counter() - t) * 1000)
         all_scored.append((q, pids, scored))
 
@@ -79,9 +80,9 @@ def main():
         print("=" * 108)
         print(f"ЗАПРОС: «{q}»   (латентность why: {lat[-1]:.0f} мс на {len(pids)} мест)")
         for rank, pid in enumerate(pids, 1):
-            r = A._meta(pid)
+            r = items.meta(pid)
             title = str(r.get("title", "?")) if r is not None else "?"
-            why, _ = A._why_select(scored.get(int(pid), []))
+            why, _ = W.select(scored.get(int(pid), []))
             print(f"\n  #{rank} {title}  (pid={pid})")
             for sc, cos, f in scored.get(int(pid), [])[:6]:
                 mark = "→" if f["text"][:40] in " ".join(why)[:400] or any(
@@ -91,12 +92,11 @@ def main():
         print()
 
     def _title(pid):
-        r = A._meta(pid)
+        r = items.meta(pid)
         return "" if r is None else str(r.get("title", ""))
 
-    judge = A._load_judge()
     rows = [{"query": q, "pid": int(pid), "title": _title(pid),
-             "g": (judge.get(A._norm_q(q)) or {}).get(int(pid)),
+             "g": (judge_view.grades_for(q) or {}).get(int(pid)),
              "cands": [{"score": round(sc, 4), "cos": round(cos, 4), "source": f["source"],
                         "text": f["text"]} for sc, cos, f in scored.get(int(pid), [])]}
             for q, pids, scored in all_scored for pid in pids]
@@ -105,24 +105,24 @@ def main():
         json.dump(rows, open(args.dump, "w", encoding="utf-8"), ensure_ascii=False)
         print(f"дамп скоров: {args.dump} ({len(rows)} мест)")
     print(f"\nлатентность why: медиана {sorted(lat)[len(lat)//2]:.0f} мс, макс {max(lat):.0f} мс "
-          f"(на {args.topk} мест, {A.CTX.device})")
+          f"(на {args.topk} мест, {resources.CTX.device})")
     summarize(rows)
 
 
 def summarize(rows):
     """Сводка по сетке порогов + распределение скоров по источникам (работает и из дампа)."""
     def select(cands, thr):
-        """Повторяет A._why_select на сырых скорах дампа (порог, кап тегов, дедуп не нужен)."""
+        """Повторяет why.select на сырых скорах дампа (порог, кап тегов, дедуп не нужен)."""
         out, tags = [], 0
         for c in cands:
             if c["score"] < thr:
                 break
             if c["source"] != "review":
-                if tags >= A.WHY_MAX_TAG_FRAGMENTS:
+                if tags >= W.WHY_MAX_TAG_FRAGMENTS:
                     continue
                 tags += 1
             out.append(c)
-            if len(out) >= A.WHY_MAX_FRAGMENTS:
+            if len(out) >= W.WHY_MAX_FRAGMENTS:
                 break
         return out
 
@@ -168,9 +168,9 @@ def summarize(rows):
 
     picked = {}
     for r in rows:
-        for c in select(r["cands"], A.WHY_MIN_SCORE):
+        for c in select(r["cands"], W.WHY_MIN_SCORE):
             picked[c["source"]] = picked.get(c["source"], 0) + 1
-    print(f"\nв why при текущем пороге {A.WHY_MIN_SCORE}: " +
+    print(f"\nв why при текущем пороге {W.WHY_MIN_SCORE}: " +
           (", ".join(f"{k}={v}" for k, v in sorted(picked.items(), key=lambda kv: -kv[1])) or "пусто"))
 
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Каскад с разбором «что + где» (app_demo.cascade_data(geo=...)) — без моделей.
+"""Каскад с разбором «что + где» (src.service.cascade_data(geo=...)) — без моделей.
 
 Подменены: контекст (CTX), ветки ретривера (src.retrieval), реранкер, карточки мест.
 Справочник мест — настоящий data/gazetteer.json. Проверяем ветвление каскада и сборку
@@ -12,7 +12,8 @@ import pytest
 
 pytest.importorskip("pymorphy3")
 
-import app_demo as demo                                  # noqa: E402
+import src.service as svc                                # noqa: E402
+from src.service import items, rerankers, resources      # noqa: E402
 from src import retrieval as R                           # noqa: E402
 from src.geo_intent import load_gazetteer                # noqa: E402
 
@@ -61,21 +62,21 @@ def world(monkeypatch, gaz):
         tokenize=lambda t: [w for w in t.lower().split() if len(w) > 1],
         cards=SimpleNamespace(document=lambda pid, kind: f"doc:{pid}"),
     )
-    monkeypatch.setattr(demo, "boot", lambda: None)
-    monkeypatch.setattr(demo, "CTX", ctx)
-    monkeypatch.setattr(demo, "_GEO", geo)
-    monkeypatch.setattr(demo, "_GEO_ARR", None)
-    monkeypatch.setattr(demo, "_GAZ", gaz)
-    monkeypatch.setattr(demo, "_card_dict", lambda pid: {"pid": int(pid), "title": f"t{pid}"})
-    monkeypatch.setattr(demo, "_title_key", lambda pid: f"pid{pid}")
-    monkeypatch.setitem(demo._RERANKERS, demo.RERANKERS_UI[LABEL], (None, None, fake_scorer))
+    monkeypatch.setattr(resources, "boot", lambda: None)
+    monkeypatch.setattr(resources, "CTX", ctx)
+    monkeypatch.setattr(resources, "_GEO", geo)
+    monkeypatch.setattr(resources, "_GEO_ARR", None)
+    monkeypatch.setattr(resources, "_GAZ", gaz)
+    monkeypatch.setattr(items, "card_dict", lambda pid: {"pid": int(pid), "title": f"t{pid}"})
+    monkeypatch.setattr(items, "title_key", lambda pid: f"pid{pid}")
+    monkeypatch.setitem(rerankers._CACHE, rerankers.RERANKERS_UI[LABEL], (None, None, fake_scorer))
     monkeypatch.setattr(R, "rank_for_query", fake_rank_for_query)
     monkeypatch.setattr(R, "full_rankings", fake_full_rankings)
     return SimpleNamespace(calls=calls, geo=geo)
 
 
 def run(query, geo, **kw):
-    return demo.cascade_data(query, LABEL, pool_size=100, top_n=20, why=False, geo=geo, **kw)
+    return svc.cascade_data(query, LABEL, pool_size=100, top_n=20, why=False, geo=geo, **kw)
 
 
 def test_geo_off_is_old_path(world):
@@ -108,7 +109,7 @@ def test_geo_order_prefers_near_among_equal_scores(world, monkeypatch):
     """Одинаковый скор → ближе выше: множитель близости, а не порядок ретривера."""
     def flat_scorer(query, docs):
         return np.full(len(docs), 0.8, dtype=np.float32)
-    monkeypatch.setitem(demo._RERANKERS, demo.RERANKERS_UI[LABEL], (None, None, flat_scorer))
+    monkeypatch.setitem(rerankers._CACHE, rerankers.RERANKERS_UI[LABEL], (None, None, flat_scorer))
     d = run("шаурма у покровки", geo=True)
     dists = [it["dist_geo_km"] for it in d["reranked"]]
     assert dists == sorted(dists)
@@ -117,8 +118,8 @@ def test_geo_order_prefers_near_among_equal_scores(world, monkeypatch):
 def test_geo_empty_area_falls_back_to_global(world, monkeypatch):
     """Вокруг места нет мест корпуса → обычный поиск по «что», статус empty_area."""
     far_only = {p: ll for p, ll in world.geo.items() if p >= 40}
-    monkeypatch.setattr(demo, "_GEO", far_only)
-    monkeypatch.setattr(demo, "_GEO_ARR", None)
+    monkeypatch.setattr(resources, "_GEO", far_only)
+    monkeypatch.setattr(resources, "_GEO_ARR", None)
     d = run("шаурма у покровки", geo=True)
     assert d["geo"]["status"] == "empty_area" and d["geo"]["n_in_area"] == 0
     assert d["rerank_query"] == "шаурма"
@@ -155,7 +156,7 @@ def test_api_passes_geo_flag(monkeypatch):
     def fake(query, label, pool_size, top_n, **kw):
         seen.update(kw)
         return {"query": query, "reranked": []}
-    monkeypatch.setattr(demo, "cascade_data", fake)
+    monkeypatch.setattr(svc, "cascade_data", fake)
     client = TestClient(api.app)
     client.post("/search", json={"query": "шаурма у покровки"})
     assert seen["geo"] is True                                  # по умолчанию API включает гео

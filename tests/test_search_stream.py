@@ -9,7 +9,8 @@ import time
 
 import pytest
 
-import app_demo as demo
+import src.service as svc
+from src.service import rerankers, resources, why
 
 BODY = {"query": "тихая кофейня", "reranker": "v3-glm", "pool_size": 3, "top_n": 3}
 RESULT = {"query": "тихая кофейня", "reranker": "v3-glm", "pool_size": 3,
@@ -69,7 +70,7 @@ def fake_cascade(delay=0.0, result=RESULT):
 # ───────────────────────── /search/stream ─────────────────────────
 
 def test_stream_sends_stages_then_result_equal_to_search(client, monkeypatch):
-    monkeypatch.setattr(demo, "cascade_data", fake_cascade())
+    monkeypatch.setattr(svc, "cascade_data", fake_cascade())
     r = client.post("/search/stream", json=BODY)
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
@@ -81,7 +82,7 @@ def test_stream_sends_stages_then_result_equal_to_search(client, monkeypatch):
 
 def test_events_do_not_wait_for_ping(client, api, monkeypatch):
     monkeypatch.setattr(api, "STREAM_PING_S", 10)
-    monkeypatch.setattr(demo, "cascade_data", fake_cascade())
+    monkeypatch.setattr(svc, "cascade_data", fake_cascade())
     t = time.perf_counter()
     r = client.post("/search/stream", json=BODY)
     assert time.perf_counter() - t < 1.0      # пинг — не задержка: поток кончился сразу после result
@@ -90,7 +91,7 @@ def test_events_do_not_wait_for_ping(client, api, monkeypatch):
 
 def test_ping_only_while_cascade_is_silent(client, api, monkeypatch):
     monkeypatch.setattr(api, "STREAM_PING_S", 0.05)
-    monkeypatch.setattr(demo, "cascade_data", fake_cascade(delay=0.3))
+    monkeypatch.setattr(svc, "cascade_data", fake_cascade(delay=0.3))
     frames = parse_sse(client.post("/search/stream", json=BODY).text)
     pings = [i for i, f in enumerate(frames) if f == ("comment", "ping")]
     stages = [i for i, f in enumerate(frames) if f[0] == "stage"]
@@ -101,13 +102,13 @@ def test_ping_only_while_cascade_is_silent(client, api, monkeypatch):
 def test_cascade_exception_becomes_error_result(client, monkeypatch):
     def boom(*a, **kw):
         raise RuntimeError("MPS упал")
-    monkeypatch.setattr(demo, "cascade_data", boom)
+    monkeypatch.setattr(svc, "cascade_data", boom)
     events = events_of(client.post("/search/stream", json=BODY).text)
     assert events == [("result", {"error": "server_error: RuntimeError: MPS упал"})]
 
 
 def test_nan_in_result_is_error_not_broken_stream(client, monkeypatch):
-    monkeypatch.setattr(demo, "cascade_data", fake_cascade(result={"score": float("nan")}))
+    monkeypatch.setattr(svc, "cascade_data", fake_cascade(result={"score": float("nan")}))
     events = events_of(client.post("/search/stream", json=BODY).text)
     assert events[-1][0] == "result"
     assert events[-1][1]["error"].startswith("server_error: ValueError")
@@ -125,37 +126,37 @@ def fake_attach(calls):
 
 
 def test_why_data_dedups_caps_and_keeps_order(monkeypatch):
-    monkeypatch.setattr(demo, "boot", lambda: None)
+    monkeypatch.setattr(resources, "boot", lambda: None)
     calls = []
-    monkeypatch.setattr(demo, "_attach_why", fake_attach(calls))
-    d = demo.why_data(" тихая кофейня ", [5, 3, 5, "7"] + list(range(100, 140)))
+    monkeypatch.setattr(why, "attach", fake_attach(calls))
+    d = svc.why_data(" тихая кофейня ", [5, 3, 5, "7"] + list(range(100, 140)))
     pids = [it["pid"] for it in d["items"]]
     assert d["query"] == "тихая кофейня"
-    assert pids[:3] == [5, 3, 7] and len(pids) == demo.WHY_MAX_PIDS
+    assert pids[:3] == [5, 3, 7] and len(pids) == why.WHY_MAX_PIDS
     assert calls == [pids]                    # кодируем один раз, уже без дублей и в пределах капа
     assert d["items"][0]["why"] == ["фрагмент 5"]
     assert d["timing_ms"]["why"] >= 0
 
 
 def test_why_data_encoder_failure_gives_empty_why(monkeypatch):
-    monkeypatch.setattr(demo, "boot", lambda: None)
+    monkeypatch.setattr(resources, "boot", lambda: None)
 
     def boom(query, items, q_vec=None):
         raise RuntimeError("MPS backend out of memory")
-    monkeypatch.setattr(demo, "_attach_why", boom)
-    d = demo.why_data("кофейня", [1, 2])
+    monkeypatch.setattr(why, "attach", boom)
+    d = svc.why_data("кофейня", [1, 2])
     assert d["items"] == [{"pid": 1, "why": [], "why_meta": []},
                           {"pid": 2, "why": [], "why_meta": []}]
 
 
 def test_why_data_empty_query(monkeypatch):
-    monkeypatch.setattr(demo, "boot", lambda: None)
-    assert demo.why_data("  ", [1]) == {"error": "empty_query"}
+    monkeypatch.setattr(resources, "boot", lambda: None)
+    assert svc.why_data("  ", [1]) == {"error": "empty_query"}
 
 
 def test_why_endpoint(client, monkeypatch):
-    monkeypatch.setattr(demo, "boot", lambda: None)
-    monkeypatch.setattr(demo, "_attach_why", fake_attach([]))
+    monkeypatch.setattr(resources, "boot", lambda: None)
+    monkeypatch.setattr(why, "attach", fake_attach([]))
     d = client.post("/why", json={"query": "кофейня", "pids": [3, 1]}).json()
     assert [(it["pid"], it["why"]) for it in d["items"]] == [(3, ["фрагмент 3"]), (1, ["фрагмент 1"])]
 
@@ -164,10 +165,10 @@ def test_why_endpoint(client, monkeypatch):
 
 def test_loaded_reranker_does_not_wait_for_lock(monkeypatch):
     """Фон-догрев держит _RR_LOCK, пока грузит ДРУГУЮ арку, — загруженная отдаётся без ожидания."""
-    monkeypatch.setitem(demo._RERANKERS, "org/model@rev", ("tok", "model", "scorer"))
+    monkeypatch.setitem(rerankers._CACHE, "org/model@rev", ("tok", "model", "scorer"))
     got = []
-    t = threading.Thread(target=lambda: got.append(demo.get_reranker("org/model@rev")), daemon=True)
-    with demo._RR_LOCK:
+    t = threading.Thread(target=lambda: got.append(rerankers.get_reranker("org/model@rev")), daemon=True)
+    with rerankers._LOCK:
         t.start()
         t.join(timeout=1)
     assert got == [("tok", "model", "scorer")]

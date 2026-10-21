@@ -2,7 +2,7 @@
 """
 dump_showcase.py — предпосчитать примеры выдачи для онбординга (frontend/showcase.json).
 
-Гонять ТАМ, где модели загружены (Colab-бэкенд, после app_demo.boot). Кладёт showcase.json
+Гонять ТАМ, где модели загружены (Colab-бэкенд, после src.service.boot). Кладёт showcase.json
 в оба фронта. Онбординг показывает эти примеры СТАТИЧНО — даже до подключения бэкенда.
 
 Запросы намеренно смешанные: хорошие (broad/narrow) + «плохие» (опечатки/сленг) — честно
@@ -17,7 +17,7 @@ import json
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import app_demo
+import src.service as svc
 
 SHOWCASE = [
     ("уютная кофейня поработать с ноутбуком", "good", "широкий запрос — уверенно находит"),
@@ -35,12 +35,12 @@ def main():
     ap.add_argument("--topk", type=int, default=3)
     args = ap.parse_args()
 
-    app_demo.boot()
-    app_demo.get_reranker(app_demo.RERANKERS_UI[args.reranker])
+    svc.boot()
+    svc.get_reranker(svc.RERANKERS_UI[args.reranker])
 
     out = []
     for q, label, note in SHOWCASE:
-        d = app_demo.cascade_data(q, args.reranker, app_demo.DEFAULT_POOL, args.topk)
+        d = svc.cascade_data(q, args.reranker, svc.DEFAULT_POOL, args.topk)
         if "error" in d:
             print("пропуск (error):", q, d["error"]); continue
         out.append({"query": q, "label": label, "note": note,

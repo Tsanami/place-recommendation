@@ -27,7 +27,7 @@ import time
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import app_demo
+import src.service as svc
 
 FRONT = "frontend-html/index.html"
 OUT = "frontend-html/fixtures.json"
@@ -76,11 +76,11 @@ def main():
     print(f"запросов: {len(qs)} | арка: {args.reranker} | пул {args.pool} | топ {args.topn}")
     check_gold(qs)
 
-    app_demo.boot()
+    svc.boot()
     out, t0 = {}, time.time()
     for i, q in enumerate(qs, 1):
         t = time.time()
-        d = app_demo.cascade_data(q, args.reranker, args.pool, args.topn, judge=True)
+        d = svc.cascade_data(q, args.reranker, args.pool, args.topn, judge=True)
         if "error" in d:
             print(f"  [{i}/{len(qs)}] ПРОПУСК «{q}»: {d['error']}")
             continue
@@ -96,8 +96,8 @@ def main():
                        "reranker": args.reranker,
                        "pool_size": args.pool,
                        "top_n": args.topn,
-                       "metrics_k": app_demo.METRICS_K,
-                       "judge": app_demo.judge_status(),   # источник оценок судьи (или причина, почему их нет)
+                       "metrics_k": svc.METRICS_K,
+                       "judge": svc.judge_status(),   # источник оценок судьи (или причина, почему их нет)
                        "n_queries": len(out),
                        "queries": out}, f, ensure_ascii=False)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Прогон стресс-набора через путь демки (app_demo.cascade_data) — ТОЛЬКО на CUDA (кластер)
+Прогон стресс-набора через путь демки (src.service.cascade_data) — ТОЛЬКО на CUDA (кластер)
 ========================================================================================
 Что видит пользователь демки, то и меряем: ретривер (jina + BM25 + фото, RRF) → пул 100 →
 реранкер v3-glm (документ reranker) → дедуп сетевых дублей по названию. why/judge выключены.
@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT))
 
 DEFAULT_QUERIES = "data/stress_queries.jsonl"
 DEFAULT_OUT_DIR = "results/stress_runs"
-DEFAULT_RERANKER = "v3-glm"          # дефолтная арка демки (первая в app_demo.RERANKERS_UI)
+DEFAULT_RERANKER = "v3-glm"          # дефолтная арка демки (первая в src.service.RERANKERS_UI)
 POOL = 100                           # прод-глубина пула
 TOPN = 100                           # сохраняем всю переранжированную глубину (нужна для «пост-фильтра»)
 TOP_DETAIL = 20                      # карточек с названием/категориями — для чтения глазами
@@ -93,16 +93,17 @@ def main():
     if not todo:
         return
 
-    import app_demo as demo
-    demo.boot()
-    dev = str(getattr(demo.CTX, "device", "?"))
+    import src.service as svc
+    svc.boot()
+    dev = str(getattr(svc.resources.CTX, "device", "?"))
     if dev != "cuda" and not args.allow_non_cuda:
         sys.exit(f"[stress_run] device={dev}: прогон только на CUDA (кластер). На маке jina на MPS "
                  f"валит процесс на длинных сериях (exit 133). Флаг --allow-non-cuda — на свой риск.")
-    if args.variant == "on" and demo._GAZ is None:
-        sys.exit(f"[stress_run] справочник мест не загружен ({demo._GAZ_STATUS}) — вариант on бессмыслен")
-    if args.reranker not in demo.RERANKERS_UI:
-        sys.exit(f"[stress_run] нет арки {args.reranker}; есть {list(demo.RERANKERS_UI)}")
+    geo = svc.geo_status()
+    if args.variant == "on" and not geo["available"]:
+        sys.exit(f"[stress_run] справочник мест не загружен ({geo['reason']}) — вариант on бессмыслен")
+    if args.reranker not in svc.RERANKERS_UI:
+        sys.exit(f"[stress_run] нет арки {args.reranker}; есть {list(svc.RERANKERS_UI)}")
 
     t_all = time.perf_counter()
     with open(out, "a", encoding="utf-8") as f:
@@ -110,7 +111,7 @@ def main():
             rec = {"qid": q["qid"], "cluster": q["cluster"], "variant": args.variant, "query": q["query"]}
             parsed = None
             if args.variant == "on":
-                gi = demo._geo_intent(q["query"])
+                gi = svc.geo_intent(q["query"])
                 parsed = gi.to_dict() if gi is not None else None
                 rec["parsed"] = parsed
                 if parsed is None:                    # место не распознано → выдача = off
@@ -119,8 +120,8 @@ def main():
                     f.flush()
                     continue
             t = time.perf_counter()
-            d = demo.cascade_data(q["query"], args.reranker, POOL, TOPN, why=False, judge=False,
-                                  geo=(args.variant == "on"))
+            d = svc.cascade_data(q["query"], args.reranker, POOL, TOPN, why=False, judge=False,
+                                 geo=(args.variant == "on"))
             if "error" in d:
                 rec["error"] = d["error"]
             else:

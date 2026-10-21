@@ -2,7 +2,7 @@
 # ═══════════════════════════════════════════════════════════════════════════
 # Стресс-набор целиком на A100: прогон демки → задачи судье → судья Llama → отчёт по кластерам.
 #
-#   1. scripts/stress_run.py  — data/stress_queries.jsonl через app_demo.cascade_data (CUDA):
+#   1. scripts/stress_run.py  — data/stress_queries.jsonl через src.service.cascade_data (CUDA):
 #        вариант off (как сейчас) для всех запросов, вариант on (разбор «что + где») —
 #        где место распознано. Печатает до/после для «шаурма у чистых прудов/у покровки».
 #   2. scripts/stress_tasks.py — только недостающие пары «запрос — место» (gold-кэш Llama
@@ -16,7 +16,7 @@
 # и VLLM_VENV (судья, как в judge_gold_qwen72b_a100.sbatch).
 #
 # ПЕРЕНЕСТИ НА КЛАСТЕР (с мака: bash scripts/stress_sync.sh to <user@host>):
-#   код ветки (scripts/, src/, app_demo.py, rerank_stage3.py, configs/, gold_criteria.md),
+#   код ветки (scripts/, src/ — в т.ч. src/service/, rerank_stage3.py, configs/, gold_criteria.md),
 #   data/{stress_queries.jsonl,gazetteer.json,geo_map.csv,aspects_hours_map.csv,photo_map.csv},
 #   vectorized_output/{faiss_text.index,faiss_photo_mean.index,places_metadata.csv,bm25_cache.pkl},
 #   judge_files/judge_cache_goldcrit_llama_cot.jsonl, outputs_results/gold_queries.jsonl
@@ -89,7 +89,8 @@ cd "$REPO"
 # ─────────────────────────────────────────────────────────────────────────
 # 0. ВХОДНЫЕ ФАЙЛЫ — fail-fast ДО окружения и GPU
 # ─────────────────────────────────────────────────────────────────────────
-NEED=(configs/pipeline.yaml app_demo.py rerank_stage3.py src/geo_intent.py src/retrieval.py
+NEED=(configs/pipeline.yaml rerank_stage3.py src/geo_intent.py src/retrieval.py
+      src/service/{__init__,cascade,resources,rerankers,why,summary,text,items,filters,judge_view}.py
       scripts/stress_run.py scripts/stress_tasks.py scripts/stress_report.py scripts/judge_local_kaggle.py
       scripts/stress_requirements.txt data/stress_queries.jsonl data/gazetteer.json data/geo_map.csv
       data/aspects_hours_map.csv data/photo_map.csv

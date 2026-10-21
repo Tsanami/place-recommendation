@@ -1535,7 +1535,7 @@
       return 2 * R * Math.asin(Math.sqrt(h));
     }
 
-    // зеркало app_demo._filter_eval: явное нарушение → скрыть; нет данных → оставить с пометкой
+    // зеркало src/service/filters.py::evaluate: явное нарушение → скрыть; нет данных → оставить с пометкой
     function filterEval(item, f) {
       const reasons = [], unknown = [];
       if (f.category) {
@@ -1605,7 +1605,7 @@
         if (!bj.pool_grades || !k) {            // фикстура до src/ranking_metrics: пересчитать нечем
           d.judge = { matched: false, reason: "stale_fixtures", source: bj.source };
         } else {
-          const m = metricsItems.length     // пустая выдача → null, как app_demo._judge_metrics
+          const m = metricsItems.length     // пустая выдача → null, как src/service/judge_view.py::_judge_metrics
             ? RankingMetrics.queryMetrics(metricsItems.map((it) => it.pid), bj.pool_grades, k) : null;
           if (m) m.shown = shown.length;
           d.judge = Object.assign({}, bj, {

@@ -2,8 +2,8 @@
 """
 backend/api.py — FastAPI-бэкенд каскада retrieve→rerank (под самописный фронт).
 
-Отдаёт СТРУКТУРНЫЙ JSON (не HTML Gradio) — переиспользует app_demo.cascade_data() из корня
-репо, т.е. ту же логику, что Gradio-демо и прод-каскад. Модели грузятся раз на старте.
+Отдаёт СТРУКТУРНЫЙ JSON — тонкая обёртка над сервисом src/service (cascade_data, why_data, status):
+ту же логику зовут скрипты (dump_fixtures, stress_run). Модели грузятся раз на старте.
 
 Эндпоинты:
   GET  /health     — жив ли бэкенд, device, число мест, какие реранкеры прогреты
@@ -16,7 +16,7 @@ backend/api.py — FastAPI-бэкенд каскада retrieve→rerank (под
   POST /why        — {query, pids} → «почему подходит» для карточек одной страницы выдачи
                      (поэтапная выдача — §10 docs/search_contract.md)
 
-ЗАПУСКАТЬ ИЗ КОРНЯ РЕПО (app_demo грузит configs/pipeline.yaml относительно CWD):
+ЗАПУСКАТЬ ИЗ КОРНЯ РЕПО (сервис грузит configs/pipeline.yaml и данные относительно CWD):
 
   # локально:  uvicorn backend.api:app --host 0.0.0.0 --port 8000
   # Colab (GPU) + публичный туннель для фронта:
@@ -36,7 +36,7 @@ import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-# корень репо в path — чтобы найти app_demo, src, rerank_stage3
+# корень репо в path — чтобы найти src и rerank_stage3
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI
@@ -45,7 +45,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-import app_demo as demo
+import src.service as svc
 
 _FRONTEND = Path(__file__).resolve().parents[1] / "frontend-html"   # single-file UI отдаём с бэкенда
 STREAM_PING_S = 10      # /search/stream: пинг-комментарий, ТОЛЬКО если каскад молчит дольше. Туннель
@@ -55,14 +55,14 @@ STREAM_PING_S = 10      # /search/stream: пинг-комментарий, ТО�
 
 def _preload_and_warm():
     """Дефолтный реранкер синхронно (быстрый первый /search), остальные — в фоне."""
-    demo.boot()
-    labels = list(demo.RERANKERS_UI)
-    demo.get_reranker(demo.RERANKERS_UI[labels[0]])
+    svc.boot()
+    labels = list(svc.RERANKERS_UI)
+    svc.get_reranker(svc.RERANKERS_UI[labels[0]])
 
     def warm():
         for lbl in labels[1:]:
             try:
-                demo.get_reranker(demo.RERANKERS_UI[lbl])
+                svc.get_reranker(svc.RERANKERS_UI[lbl])
             except Exception:
                 pass
     threading.Thread(target=warm, daemon=True).start()
@@ -82,8 +82,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],
 class SearchReq(BaseModel):
     query: str
     reranker: str | None = None                 # метка арки; None → дефолтная
-    pool_size: int = demo.DEFAULT_POOL
-    top_n: int = demo.DEFAULT_TOPN
+    pool_size: int = svc.DEFAULT_POOL
+    top_n: int = svc.DEFAULT_TOPN
     sort_by: str = "relevance"                  # relevance|rating|reviews — принцип ранжирования выдачи
     judge: bool = False                         # приклеить оценки судьи (только gold-запросы) + метрики
     filters: dict | None = None                 # драфт-фильтрация: {category, min_rating, max_dist_km,
@@ -146,34 +146,19 @@ def ranking_metrics_js():
 
 @app.get("/health")
 def health():
-    ready = demo.CTX is not None
-    return {"ok": ready,
-            "device": str(getattr(demo.CTX, "device", "?")) if ready else None,
-            "n_places": len(demo.CTX.meta_by_pid) if ready else 0,
-            "loaded_rerankers": list(demo._RERANKERS),
-            # доступны ли оценки судьи и ПОЧЕМУ нет: judge-кэш и gold_queries.jsonl не едут
-            # с репо (gitignored) — без этого поля пропажа файла молча выглядит как «не gold»
-            "judge": demo.judge_status(),
-            # разбор «что + где»: справочник мест загружен? (нет файла → гео молча выключено бы)
-            "geo": demo.geo_status(),
-            # контракт выдачи: на какой глубине считаются метрики судьи и как настроен блок «почему»
-            # (фронту нужно, чтобы подписывать панель «prec@10», а не «prec@сколько показано»)
-            "metrics_k": demo.METRICS_K,
-            "why": {"min_score": demo.WHY_MIN_SCORE, "max_fragments": demo.WHY_MAX_FRAGMENTS,
-                    "max_chars": demo.WHY_MAX_CHARS}}
+    """Готов ли сервис, устройство, прогретые арки, судья и гео (с причинами) — см. svc.status."""
+    return svc.status()
 
 
 @app.get("/rerankers")
 def rerankers():
-    labels = list(demo.RERANKERS_UI)
-    return {"rerankers": labels, "default": labels[0], "info": demo.RERANKER_INFO,
-            "loaded": list(demo._RERANKERS)}
+    return svc.reranker_listing()
 
 
 @app.get("/categories")
 def categories(n: int = 40):
     """Топ категорий корпуса — для дропдауна драфт-фильтра на фронте."""
-    return {"categories": demo.top_categories(n)}
+    return {"categories": svc.top_categories(n)}
 
 
 def _guarded(fn, *args, **kwargs):
@@ -189,8 +174,8 @@ def _guarded(fn, *args, **kwargs):
 
 def _cascade(req, on_stage=None):
     """Один вызов каскада на /search и /search/stream — ответы обоих совпадают по построению."""
-    label = req.reranker or list(demo.RERANKERS_UI)[0]
-    return _guarded(demo.cascade_data, req.query, label, req.pool_size, req.top_n,
+    label = req.reranker or list(svc.RERANKERS_UI)[0]
+    return _guarded(svc.cascade_data, req.query, label, req.pool_size, req.top_n,
                     sort_by=req.sort_by, judge=req.judge, filters=req.filters, why=req.why,
                     on_stage=on_stage, geo=req.geo)
 
@@ -248,5 +233,5 @@ def search_stream(req: SearchReq):
 @app.post("/why")
 def why(req: WhyReq):
     """«Почему подходит» отдельной порцией: фронт рисует выдачу из /search/stream без why
-    и догружает блоки по странице (10 карточек) — см. app_demo.why_data."""
-    return _guarded(demo.why_data, req.query, req.pids)
+    и догружает блоки по странице (10 карточек) — см. src/service/why.py::why_data."""
+    return _guarded(svc.why_data, req.query, req.pids)
