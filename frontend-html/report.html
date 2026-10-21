@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Трудные сценарии · Места</title>
+  <!-- dev-страница демки: метрики по сценариям стресс-набора. Данные — stress_report.json
+       (scripts/export_stress_report.py из results/problem_clusters.json). Открывается кнопкой
+       в левом верхнем углу главного экрана (видна в Dev Mode). -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root { --ink: #1A1A1A; --muted: rgba(26,26,26,.5); --line: rgba(26,26,26,.08); --terra: #E4572E; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #FAF8F5; color: var(--ink); font: 14px/1.45 'Onest', system-ui, sans-serif;
+           -webkit-font-smoothing: antialiased; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 28px 20px 64px; }
+    a { color: inherit; }
+    .back { font-size: 13px; color: var(--muted); text-decoration: none; }
+    .back:hover { color: var(--terra); }
+    h1 { font: 700 26px/1.2 'Unbounded', system-ui, sans-serif; margin: 18px 0 6px; letter-spacing: -.01em; }
+    .run { color: var(--muted); font-size: 13px; margin: 0 0 22px; }
+    .table-wrap { overflow-x: auto; background: #fff; border-radius: 16px; box-shadow: 0 0 0 1px var(--line); }
+    table { border-collapse: collapse; width: 100%; min-width: 1060px; }
+    th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 12px 12px 10px;
+         border-bottom: 1px solid var(--line); white-space: nowrap; }
+    td { padding: 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    tr:last-child td { border-bottom: 0; }
+    tr.control td { background: rgba(26,26,26,.025); }
+    .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .name { font-weight: 600; }
+    .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .tier { white-space: nowrap; }
+    .tier::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                    margin-right: 6px; background: currentColor; }
+    .t-heavy { color: var(--terra); } .t-notable { color: #C98A1E; } .t-ok { color: #0F8A7E; }
+    .t-out { color: #8A8A8A; } .t-control { color: rgba(26,26,26,.45); }
+    .ex { display: block; text-decoration: none; margin-bottom: 6px; }
+    .ex:last-child { margin-bottom: 0; }
+    .ex .q { border-bottom: 1px solid rgba(228,87,46,.35); }
+    .ex:hover .q { color: var(--terra); border-color: var(--terra); }
+    .notes { margin-top: 26px; color: var(--muted); font-size: 13px; max-width: 860px; }
+    .notes p { margin: 0 0 8px; }
+    .notes b { color: var(--ink); font-weight: 500; }
+    .err { color: var(--terra); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="./">← к поиску</a>
+    <h1>Трудные сценарии</h1>
+    <p class="run" id="run">загружаю stress_report.json…</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Сценарий</th><th>Уровень</th><th>Запросов</th><th>prec@10</th><th>s@1</th>
+            <th>Δ prec@10 к контролю</th><th>Своя проверка (без судьи)</th><th>Примеры запросов</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <section class="notes">
+      <p><b>prec@10</b> — доля подходящих мест среди первых 10 (оценка судьи 2–3). <b>s@1</b> — подходит ли первое место.</p>
+      <p><b>Δ к контролю</b> — насколько prec@10 ниже, чем у обычных запросов из gold; в скобках 95% интервал.
+        У английского, транслита и опечаток — разность с тем же запросом по-русски (парная).</p>
+      <p><b>Своя проверка</b> — то, чего судья не видит: исключённое, часы, цена, рейтинг, расстояние. Это грубая
+        проверка по тексту мест; «провал» — запрос, на котором она не прошла.</p>
+      <p id="drift"></p>
+      <p>Пример открывает поиск в демке: с бэкендом — живая выдача, офлайн — только запросы из демо-данных.
+        Полный разбор с причинами и планами починки — <code>results/problem_clusters.md</code>.</p>
+    </section>
+  </div>
+
+  <script>
+    const TIER_CLASS = { "тяжёлый": "t-heavy", "заметный": "t-notable", "в норме": "t-ok",
+                         "нет в корпусе": "t-out", "контроль": "t-control" };
+
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    // 2 знака, «−» вместо дефиса; «−0.00» не показываем — это ноль
+    function f2(x, signed) {
+      if (x == null) return "—";
+      if (Math.abs(x) < 0.005) return "0.00";
+      const s = Math.abs(x).toFixed(2);
+      return x < 0 ? "−" + s : (signed ? "+" + s : s);
+    }
+    const pct = (x) => (x == null ? "—" : Math.round(x * 100) + "%");
+    // 1 запрос, 2 запроса, 5 запросов
+    function plural(n, forms) {
+      const m10 = n % 10, m100 = n % 100;
+      return forms[m10 === 1 && m100 !== 11 ? 0 : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 1 : 2];
+    }
+
+    function deltaCell(d) {
+      if (!d) return "—";
+      return `${f2(d.mean, true)} <span class="sub">[${f2(d.lo, true)}; ${f2(d.hi, true)}]${d.paired ? " · парная" : ""}</span>`;
+    }
+
+    function checkCell(c) {
+      if (!c) return "—";
+      if (c.before !== undefined)                       // гео: до и после разбора «что + где»
+        return `${esc(c.label)}: ${f2(c.before)} → <b>${f2(c.after)}</b><div class="sub">${esc(c.note || "")}</div>`;
+      const fails = c.of ? `<div class="sub">провал в ${c.fails} из ${c.of}</div>` : "";
+      return c.value == null ? `${esc(c.label)}${fails}` : `${esc(c.label)}: ${pct(c.value)}${fails}`;
+    }
+
+    function exampleLink(e, c) {
+      let extra = `prec@10 ${f2(e.prec10)}`;
+      if (e.joint10_before !== undefined) extra += ` · подходит и рядом ${f2(e.joint10_before)} → ${f2(e.joint10_after)}`;
+      else if (e.check !== undefined && c) extra += ` · ${esc(c.label)} ${pct(e.check)}`;
+      return `<a class="ex" href="./?q=${encodeURIComponent(e.query)}" title="Открыть поиск в демке">
+                <span class="q">«${esc(e.query)}»</span><div class="sub">${extra}</div></a>`;
+    }
+
+    function row(s) {
+      return `<tr class="${s.id === "control" ? "control" : ""}">
+        <td><div class="name">${esc(s.name)}</div><div class="sub">${esc(s.what)}</div></td>
+        <td><span class="tier ${TIER_CLASS[s.tier] || ""}">${esc(s.tier)}</span></td>
+        <td class="num">${s.n}</td>
+        <td class="num">${f2(s.prec10)}</td>
+        <td class="num">${f2(s.s1)}</td>
+        <td class="num">${deltaCell(s.delta)}</td>
+        <td>${checkCell(s.check)}</td>
+        <td>${s.examples.map((e) => exampleLink(e, s.check)).join("")}</td>
+      </tr>`;
+    }
+
+    (async () => {
+      try {
+        const d = await (await fetch("./stress_report.json", { cache: "no-store" })).json();
+        const r = d.run || {};
+        document.getElementById("run").textContent =
+          `Стресс-набор: ${r.n_queries} ${plural(r.n_queries, ["запрос", "запроса", "запросов"])}, `
+          + `${r.n_scenarios} ${plural(r.n_scenarios, ["сценарий", "сценария", "сценариев"])} · прогон ${r.date} на ${r.where}`
+          + ` · реранкер ${r.reranker}, пул ${r.pool} · судья ${String(r.judge || "").split(",")[0]}`
+          + ` · метрики по первым ${r.depth} местам · контроль: prec@10 ${f2(d.control.prec10)}, s@1 ${f2(d.control.s1)}`;
+        if (r.judge_agreement_binary != null)
+          document.getElementById("drift").innerHTML = `<b>Надёжность.</b> Повторно оценённые пары судья совпадает с собой`
+            + ` в ${pct(r.judge_agreement_binary)} бинарных вердиктов — разницам меньше ~0.1 не верить.`;
+        document.getElementById("rows").innerHTML = d.scenarios.map(row).join("");
+      } catch (e) {
+        document.getElementById("run").innerHTML =
+          `<span class="err">Нет stress_report.json рядом со страницей — собрать: python scripts/export_stress_report.py</span>`;
+      }
+    })();
+  </script>
+</body>
+</html>

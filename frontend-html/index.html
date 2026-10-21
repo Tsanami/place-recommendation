@@ -203,6 +203,10 @@
       transition: opacity .25s ease, transform .25s ease;
     }
     body.dev .dev-info { opacity: 1; transform: none; pointer-events: auto; }
+    /* кнопка «Трудные сценарии» (report.html): dev-элемент только главного экрана — на выдаче прячем.
+       transition свой: tailwind-утилита transition-colors затёрла бы появление .dev-info */
+    #reportBtn { transition: opacity .25s ease, transform .25s ease, color .15s ease, box-shadow .15s ease; }
+    body.searched #reportBtn { opacity: 0; transform: translateY(-4px) scale(.96); pointer-events: none; }
     /* блочные dev-панели: высота едет через grid-rows 0fr→1fr, место в потоке не резервируется */
     .dev-block { display: grid; grid-template-rows: 0fr; opacity: 0;
                  transition: grid-template-rows .35s cubic-bezier(.4,0,.2,1), opacity .25s ease; }
@@ -277,6 +281,16 @@
 </head>
 
 <body>
+  <!-- dev: отчёт по трудным сценариям стресс-набора (report.html) — виден в Dev Mode, только на главном экране -->
+  <a id="reportBtn" href="./report.html" title="Метрики выдачи по трудным сценариям (стресс-набор)"
+     class="dev-info fixed top-4 left-4 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full
+            bg-white text-[13px] text-ink/60 ring-1 ring-ink/10 hover:text-terra hover:ring-terra/40
+            shadow-[0_2px_12px_-6px_rgba(26,26,26,.25)]">
+    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+         stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+    Трудные сценарии
+  </a>
+
   <!-- ═══════════ ДОК ПОИСКА: экран 1 — по центру, после поиска — sticky-хедер ═══════════ -->
   <div class="dock">
     <div class="dock-inner">
@@ -483,7 +497,7 @@
     const MAP_FIT_PADDING = 40;     // px вокруг bounds
     const MAP_FIT_MAX_ZOOM = 15;    // не приближаться ближе этого зума на одиночной точке
     const MAP_CLUSTER_RADIUS = 46;  // px склейки пинов в кластер
-    const MAP_DEFAULT_ON = true;    // карта включена по умолчанию (перекрывается localStorage)
+    const MAP_DEFAULT_ON = false;   // карта по умолчанию выключена (явный выбор тумблером помнит localStorage)
     const MAP_ANIM_MS = 420;        // длительность CSS-перехода дорожки грида (см. #layout)
     // Крутилка поэтапной выдачи. Подпись = то, что бэкенд делает СЕЙЧАС: этап приходит событием
     // stage из /search/stream. Несколько фраз = долгий этап, они сменяют друг друга по кругу.
@@ -2114,12 +2128,26 @@
     // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
     const _exp = (new URLSearchParams(location.search).get("api") || lsGet(LS.api, "") || "");
     if (_exp) $("api").value = _exp;
+    // index.html?q=<запрос> → сразу искать (кликабельные примеры report.html). Адрес — разовая
+    // команда: чистим его сразу, иначе следующий поиск жил бы под чужим ?q=, а обновление
+    // страницы повторяло бы старый запрос. Зовём после checkHealth — к этому моменту известно,
+    // бэкенд это или офлайн.
+    function runUrlQuery() {
+      const p = new URLSearchParams(location.search);
+      const q = URL_QUERY_KEYS.map((k) => p.get(k)).find((v) => v && v.trim());
+      if (!q) return;
+      clearUrlState();
+      $("q").value = q.trim();
+      search();
+    }
+
     loadFixtures()
       .then(() => checkHealth())
       .then((ok) => {
         if (ok) { loadRerankers(); loadCategories(); }
         else { categoriesFromFixtures(); }
         applyRerankerSource();
+        runUrlQuery();
       });
     loadShowcase();
   </script>
