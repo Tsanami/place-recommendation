@@ -164,13 +164,18 @@ def embed(text):
 
 
 class FakeModel:
-    """encode_text как у jina: нормированные векторы, батчи. Маркеры в тексте включают сбои."""
+    """encode_text как у jina: нормированные векторы, батчи. Маркеры в тексте включают сбои;
+    calls — (сколько текстов, батч) на каждый успешный вызов."""
+
+    def __init__(self):
+        self.calls = []
 
     def encode_text(self, texts, max_length=None, batch_size=32, show_progress_bar=False, **kw):
         if any(FAIL_MARK in t for t in texts):
             raise RuntimeError("encoder boom (фейк)")
         if batch_size > 8 and any(OOM_MARK in t for t in texts):
             raise RuntimeError("MPS backend out of memory (фейк)")
+        self.calls.append((len(texts), batch_size))
         return np.stack([embed(t) for t in texts])
 
 
@@ -220,6 +225,9 @@ def anchor(gaz):
 
 
 def geo_map(gaz, variant="all"):
+    """pid → (lat, lng). Без справочника (gaz=None) координат нет — для тестов, где гео не нужно."""
+    if gaz is None:
+        return {}
     lat0, lng0 = anchor(gaz)
     out, k = {}, 0
     for p in PLACES:
@@ -280,11 +288,12 @@ class World:
         self.mp, self.svc, self.gaz = mp, svc, gaz
         self.res, self.why, self.summary, self.filters, self.judge = resources, why, summary, filters, judge_view
         self.files = write_judge_files(tmp)
+        self.ctx = make_ctx()
         mp.setattr(resources, "boot", lambda: None)
-        mp.setattr(resources, "CTX", make_ctx())
+        mp.setattr(resources, "CTX", self.ctx)
         mp.setattr(resources, "_PHOTOS", photos())
         mp.setattr(resources, "_GAZ", gaz)
-        mp.setattr(resources, "_GAZ_STATUS", "ok")
+        mp.setattr(resources, "_GAZ_STATUS", "ok" if gaz is not None else "missing")
         mp.setattr(rerankers, "_CACHE", {hf: (None, None, scorer) for hf in rerankers.RERANKERS_UI.values()})
         for name in ("semantic", "fulltext", "photo"):
             mp.setattr(R, f"{name}_search",

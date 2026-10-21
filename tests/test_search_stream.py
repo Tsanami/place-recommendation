@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Поэтапная выдача: поток /search/stream, «почему подходит» порциями (/why), быстрый путь реранкера.
 
-Без моделей: каскад и кодировщик подменены — проверяем протокол потока и сборку ответов.
+Без моделей: для протокола потока каскад подменён на уровне сервиса (то, что видит бэкенд);
+«почему подходит» — через интерфейс на общем фейковом мире (tests/fake_service.py).
 Живая проверка на моделях — вручную (см. docs/search_contract.md §10)."""
 import json
 import threading
@@ -10,7 +11,7 @@ import time
 import pytest
 
 import src.service as svc
-from src.service import rerankers, resources, why
+from src.service import rerankers, why
 
 BODY = {"query": "тихая кофейня", "reranker": "v3-glm", "pool_size": 3, "top_n": 3}
 RESULT = {"query": "тихая кофейня", "reranker": "v3-glm", "pool_size": 3,
@@ -114,51 +115,43 @@ def test_nan_in_result_is_error_not_broken_stream(client, monkeypatch):
     assert events[-1][1]["error"].startswith("server_error: ValueError")
 
 
-# ───────────────────────── /why и why_data ─────────────────────────
+# ─────────────── /why и why_data — на общем фейковом мире (tests/fake_service.py) ───────────────
 
-def fake_attach(calls):
-    def run(query, items, q_vec=None):
-        calls.append([it["pid"] for it in items])
-        for it in items:
-            frag = f"фрагмент {it['pid']}"
-            it["why"], it["why_meta"] = [frag], [{"text": frag, "source": "review", "score": 0.5}]
-    return run
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    import fake_service as F
+    _, w = F.install(monkeypatch, tmp_path, gaz=None)           # гео для «почему подходит» не нужно
+    w.F = F
+    return w
 
 
-def test_why_data_dedups_caps_and_keeps_order(monkeypatch):
-    monkeypatch.setattr(resources, "boot", lambda: None)
-    calls = []
-    monkeypatch.setattr(why, "attach", fake_attach(calls))
+def test_why_data_dedups_caps_and_keeps_order(world):
     d = svc.why_data(" тихая кофейня ", [5, 3, 5, "7"] + list(range(100, 140)))
     pids = [it["pid"] for it in d["items"]]
     assert d["query"] == "тихая кофейня"
-    assert pids[:3] == [5, 3, 7] and len(pids) == why.WHY_MAX_PIDS
-    assert calls == [pids]                    # кодируем один раз, уже без дублей и в пределах капа
-    assert d["items"][0]["why"] == ["фрагмент 5"]
+    assert pids[:3] == [5, 3, 7] and len(pids) == len(set(pids)) == why.WHY_MAX_PIDS
+    assert len(world.ctx.model.calls) == 1        # вся порция — одним вызовом кодировщика
+    assert all(len(it["why"]) <= why.WHY_MAX_FRAGMENTS for it in d["items"])
     assert d["timing_ms"]["why"] >= 0
 
 
-def test_why_data_encoder_failure_gives_empty_why(monkeypatch):
-    monkeypatch.setattr(resources, "boot", lambda: None)
-
-    def boom(query, items, q_vec=None):
-        raise RuntimeError("MPS backend out of memory")
-    monkeypatch.setattr(why, "attach", boom)
-    d = svc.why_data("кофейня", [1, 2])
+def test_why_data_encoder_failure_gives_empty_why(world):
+    d = svc.why_data(f"{world.F.FAIL_MARK} кофейня", [1, 2])   # кодировщик падает (на MPS ловили OOM)
     assert d["items"] == [{"pid": 1, "why": [], "why_meta": []},
                           {"pid": 2, "why": [], "why_meta": []}]
 
 
-def test_why_data_empty_query(monkeypatch):
-    monkeypatch.setattr(resources, "boot", lambda: None)
+def test_why_data_empty_query(world):
     assert svc.why_data("  ", [1]) == {"error": "empty_query"}
 
 
-def test_why_endpoint(client, monkeypatch):
-    monkeypatch.setattr(resources, "boot", lambda: None)
-    monkeypatch.setattr(why, "attach", fake_attach([]))
-    d = client.post("/why", json={"query": "кофейня", "pids": [3, 1]}).json()
-    assert [(it["pid"], it["why"]) for it in d["items"]] == [(3, ["фрагмент 3"]), (1, ["фрагмент 1"])]
+def test_why_endpoint_matches_why_data(client, world):
+    q = world.F.GOLD["g000"]
+    d = client.post("/why", json={"query": q, "pids": [0, 18, 3]}).json()
+    assert [it["pid"] for it in d["items"]] == [0, 18, 3]
+    assert any(it["why"] for it in d["items"])     # у мира есть фрагменты под этот запрос
+    want = svc.why_data(q, [0, 18, 3])
+    assert [(it["pid"], it["why"]) for it in d["items"]] == [(it["pid"], it["why"]) for it in want["items"]]
 
 
 # ───────────────────────── get_reranker ─────────────────────────
