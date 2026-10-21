@@ -35,8 +35,8 @@ log = logging.getLogger("demo")
 
 # ─────────────────────────── параметры ───────────────────────────
 CONFIG = "configs/pipeline.yaml"
-DEFAULT_POOL = 100          # ПРОД-глубина: реранкер переупорядочивает весь пул 100 — как в eval (07)
-                            # и в generate_candidates. Было 50 ради скорости UI на CPU/MPS.
+DEFAULT_POOL = 100          # ПРОД-глубина: реранкер переупорядочивает весь пул 100 — как в eval (07).
+                            # Было 50 ради скорости UI на CPU/MPS.
 DEFAULT_TOPN = 100          # отдаём фронту ВСЮ переранжированную глубину: он листает её сам
                             # (по 10 на страницу) и своей пагинацией показывает скрытых фильтром.
 GRADIO_TOPN = 10            # ...но встроенный Gradio-UI рисует две колонки карточек HTML-ом —
@@ -1018,13 +1018,13 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
             filters = {k: v for k, v in filters.items() if k != "max_dist_km"}
             geo_block["user_radius_ignored"] = True
 
-    # ── ретрив (замеряем латентность) ── прод-верно: [:pool_size] (rank_for_query(all) даёт ~3×k)
+    # ── ретрив (замеряем латентность): пул ≤ pool_size — весь его переупорядочит реранкер ──
     stage("retrieval", **({"where": gi.where} if gi is not None else {}))
     t0 = time.perf_counter()
     sem = bm = ph = frozenset()
     if gi is None:
         with _ENC_LOCK:                    # jina кодирует запрос — один проход за раз (см. _ENC_LOCK)
-            pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)[:pool_size]
+            pool = R.rank_for_query(CTX, query, mode="all", k=pool_size)
         if not pool:
             return {"error": "empty_pool"}
         if with_sources:                   # 3 доп. поиска (для тегов источников) — вариант B их не показывает
@@ -1039,8 +1039,7 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         weights = CTX.cfg["rrf_weights"]
         plausible, _ = R.fuse(full, weights, k=GEO_PLAUSIBLE_TOP)
         dist_all = _geo_dists(gi.points)
-        area_r0, rmax, steps, inside = choose_area(dist_all, gi.r0_km,
-                                                   plausible=plausible[:GEO_PLAUSIBLE_TOP])
+        area_r0, rmax, steps, inside = choose_area(dist_all, gi.r0_km, plausible=plausible)
         if inside:
             pool, branches = R.fuse(full, weights, k=pool_size, allowed=inside)
             geo_block.update(r0_km=round(area_r0, 2), rmax_km=round(rmax, 2), expanded=steps,
@@ -1049,7 +1048,6 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
             pool, branches = R.fuse(full, weights, k=pool_size)
             geo_block.update(status="empty_area", rmax_km=round(rmax, 2), expanded=steps, n_in_area=0)
             area_r0 = None
-        pool = pool[:pool_size]
         dist_by_pid = {p: dist_all.get(p) for p in pool}
         if with_sources:
             sem, bm, ph = (set(branches.get(n, ())) for n in ("semantic", "fulltext", "photo"))

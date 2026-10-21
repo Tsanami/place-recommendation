@@ -4,18 +4,7 @@
 Все функции принимают ctx (из artifacts.load_context).
 Семантика + BM25 + фото (text→image) + взвешенный RRF.
 """
-import re
 import numpy as np
-
-
-def _safety_check(query, blocklist=("наркотик", "оружие", "взрыв")):
-    if not query or not query.strip():
-        return False, "пустой запрос"
-    low = query.lower()
-    for b in blocklist:
-        if b in low:
-            return False, f"отклонено политикой: «{b}»"
-    return True, None
 
 
 def encode_query(ctx, query):
@@ -67,8 +56,10 @@ def weighted_rrf(rankings, weights, k=60):
 
 
 def rank_for_query(ctx, query, mode="all", weights=None, k=100):
-    """Ранжированный список place_id в заданной модальности.
-    mode: text | photo | bm25 | text+photo | text+bm25 | all"""
+    """Ранжированный список place_id в заданной модальности — НЕ БОЛЬШЕ k мест.
+    mode: text | photo | bm25 | text+photo | text+bm25 | all
+    В слитых режимах каждая ветка ищет на глубину k, затем взвешенный RRF и срез [:k]:
+    объединение веток (до 3×k) наружу не уходит. Это и есть пул, который видит реранкер."""
     weights = weights or ctx.cfg["rrf_weights"]
     if mode == "text":
         return semantic_search(ctx, query, k)
@@ -83,7 +74,7 @@ def rank_for_query(ctx, query, mode="all", weights=None, k=100):
         rankings["photo"] = photo_search(ctx, query, k)
     if "bm25" in mode or mode == "all":
         rankings["fulltext"] = fulltext_search(ctx, query, k)
-    return [pid for pid, _, _ in weighted_rrf(rankings, weights)]
+    return [pid for pid, _, _ in weighted_rrf(rankings, weights)][:k]
 
 
 def _full_ranking(index, qv):
@@ -99,7 +90,7 @@ def full_rankings(ctx, query):
     """Ветки поиска на ВСЮ глубину корпуса: {semantic, photo, fulltext: [pid…]}.
     Для гео-запросов («шаурма у покровки»): район выбирается ПОСЛЕ ранжирования, поэтому нужны
     полные списки. jina кодирует запрос ОДИН раз на семантику и фото (в rank_for_query — дважды).
-    rank_for_query не трогаем: 06/07/build_triplets и обычный поиск демки — побайтно прежние."""
+    Обычному поиску полные списки не нужны: rank_for_query ищет только на глубину k (дешевле)."""
     import faiss
     faiss.omp_set_num_threads(1)         # ICV OpenMP — на вызывающий поток (см. encode_query)
     qv = encode_query(ctx, query)
@@ -117,8 +108,8 @@ def full_rankings(ctx, query):
 
 def fuse(rankings, weights, k=100, allowed=None):
     """Взвешенный RRF по веткам из full_rankings: в каждой ветке остаются только места allowed
-    (если задан), обрезка до k, дальше weighted_rrf — как в rank_for_query. Union ~3×k:
-    режь [:k], как прод. → (порядок pid, ветки после фильтра)."""
+    (если задан), обрезка до k, дальше weighted_rrf и срез [:k] — как в rank_for_query.
+    → (не больше k pid по убыванию RRF, ветки после фильтра и обрезки)."""
     if allowed is not None:
         allowed = allowed if isinstance(allowed, (set, frozenset, dict)) else set(allowed)
     branches = {}
@@ -127,25 +118,5 @@ def fuse(rankings, weights, k=100, allowed=None):
             continue
         kept = ids if allowed is None else [p for p in ids if p in allowed]
         branches[name] = kept[:k]
-    return [pid for pid, _, _ in weighted_rrf(branches, weights)], branches
-
-
-def generate_candidates(ctx, query, n_candidates=100, mode="all", weights=None, verbose=False):
-    """Пул кандидатов с метаданными (вход реранкера)."""
-    ok, reason = _safety_check(query)
-    if not ok:
-        if verbose:
-            print(f"Заблокировано: {reason}")
-        return []
-    pids = rank_for_query(ctx, query, mode=mode, weights=weights, k=n_candidates)[:n_candidates]
-    out = []
-    for pid in pids:
-        if pid not in ctx.meta_by_pid.index:
-            continue
-        r = ctx.meta_by_pid.loc[pid]
-        out.append({"place_id": pid, "title": r.get("title", ""),
-                    "categories": r.get("categories", ""), "address": r.get("address", ""),
-                    "metro": r.get("metro", ""), "text_block": r.get("text_block", ""),
-                    "url": r.get("url", "")})
-    return out
+    return [pid for pid, _, _ in weighted_rrf(branches, weights)][:k], branches
 

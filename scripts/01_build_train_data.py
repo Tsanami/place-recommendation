@@ -325,7 +325,7 @@ def main():
         n = 0
         with open(args.export_tasks, "w", encoding="utf-8") as f:
             for q in queries:
-                cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)[:RETRIEVE_K]
+                cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)
                 for rk, pid in enumerate(cand, 1):
                     brief = ctx.cards.document(pid, args.judge_doc)
                     f.write(json.dumps({"query": q, "pid": int(pid), "rank": rk, "brief": brief},
@@ -343,9 +343,7 @@ def main():
     stats = Counter()
     train_recs, debug_recs = [], []
     for qi, q in enumerate(queries, 1):
-        # В mode=all k — глубина НА КАЖДЫЙ источник, фьюжн даёт union крупнее k.
-        # Обрезаем до RETRIEVE_K, как generate_candidates в проде (иначе судим ~3×K мест).
-        cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)[:RETRIEVE_K]
+        cand = R.rank_for_query(ctx, q, mode=RETRIEVE_MODE, k=RETRIEVE_K)   # судимый топ: ровно RETRIEVE_K
         if not cand:
             stats["empty_pool"] += 1
             continue
@@ -360,7 +358,7 @@ def main():
             for rk, g, p in pairs:
                 log.info("   ранг=%2d  оценка=%d  pid=%d", rk, g, p)
 
-        # ленивый источник добора: хвост candgen (rank>RETRIEVE_K), on-distribution.
+        # ленивый источник добора: хвост candgen (ранги RETRIEVE_K+1…DEEP_NEG_K), on-distribution.
         # assemble вызовет его ТОЛЬКО при нехватке hard-негативов → ретрив не тратится зря.
         cand_set = set(cand)
         deep_src = lambda q=q, cand_set=cand_set: [

@@ -113,10 +113,11 @@ def main():
     ap.add_argument("--no-rerank", action="store_true",
                     help="собрать пул без реранкер-режимов (не рекомендуется)")
     ap.add_argument("--full-pool", action="store_true",
-                    help="СИСТЕМО-НЕЗАВИСИМЫЙ пул: дампнуть ВЕСЬ rank_for_query(all, k=pool_depth) — "
-                         "ровно то, что переупорядочивает любой реранкер. Разметить один раз → "
-                         "покрытие 100%% для ЛЮБОЙ арки навсегда (ретривер заморожен). Игнорит "
-                         "--per-source/--rerankers/--max-per-query.")
+                    help="СИСТЕМО-НЕЗАВИСИМЫЙ пул: дампнуть rank_for_query(all, k=pool_depth) — "
+                         "ровно pool_depth мест, которые переупорядочивает любой реранкер. Разметить "
+                         "один раз → покрытие 100%% для ЛЮБОЙ арки навсегда (ретривер заморожен). "
+                         "Игнорит --per-source/--rerankers; --max-per-query режет по RRF-рангу "
+                         "(контроль стоимости).")
     args = ap.parse_args()
 
     queries = read_queries_with_strata(args.queries)
@@ -167,11 +168,9 @@ def main():
             rr_rank = {}   # pid -> лучший (мин.) ранг среди РЕРАНКЕР-режимов
             ret_rank = {}  # pid -> лучший ранг среди РЕТРИВЕР-режимов
 
-            # ретривер-режимы (ранг запоминаем только для приоритизации при капе).
-            # ВАЖНО: в mode='all' k — глубина НА КАЖДЫЙ источник, фьюжн даёт union ~3k →
-            # обязательно резать [:per_source], иначе 'all' один даёт ~36 вместо 12.
+            # ретривер-режимы (ранг запоминаем только для приоритизации при капе)
             for src in (retriever_sources if args.per_source > 0 else []):
-                ranked = R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source)[:args.per_source]
+                ranked = R.rank_for_query(ctx, q["query"], mode=src, k=args.per_source)
                 for rank, pid in enumerate(ranked):
                     pool.setdefault(pid, set()).add(src)
                     ret_rank[pid] = min(ret_rank.get(pid, INF), rank)
