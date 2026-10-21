@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from . import items, judge_view, rerankers, resources
-from .filters import evaluate as filter_eval, normalize as normalize_filters
+from .filters import apply as apply_filters, normalize as normalize_filters
 from .judge_view import METRICS_K
 from .why import attach_safe as attach_why
 
@@ -179,12 +179,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     if f is None:
         reranked = collect((pool[idx] for idx in order), _extra_re)
     else:
-        # Фильтр-проход по ПОЛНОМУ реранк-порядку. Пул досматривается ДО КОНЦА (без break):
-        # требование «показывать всё, что отсекла фильтрация» — иначе в filtered_out попадало бы
-        # только отброшенное ВЫШЕ последнего показанного, а число «Скрыто: N» отвечало бы на
-        # «сколько отсёк по пути», а не «сколько отсёк из пула». Размер ограничен самим пулом (100).
-        reranked, seen = [], set()
-        n_passed = n_unknown = n_dedup = 0
+        # весь пул в порядке реранка без сетевых дублей; фильтр досматривает его до конца (filters.apply)
+        cands, seen, n_dedup = [], set(), 0
         for idx in order:
             pid = pool[idx]
             k = items.title_key(pid) if dedup else pid
@@ -192,24 +188,9 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
                 n_dedup += 1                            # отброшено дедупом по названию, НЕ фильтром
                 continue
             seen.add(k)
-            item = dict(items.card_dict(pid), **_extra_re(pid))
-            ok, reasons, unknown = filter_eval(item, f)
-            if ok:
-                n_passed += 1
-                if unknown:
-                    n_unknown += 1
-                    item["filter_unknown"] = unknown
-                if len(reranked) < limit:               # сверх лимита — только считаем, в выдачу не кладём
-                    item["rank"] = len(reranked) + 1
-                    reranked.append(item)
-            else:
-                item["rank"] = rr_pos[pid] + 1          # где стояло бы без фильтра (позиция реранка)
-                item["filter_reasons"] = reasons
-                filtered_out.append(item)
-        filter_stats = {"scanned": n_passed + len(filtered_out), "passed": n_passed,
-                        "shown": len(reranked), "hidden": len(filtered_out),
-                        "kept_unknown": n_unknown,      # оставлены с пометкой («молчит ≠ опровергнуто»)
-                        "dedup_skipped": n_dedup}
+            cands.append((dict(items.card_dict(pid), **_extra_re(pid)), rr_pos[pid] + 1))
+        reranked, filtered_out, filter_stats = apply_filters(cands, f, limit)
+        filter_stats["dedup_skipped"] = n_dedup
 
     # ── сортировка выдачи: пересортировка топ-N шортлиста (релевантность уже отобрала кандидатов)
     if sort_by == "rating":            # None → в конец; tie-break по числу отзывов

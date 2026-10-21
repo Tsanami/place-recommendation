@@ -42,6 +42,38 @@ def evaluate(item, f):
     return (not reasons), reasons, unknown
 
 
+def apply(cands, f, limit):
+    """Пост-фильтр выдачи по ПОЛНОМУ реранк-порядку пула → (показанные, скрытые, статистика).
+
+    cands — [(карточка, позиция в реранке без фильтра, 1-based)] в порядке реранка, сетевые дубли
+    уже отброшены. Пул досматривается ДО КОНЦА (без break): требование «показывать всё, что отсекла
+    фильтрация» — иначе в скрытые попадало бы только отброшенное ВЫШЕ последнего показанного, а число
+    «Скрыто: N» отвечало бы на «сколько отсёк по пути», а не «сколько отсёк из пула».
+    Прошедшие добирают выдачу до limit (rank = позиция в выдаче), сверх лимита только считаются;
+    скрытые несут filter_reasons и rank = позицию в реранке («где стояло бы без фильтра»);
+    нет данных по полю → не скрываем, а помечаем filter_unknown («молчит ≠ опровергнуто»)."""
+    shown, hidden = [], []
+    n_passed = n_unknown = 0
+    for item, rerank_pos in cands:
+        ok, reasons, unknown = evaluate(item, f)
+        if ok:
+            n_passed += 1
+            if unknown:
+                n_unknown += 1
+                item["filter_unknown"] = unknown
+            if len(shown) < limit:                  # сверх лимита — только считаем, в выдачу не кладём
+                item["rank"] = len(shown) + 1
+                shown.append(item)
+        else:
+            item["rank"] = rerank_pos
+            item["filter_reasons"] = reasons
+            hidden.append(item)
+    stats = {"scanned": n_passed + len(hidden), "passed": n_passed,
+             "shown": len(shown), "hidden": len(hidden),
+             "kept_unknown": n_unknown}             # оставлены с пометкой («молчит ≠ опровергнуто»)
+    return shown, hidden, stats
+
+
 def normalize(filters):
     """Валидация фильтров из запроса → dict только с активными полями (или None)."""
     if not isinstance(filters, dict):
