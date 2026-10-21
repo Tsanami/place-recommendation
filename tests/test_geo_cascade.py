@@ -167,10 +167,10 @@ def test_api_passes_geo_flag(monkeypatch):
 def test_fuse_filters_then_truncates_then_rrf():
     rankings = {"semantic": [1, 2, 3, 4], "fulltext": [4, 3], "photo": []}
     w = {"semantic": 1.0, "fulltext": 1.0, "photo": 0.4}
-    # без района: ветки режутся до k, RRF как в rank_for_query
+    # без района: ветки режутся до k, RRF как в rank_for_query, объединение (4 места) — тоже до k
     order, branches = R.fuse(rankings, w, k=2)
     assert branches == {"semantic": [1, 2], "fulltext": [4, 3]}
-    assert order == [pid for pid, _, _ in R.weighted_rrf({"semantic": [1, 2], "fulltext": [4, 3]}, w)]
+    assert order == [pid for pid, _, _ in R.weighted_rrf({"semantic": [1, 2], "fulltext": [4, 3]}, w)][:2]
     # район {2, 3}: сначала фильтр, потом обрезка — 3 в обеих ветках обгоняет 2
     order, branches = R.fuse(rankings, w, k=2, allowed={2, 3})
     assert branches == {"semantic": [2, 3], "fulltext": [3]}

@@ -195,10 +195,8 @@ def run_graded(args):
                 missed += 1
                 continue                     # нет пула для запроса → пропускаем ОБА списка (не рассинхроним)
         else:
-            # [:pool_size] ОБЯЗАТЕЛЕН: rank_for_query(all) возвращает union ~3×k, а прод
-            # (generate_candidates) реранкует ровно n_candidates=pool_size. Без среза eval
-            # реранкует ~300 (не прод-верно) и полный-пул на pool_size не даёт 100% покрытия.
-            pool = R.rank_for_query(ctx, query, "all", k=pool_size)[:pool_size]
+            # pool_size мест — тот же пул, что переупорядочивает реранкер демки (= full-pool gold)
+            pool = R.rank_for_query(ctx, query, "all", k=pool_size)
         if reranker:
             tok, model = reranker
             docs = [doc_fn(p) for p in pool]

@@ -49,9 +49,7 @@ def place_line(ctx, pid, extra=""):
 def show_query(ctx, query, scorers, doc_fn, mode, pool_size, top):
     from rerank_stage3 import rerank_pool
 
-    # В режиме 'all' k — глубина на КАЖДЫЙ источник, фьюжн даёт union (крупнее k).
-    # Обрезаем до pool_size, как generate_candidates в проде (реранкуется ровно столько).
-    pool = R.rank_for_query(ctx, query, mode=mode, k=pool_size)[:pool_size]
+    pool = R.rank_for_query(ctx, query, mode=mode, k=pool_size)   # столько же реранкует демка
     if not pool:
         print("  (пустой пул — ретривер ничего не вернул)")
         return
