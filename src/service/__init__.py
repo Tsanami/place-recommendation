@@ -56,3 +56,34 @@ def status():
 def reranker_listing():
     """То, что отдаёт /rerankers: метки арок (первая — дефолт), подсказка, какие загружены."""
     return rerankers.listing()
+
+
+# порядок перезагрузки: сначала то, от чего зависят модули сервиса, потом сами модули — снизу вверх
+_RELOAD_ORDER = ("src.place_cards", "src.geo_intent", "src.retrieval", "src.ranking_metrics",
+                 *(f"{__name__}.{m}" for m in ("text", "rerankers", "resources", "summary", "why",
+                                                "filters", "judge_view", "items", "cascade")))
+
+
+def reload(cards=True):
+    """Горячая перезагрузка кода сервиса БЕЗ перезагрузки моделей (Colab: правка → git pull → reload).
+
+    Контекст (jina + FAISS + BM25) и загруженные арки реранкера переживают перезагрузку; кэши
+    («почему подходит», саммари, категории, оценки судьи), карты фото и координат и справочник мест
+    читаются заново (секунды). cards=True — пересобрать карточки мест: подхватит правки
+    src/place_cards.py и карты Часы/Аспекты с диска. Бэкенд (backend/api.py) держит этот же объект
+    пакета, поэтому следующий /search идёт уже по новому коду. → пакет (тот же объект)."""
+    import importlib
+    import sys
+    ctx, loaded_rr = resources.CTX, dict(rerankers._CACHE)
+    for name in _RELOAD_ORDER:
+        if name in sys.modules:
+            importlib.reload(sys.modules[name])
+    pkg = importlib.reload(sys.modules[__name__])
+    pkg.rerankers._CACHE.update(loaded_rr)
+    if ctx is not None:                          # моделей ещё нет → и грузить их здесь незачем
+        if cards:
+            from src.place_cards import PlaceCards
+            ctx.cards = PlaceCards.from_config(ctx.cfg)
+        pkg.resources.CTX = ctx
+        pkg.boot()                               # контекст уже есть: дочитает только карты и справочник
+    return pkg
