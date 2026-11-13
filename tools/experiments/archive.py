@@ -34,7 +34,7 @@ def remote_status(root):
         return False, "в репо не выполнен dvc init"
     code, out = _run(["dvc", "remote", "default"], root)
     if code != 0 or not out.strip():
-        return False, "не настроено хранилище DVC (dvc remote add -d …) — удалённое версионирование не завершено"
+        return False, "не настроено хранилище DVC (dvc remote add -d …)"
     return True, out.strip()
 
 

@@ -1,0 +1,386 @@
+diff --git a/pipelines/evaluation/calibration/calibrate_judge.py b/pipelines/evaluation/calibration/calibrate_judge.py
+index f7a45b4..c05dfd8 100644
+--- a/pipelines/evaluation/calibration/calibrate_judge.py
++++ b/pipelines/evaluation/calibration/calibrate_judge.py
+@@ -9,14 +9,16 @@ calibrate_judge.py — сравнение двух судей по общим (q
+ ставит 0 → место уедет в hard-негативы и отравит train.
+ 
+ Порог доверия (методология проекта): quadratic κ ≥ 0.6. Плюс смотреть на бимодальность
+-(разрушенную середину) и на долю ложных негативов/потерянных позитивов.
++(разрушенную середину) и на долю ложных негативов/потерянных позитивов. Рядом печатаются
++невзвешенная κ (любое расхождение = несогласие; заметно ниже quadratic — не путать при сравнении)
++и бинарная κ при пороге релевантности g≥2. --out: те же числа в JSON + md5 входов.
+ 
+ Запуск:
+     python pipelines/evaluation/calibration/calibrate_judge.py \
+         --ref  judge_cache_train.jsonl \
+         --cand judge_cache_train__qwen_qwen3_6_27b.jsonl
+ """
+-import sys, json, argparse
++import sys, json, argparse, hashlib
+ from pathlib import Path
+ from collections import Counter
+ 
+@@ -25,6 +27,8 @@ import numpy as np
+ # quadratic-weighted каппа — из ядра судьи (тот же расчёт, что для gold-калибровки)
+ from pipelines.evaluation.judge import judge_core as _J
+ 
++REL = 2      # порог релевантности g≥2 (как в 07): ложные негативы, бинарная κ
++
+ 
+ def load_cache(path):
+     out = {}
+@@ -37,10 +41,15 @@ def load_cache(path):
+     return out
+ 
+ 
++def file_info(path):
++    return {"path": str(path), "md5": hashlib.md5(Path(path).read_bytes()).hexdigest()}
++
++
+ def main():
+     ap = argparse.ArgumentParser()
+     ap.add_argument("--ref", default="judge_cache_train.jsonl", help="эталонный судья (70b)")
+     ap.add_argument("--cand", required=True, help="кандидат (модель поменьше)")
++    ap.add_argument("--out", default=None, help="JSON с теми же числами и md5 входов (иначе только на экран)")
+     args = ap.parse_args()
+ 
+     ref, cand = load_cache(args.ref), load_cache(args.cand)
+@@ -53,23 +62,32 @@ def main():
+     n = len(common)
+ 
+     kappa = _J.cohen_kappa(a, b)
++    kappa_lin = _J.cohen_kappa(a, b, weights="linear")
++    kappa_nom = _J.cohen_kappa(a, b, weights=None)
++    kappa_bin = _J.cohen_kappa((a >= REL).astype(int), (b >= REL).astype(int), weights=None)
+     exact = float((a == b).mean())
+     within1 = float((np.abs(a - b) <= 1).mean())
++    n_q = len({q for q, _ in common})
+ 
+-    print(f"Пар для сравнения: {n} (запросов: {len({q for q, _ in common})})")
++    print(f"Пар для сравнения: {n} (запросов: {n_q})")
+     print(f"quadratic κ:        {kappa:.3f}   {'✅ ≥0.6' if kappa >= 0.6 else '❌ <0.6 — не доверять'}")
++    print(f"невзвешенная κ:     {kappa_nom:.3f}   (linear: {kappa_lin:.3f}; порог 0.6 — для quadratic)")
++    print(f"бинарная κ (g≥{REL}):  {kappa_bin:.3f}")
+     print(f"точное совпадение:  {exact:.1%}")
+     print(f"в пределах ±1:      {within1:.1%}")
+ 
+     print("\nРаспределение оценок 0-3:")
+-    for name, arr in [("эталон", a), ("кандидат", b)]:
++    dist, extreme = {}, {}
++    for name, key, arr in [("эталон", "ref", a), ("кандидат", "cand", b)]:
+         d = Counter(int(x) for x in arr)
+         share = {g: f"{100*d.get(g,0)/n:.0f}%" for g in range(4)}
+         bimodal = (d.get(0, 0) + d.get(3, 0)) / n
+         print(f"  {name:9s}: {dict(sorted(d.items()))}  доли={share}  крайних(0+3)={bimodal:.0%}")
++        dist[key] = {str(g): d.get(g, 0) for g in range(4)}
++        extreme[key] = round(bimodal, 4)
+ 
+     # Ключевое для метода pos=3/neg=0:
+-    rel = a >= 2                     # эталон считает релевантным
++    rel = a >= REL                   # эталон считает релевантным
+     false_neg = int(((b == 0) & rel).sum())
+     print(f"\n⚠️ Ложные негативы (эталон≥2, кандидат=0): {false_neg}/{int(rel.sum())} "
+           f"релевантных = {100*false_neg/max(int(rel.sum()),1):.1f}%  (травят train!)")
+@@ -84,9 +102,29 @@ def main():
+         row = [int(((a == i) & (b == j)).sum()) for j in range(4)]
+         print(f"  эталон:{i}  {row}")
+ 
+-    print("\nВердикт:", "МОЖНО брать кандидата" if (kappa >= 0.6 and false_neg / max(int(rel.sum()), 1) < 0.1)
++    ok = bool(kappa >= 0.6 and false_neg / max(int(rel.sum()), 1) < 0.1)
++    print("\nВердикт:", "МОЖНО брать кандидата" if ok
+           else "НЕ брать (низкая κ или много ложных негативов) — оставить 70b / искать другую модель")
+ 
++    if args.out:
++        r4 = lambda x: round(float(x), 4)
++        # числа — плоско (их сравнивает tools.experiments compare), распределения и матрица — вложенно
++        res = {"n_pairs": n, "n_queries": n_q, "rel_threshold": REL,
++               "kappa_quadratic": r4(kappa), "kappa_linear": r4(kappa_lin), "kappa_unweighted": r4(kappa_nom),
++               "binary_kappa": r4(kappa_bin), "exact": r4(exact), "within1": r4(within1),
++               "extreme_share_ref": extreme["ref"], "extreme_share_cand": extreme["cand"],
++               "false_neg": false_neg, "false_neg_of_relevant": int(rel.sum()),
++               "false_neg_share": r4(false_neg / max(int(rel.sum()), 1)),
++               "lost_pos": lost_pos, "lost_pos_of": int(pos.sum()),
++               "lost_pos_share": r4(lost_pos / max(int(pos.sum()), 1)),
++               "verdict_ok": ok,
++               "distribution": dist,
++               "confusion_ref_x_cand": [[int(((a == i) & (b == j)).sum()) for j in range(4)] for i in range(4)],
++               "inputs": {"ref": file_info(args.ref), "cand": file_info(args.cand)}}
++        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
++        Path(args.out).write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
++        print(f"→ {args.out}")
++
+ 
+ if __name__ == "__main__":
+     main()
+diff --git a/pipelines/evaluation/calibration/judge_agreement.py b/pipelines/evaluation/calibration/judge_agreement.py
+index b2f5f14..3042786 100644
+--- a/pipelines/evaluation/calibration/judge_agreement.py
++++ b/pipelines/evaluation/calibration/judge_agreement.py
+@@ -17,9 +17,13 @@ judge_agreement.py — согласие судьи между прогонами
+        • exact-agreement, quadratic κ, binary; средний сдвиг балла; матрица 4×4 (строка=база, столбец=perm).
+ 
+ Стдлиб-only (κ реализованы вручную) → гоняется на Mac после скачивания прогонов.
++--out: те же числа в JSON + md5 входов (для metrics.json эксперимента).
+ Как читать: exact/κ высоко у пар 1 (шум мал) — хорошо; низко у order-bias — судья позиционно-смещён (плохо).
+ """
+-import json, argparse
++import argparse
++import hashlib
++import json
++from pathlib import Path
+ from itertools import combinations
+ from collections import Counter, defaultdict
+ 
+@@ -99,12 +103,27 @@ def binary_agree(a, b, thr):
+     return sum(1 for x, y in zip(a, b) if (x >= thr) == (y >= thr)) / len(a) if a else float("nan")
+ 
+ 
++def file_info(path):
++    h = hashlib.md5()
++    with open(path, "rb") as f:
++        for b in iter(lambda: f.read(1 << 20), b""):
++            h.update(b)
++    return {"path": path, "md5": h.hexdigest()}
++
++
++def _r(x):
++    """Число для JSON: 4 знака; nan → None (NaN — не JSON)."""
++    return None if x != x else round(x, 4)
++
++
+ def main():
+     ap = argparse.ArgumentParser()
+     ap.add_argument("--runs", nargs="+", required=True,
+                     help="2+ bytext-кэша ОДНОГО среза (само-согласие). Первый — база для --perm.")
+     ap.add_argument("--perm", default=None, help="bytext-кэш переставленного среза (order-bias vs runs[0])")
+     ap.add_argument("--rel-threshold", type=int, default=2, help="порог бинарной релевантности g≥thr (как в 07)")
++    ap.add_argument("--out", default=None,
++                    help="JSON с теми же числами, что на экране, и md5 входов (для metrics.json эксперимента)")
+     args = ap.parse_args()
+     thr = args.rel_threshold
+ 
+@@ -119,6 +138,10 @@ def main():
+         raise SystemExit("нет общих пар (q,pid) между прогонами — сравнивать нечего")
+     print(f"прогонов: {len(runs)} | общих пар: {len(common)} "
+           f"(из {[len(r) for r in runs]})\n")
++    res = {"inputs": {"runs": [file_info(p) for p in args.runs],
++                      "perm": file_info(args.perm) if args.perm else None},
++           "rel_threshold": thr, "n_common": len(common), "n_per_run": [len(r) for r in runs],
++           "distribution": [], "self_agreement": None, "order_bias": None}
+ 
+     # ── распределение оценок по прогонам
+     print("Распределение оценок (по общим парам):")
+@@ -126,6 +149,7 @@ def main():
+         c = Counter(r[k] for k in common)
+         dist = " ".join(f"{g}:{c.get(g,0)}" for g in range(K))
+         print(f"  {nm:<28} {dist}   релев(g≥{thr}): {sum(c.get(g,0) for g in range(thr,K))}/{len(common)}")
++        res["distribution"].append({"run": nm, "counts": {str(g): c.get(g, 0) for g in range(K)}})
+     print()
+ 
+     # ── блок 1: САМО-СОГЛАСИЕ
+@@ -140,6 +164,10 @@ def main():
+     # порог-перескоки: пары, где бинарная релевантность g≥thr не одинакова во всех прогонах
+     flip = sum(1 for row in per_pair if len(set(g >= thr for g in row)) > 1)
+     print(f"перескок порога g≥{thr} (влияет на бинарные метрики 07): {flip}/{len(common)} = {flip/len(common):.1%}")
++    sa = {"stable": stable, "stable_share": _r(stable / len(common)),
++          "spread": {str(d): spreads[d] for d in sorted(spreads)},
++          "threshold_flips": flip, "threshold_flip_share": _r(flip / len(common)),
++          "pairwise": [], "fleiss_graded": None, "fleiss_binary": None}
+     if len(runs) >= 2:
+         print("\nпопарно (exact / quad-κ / binary@%d):" % thr)
+         for i, j in combinations(range(len(runs)), 2):
+@@ -147,9 +175,13 @@ def main():
+             b = [runs[j][k] for k in common]
+             print(f"  {names[i]:<24} vs {names[j]:<24}  "
+                   f"exact={exact_agree(a,b):.3f}  κ={quad_kappa(a,b):.3f}  bin={binary_agree(a,b,thr):.3f}")
++            sa["pairwise"].append({"a": names[i], "b": names[j], "exact": _r(exact_agree(a, b)),
++                                   "quad_kappa": _r(quad_kappa(a, b)), "binary": _r(binary_agree(a, b, thr))})
+         fk = fleiss_kappa(per_pair)
+         fk_bin = fleiss_kappa([[1 if g >= thr else 0 for g in row] for row in per_pair])
+         print(f"\nFleiss κ по {len(runs)} прогонам: graded={fk:.3f}  binary@{thr}={fk_bin:.3f}")
++        sa["fleiss_graded"], sa["fleiss_binary"] = _r(fk), _r(fk_bin)
++    res["self_agreement"] = sa
+ 
+     # ── блок 2: ORDER-BIAS
+     if args.perm:
+@@ -158,21 +190,29 @@ def main():
+         keys = sorted(set(base) & set(pm))
+         if not keys:
+             print("\n[order-bias] нет общих пар между runs[0] и --perm — пропуск")
+-            return
+-        a = [base[k] for k in keys]
+-        b = [pm[k] for k in keys]
+-        print("\n" + "─" * 62)
+-        print(f"ORDER-BIAS: {names[0]} (порядок ранга)  vs  {args.perm.split('/')[-1]} (перестановка)")
+-        print("─" * 62)
+-        print(f"общих пар: {len(keys)}")
+-        print(f"exact={exact_agree(a,b):.3f}  quad-κ={quad_kappa(a,b):.3f}  binary@{thr}={binary_agree(a,b,thr):.3f}")
+-        shift = sum(y - x for x, y in zip(a, b)) / len(a)
+-        print(f"средний сдвиг балла (perm − база): {shift:+.3f}  (≈0 → систематического смещения нет)")
+-        O = confusion(a, b)
+-        print("матрица 4×4 (строка=база g, столбец=perm g):")
+-        print("        " + "".join(f"{j:>6}" for j in range(K)))
+-        for i in range(K):
+-            print(f"  g={i}: " + "".join(f"{O[i][j]:>6}" for j in range(K)))
++        else:
++            a = [base[k] for k in keys]
++            b = [pm[k] for k in keys]
++            print("\n" + "─" * 62)
++            print(f"ORDER-BIAS: {names[0]} (порядок ранга)  vs  {args.perm.split('/')[-1]} (перестановка)")
++            print("─" * 62)
++            print(f"общих пар: {len(keys)}")
++            print(f"exact={exact_agree(a,b):.3f}  quad-κ={quad_kappa(a,b):.3f}  binary@{thr}={binary_agree(a,b,thr):.3f}")
++            shift = sum(y - x for x, y in zip(a, b)) / len(a)
++            print(f"средний сдвиг балла (perm − база): {shift:+.3f}  (≈0 → систематического смещения нет)")
++            O = confusion(a, b)
++            print("матрица 4×4 (строка=база g, столбец=perm g):")
++            print("        " + "".join(f"{j:>6}" for j in range(K)))
++            for i in range(K):
++                print(f"  g={i}: " + "".join(f"{O[i][j]:>6}" for j in range(K)))
++            res["order_bias"] = {"base": names[0], "perm": args.perm.split("/")[-1], "n": len(keys),
++                                 "exact": _r(exact_agree(a, b)), "quad_kappa": _r(quad_kappa(a, b)),
++                                 "binary": _r(binary_agree(a, b, thr)), "mean_shift": _r(shift), "confusion": O}
++
++    if args.out:
++        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
++        Path(args.out).write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
++        print(f"\n→ {args.out}")
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/pipelines/evaluation/judge/judge_core.py b/pipelines/evaluation/judge/judge_core.py
+index 60bf4f4..6e78124 100644
+--- a/pipelines/evaluation/judge/judge_core.py
++++ b/pipelines/evaluation/judge/judge_core.py
+@@ -217,8 +217,9 @@ def append_cache(path, qid, grades):
+ # ═════════════════════════════════════════════════════════════════════
+ # Калибровка по gold (согласованность judge↔человек)
+ # ═════════════════════════════════════════════════════════════════════
+-def cohen_kappa(a, b):
+-    """Взвешенная (quadratic) каппа для порядковой шкалы 0-3."""
++def cohen_kappa(a, b, weights="quadratic"):
++    """Каппа Коэна для порядковой шкалы 0-3. weights: "quadratic" (по умолчанию — основная κ проекта),
++    "linear" или None — невзвешенная (любое расхождение = полное несогласие; заметно ниже quadratic)."""
+     a, b = np.asarray(a), np.asarray(b)
+     n = len(a)
+     if n == 0:
+@@ -227,7 +228,14 @@ def cohen_kappa(a, b):
+     O = np.zeros((4, 4))
+     for x, y in zip(a, b):
+         O[x, y] += 1
+-    W = np.array([[(i - j) ** 2 / 9 for j in cats] for i in cats])
++    if weights == "quadratic":
++        W = np.array([[(i - j) ** 2 / 9 for j in cats] for i in cats])
++    elif weights == "linear":
++        W = np.array([[abs(i - j) / 3 for j in cats] for i in cats])
++    elif weights is None:
++        W = np.array([[float(i != j) for j in cats] for i in cats])
++    else:
++        raise ValueError(f"weights: 'quadratic', 'linear' или None, а не {weights!r}")
+     ra, cb = O.sum(1), O.sum(0)
+     E = np.outer(ra, cb) / n
+     num = (W * O).sum(); den = (W * E).sum()
+diff --git a/research/experiment_registry.csv b/research/experiment_registry.csv
+index b34e23f..7b81988 100644
+--- a/research/experiment_registry.csv
++++ b/research/experiment_registry.csv
+@@ -26,3 +26,8 @@ EXP-024,ablation-prod-doc,reranking,Абляция источников нега
+ EXP-025,document-effect,reranking,Как документ места (сырой text_block против прод-карточки) меняет вывод о пользе дообучения?,не фиксировалась (legacy: эксперимент проведён до введения протокола; формулировка не восстанавливается),EXP-023 (raw),archived,2026-09-23,2026-09-23,unknown,legacy,n/a,research/experiments/reranking/EXP-025-document-effect/config.yaml,research/experiments/reranking/EXP-025-document-effect/metrics.json,research/experiments/reranking/EXP-025-document-effect/README.md,,local_only,E25,
+ EXP-026,stress-set,evaluation,"На каких трудных сценариях (отрицание, место, часы, условия…) поиск ломается сильнее всего?",не фиксировалась (legacy: эксперимент проведён до введения протокола; формулировка не восстанавливается),контрольные запросы (близнецы gold),archived,2026-10-13…14,2026-10-13…14,unknown,legacy,encoder=jinaai/jina-clip-v2@e10d47f5691d; reranker=v3-glm@85b0f62f4432,research/experiments/evaluation/EXP-026-stress-set/config.yaml,research/experiments/evaluation/EXP-026-stress-set/metrics.json,research/experiments/evaluation/EXP-026-stress-set/README.md,artifacts/evaluation/runs/EXP-026,local_only,E26,
+ EXP-027,stress-reanalysis,evaluation,Подтверждаются ли выводы стресс-отчёта независимым пересчётом?,не фиксировалась (legacy: эксперимент проведён до введения протокола; формулировка не восстанавливается),EXP-026,archived,2026-10-19…26,2026-10-19…26,unknown,legacy,n/a,research/experiments/evaluation/EXP-027-stress-reanalysis/config.yaml,research/experiments/evaluation/EXP-027-stress-reanalysis/metrics.json,research/experiments/evaluation/EXP-027-stress-reanalysis/README.md,,local_only,E27,автор не установлен
++EXP-028,judge-8b-vs-70b-recheck,evaluation,Воспроизводятся ли числа EXP-008 (согласие llama-3.1-8b с llama-3.3-70b) из сохранённых оценок судей?,"Числа заметок EXP-008 воспроизводятся из кэшей eval_llm: 76% оценок 8b — крайние (0 или 3), около 8% релевантных по 70b (g ≥ 2) 8b обнуляет, κ = 0.36. Пробный расчёт до регистрации показал, что 0.36 — невзвешенная κ, а квадратичная (основная κ проекта, порог 0.6) ≈ 0.64; прогон должен это подтвердить.",EXP-008 (числа из заметок),planned,2026-11-13T06:30:59+00:00,,,,,research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/config.yaml,,research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/README.md,artifacts/evaluation/runs/EXP-028,not_archived,,"повтор EXP-008 на сохранённых данных, без моделей"
++EXP-029,train-negatives-fill-recheck,data,"Какая доля негативов в триплетах v2 и v3 взята из разметки судьи, а какая добрана (v2 — случайными местами корпуса, v3 — низкоранговыми кандидатами ретривера того же запроса)?",Заметки EXP-009: в v2 у qwen добор случайными — до 81%; в v3 у qwen соотношение «разметка/добор» около 60/40. debug-файлы триплетов это подтвердят. Единица (негативы или запросы) в заметках не указана — считаем обе.,EXP-009 (доли из заметок),planned,2026-11-13T06:30:59+00:00,,,,,research/experiments/data/EXP-029-train-negatives-fill-recheck/config.yaml,,research/experiments/data/EXP-029-train-negatives-fill-recheck/README.md,artifacts/evaluation/runs/EXP-029,not_archived,,"повтор EXP-009 на сохранённых данных, без моделей"
++EXP-030,judge-stability-recheck,evaluation,Воспроизводятся ли числа EXP-017 (шум судьи: повторы при temp = 0 и перестановка карточек в промпте) из сохранённых оценок задачи Slurm 4459?,"Числа заметок EXP-017: Fleiss κ по трём прогонам = 1.0; перестановка — точное совпадение 0.735, бинарное (g ≥ 2) 0.945, средний сдвиг оценки около 0.",EXP-017 (числа из заметок),planned,2026-11-13T06:30:59+00:00,,,,,research/experiments/evaluation/EXP-030-judge-stability-recheck/config.yaml,,research/experiments/evaluation/EXP-030-judge-stability-recheck/README.md,artifacts/evaluation/runs/EXP-030,not_archived,,"повтор EXP-017 на сохранённых данных, без моделей"
++EXP-031,judge-qwen-vs-llama-recheck,evaluation,"Насколько совпадают оценки Qwen2.5-72B и Llama-3.3-70B (обе AWQ, CoT, одна рубрика и карточка) на 200 калибровочных парах — воспроизводятся ли 62% и 16.5% из заметок EXP-019?","Точное совпадение оценок Qwen и Llama ≈ 0.62, бинарная релевантность (g ≥ 2) расходится у ≈ 16.5% пар (бинарное совпадение ≈ 0.835).",EXP-019 (числа из заметок),planned,2026-11-13T06:30:59+00:00,,,,,research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/config.yaml,,research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/README.md,artifacts/evaluation/runs/EXP-031,not_archived,,"повтор EXP-019 на сохранённых данных, без моделей"
++EXP-032,audited-anchor-kappa-recheck,evaluation,Воспроизводятся ли κ судей на исправленном якоре (EXP-021): Llama 0.756 и Qwen 0.477?,"На human_labels_rich_audited quadratic κ по всем 200 парам: Llama = 0.7564 (как в файле EXP-021), Qwen = 0.477 (заметки EXP-021; не 0.466 из файла .INVALID, посчитанного на неисправленных метках).",EXP-021:all_200 (Llama на исправленном якоре),planned,2026-11-13T06:30:59+00:00,,,,,research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/config.yaml,,research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/README.md,artifacts/evaluation/runs/EXP-032,not_archived,,"повтор EXP-021 на сохранённых данных, без моделей"
+diff --git a/tests/unit/test_experiments_cli.py b/tests/unit/test_experiments_cli.py
+index 80bcf2e..ddb62bf 100644
+--- a/tests/unit/test_experiments_cli.py
++++ b/tests/unit/test_experiments_cli.py
+@@ -118,6 +118,25 @@ def test_allow_dirty_saves_full_diff_and_new_files(repo):
+     assert "X = 1" in (d / "provenance" / "untracked.patch").read_text(encoding="utf-8")
+ 
+ 
++
++def test_allow_dirty_does_not_nest_other_experiments_provenance(repo):
++    """Два прогона подряд на «грязном» дереве: снимок второго перечисляет provenance первого (путь, md5),
++    но не вкладывает его содержимое — иначе патчи растут вдвое с каждым прогоном."""
++    for name in ("first", "second"):
++        cli(repo, "create", "--name", name, "--category", "retrieval")
++    fill(repo, "EXP-001", 0.5)
++    fill(repo, "EXP-002", 0.6)
++    git(repo, "add", "-A"); git(repo, "commit", "-qm", "two")
++    (repo / "new_helper.py").write_text("X = 1\n", encoding="utf-8")
++    cli(repo, "run", "--id", "EXP-001", "--allow-dirty")
++    cli(repo, "run", "--id", "EXP-002", "--allow-dirty")
++    d2 = repo / "research" / "experiments" / "retrieval" / "EXP-002-second"
++    listing = {x["path"]: x for x in json.loads((d2 / "provenance" / "untracked_files.json").read_text(encoding="utf-8"))}
++    nested = [p for p in listing if p.startswith("research/experiments/retrieval/EXP-001-first/provenance/")]
++    assert nested and not any(listing[p]["in_patch"] for p in nested)
++    assert listing["new_helper.py"]["in_patch"]
++    assert (d2 / "provenance" / "untracked.patch").read_text(encoding="utf-8").count("X = 1") == 1
++
+ def test_finalize_without_dvc_remote_says_not_complete(repo):
+     cli(repo, "create", "--name", "hybrid-rrf", "--category", "retrieval")
+     fill(repo, "EXP-001", 0.9)
+diff --git a/tools/experiments/__main__.py b/tools/experiments/__main__.py
+index 0a6def3..7232706 100644
+--- a/tools/experiments/__main__.py
++++ b/tools/experiments/__main__.py
+@@ -19,7 +19,7 @@ CONFIG_HEADER = """\
+ #   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
+ # inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
+ # models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
+-# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize);
++# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
+ # outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
+ """
+ 
+@@ -135,7 +135,7 @@ def _value(root, d, exp_id, spec):
+     path, _, key = expand(spec, root, d, exp_id).partition(":")
+     data = json.loads((root / path).read_text(encoding="utf-8"))
+     for k in [k for k in key.split(".") if k]:
+-        data = data[k]
++        data = data[int(k)] if isinstance(data, list) else data[k]      # «pairwise.0» — элемент списка
+     return data, path
+ 
+ 
+diff --git a/tools/experiments/manifest.py b/tools/experiments/manifest.py
+index 09dfed5..8d9a541 100644
+--- a/tools/experiments/manifest.py
++++ b/tools/experiments/manifest.py
+@@ -24,6 +24,13 @@ SPEC_FIELDS = ["experiment_id", "git_commit", "git_dirty", "dataset_version", "e
+                "reranker_name", "reranker_revision", "config_hash", "random_seed", "python_version",
+                "dependencies_hash", "hardware", "command", "started_at", "completed_at"]
+ UNTRACKED_TEXT_MAX = 1 << 20      # содержимое новых файлов кладём в патч, если файл текстовый и ≤ 1 МБ
++EXPERIMENTS_DIR = "research/experiments/"
++
++
++def _other_provenance(rel):
++    """Снимок правок ДРУГОГО эксперимента (его provenance/): в опись — да, в патч — нет, иначе при нескольких
++    прогонах подряд на «грязном» дереве патчи вкладываются друг в друга и растут вдвое с каждым прогоном."""
++    return rel.startswith(EXPERIMENTS_DIR) and "/provenance/" in rel
+ 
+ 
+ def now():
+@@ -84,8 +91,9 @@ def save_dirty_provenance(root, outdir):
+         p = Path(root) / rel
+         if not p.is_file():
+             continue
+-        listing.append({"path": rel, "bytes": p.stat().st_size, "md5": md5_file(p)})
+-        if p.stat().st_size <= UNTRACKED_TEXT_MAX:
++        entry = {"path": rel, "bytes": p.stat().st_size, "md5": md5_file(p), "in_patch": False}
++        listing.append(entry)
++        if p.stat().st_size <= UNTRACKED_TEXT_MAX and not _other_provenance(rel):
+             try:
+                 p.read_text(encoding="utf-8")
+             except UnicodeDecodeError:
+@@ -93,6 +101,7 @@ def save_dirty_provenance(root, outdir):
+             r = subprocess.run(["git", "-C", str(root), "diff", "--no-index", "--binary", "/dev/null", rel],
+                                capture_output=True)
+             patch += r.stdout
++            entry["in_patch"] = True
+     (outdir / "untracked_files.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1), encoding="utf-8")
+     (outdir / "untracked.patch").write_bytes(patch)
+     return {"git_diff_patch": "provenance/git_diff.patch", "git_diff_sha256": hashlib.sha256(diff).hexdigest(),

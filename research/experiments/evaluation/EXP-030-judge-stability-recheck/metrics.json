@@ -1,0 +1,78 @@
+{
+ "primary": "binary",
+ "source": {
+  "repeat_temp0": "research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json",
+  "permutation": "research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json"
+ },
+ "variants": {
+  "repeat_temp0": {
+   "stable": 200,
+   "stable_share": 1.0,
+   "spread": {
+    "0": 200
+   },
+   "threshold_flips": 0,
+   "threshold_flip_share": 0.0,
+   "pairwise": [
+    {
+     "a": "run1.jsonl",
+     "b": "run2.jsonl",
+     "exact": 1.0,
+     "quad_kappa": 1.0,
+     "binary": 1.0
+    },
+    {
+     "a": "run1.jsonl",
+     "b": "run3.jsonl",
+     "exact": 1.0,
+     "quad_kappa": 1.0,
+     "binary": 1.0
+    },
+    {
+     "a": "run2.jsonl",
+     "b": "run3.jsonl",
+     "exact": 1.0,
+     "quad_kappa": 1.0,
+     "binary": 1.0
+    }
+   ],
+   "fleiss_graded": 1.0,
+   "fleiss_binary": 1.0
+  },
+  "permutation": {
+   "base": "run1.jsonl",
+   "perm": "perm.jsonl",
+   "n": 200,
+   "exact": 0.735,
+   "quad_kappa": 0.7387,
+   "binary": 0.945,
+   "mean_shift": -0.05,
+   "confusion": [
+    [
+     7,
+     3,
+     0,
+     0
+    ],
+    [
+     5,
+     11,
+     3,
+     0
+    ],
+    [
+     1,
+     5,
+     94,
+     17
+    ],
+    [
+     0,
+     2,
+     17,
+     35
+    ]
+   ]
+  }
+ }
+}

@@ -1,0 +1,42 @@
+# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
+# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
+#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
+# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
+# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
+# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
+# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
+experiment_id: EXP-029
+name: train-negatives-fill-recheck
+category: data
+research_question: Какая доля негативов в триплетах v2 и v3 взята из разметки судьи, а какая добрана (v2 — случайными местами
+  корпуса, v3 — низкоранговыми кандидатами ретривера того же запроса)?
+hypothesis: 'Заметки EXP-009: в v2 у qwen добор случайными — до 81%; в v3 у qwen соотношение «разметка/добор» около 60/40.
+  debug-файлы триплетов это подтвердят. Единица (негативы или запросы) в заметках не указана — считаем обе.'
+baseline: EXP-009 (доли из заметок)
+seed: 42
+command: PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl
+  artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl
+  artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl
+  --out {exp_dir}/results/triplet_stats.json
+inputs:
+- artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl
+- artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl
+- artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl
+- artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl
+- artifacts/training/reranker/v2/train_bm25gold_debug.jsonl
+models:
+  encoder: null
+  reranker: null
+params:
+  primary_metric: share_neg_filled
+  n_neg_per_triplet: 7
+outputs:
+  metrics: null
+  variants:
+    v2-glm: '{exp_dir}/results/triplet_stats.json:files.v2-llm03_glm'
+    v2-qwen: '{exp_dir}/results/triplet_stats.json:files.v2-llm03_qwen72b'
+    v3-glm: '{exp_dir}/results/triplet_stats.json:files.v3-llm03_glm'
+    v3-qwen: '{exp_dir}/results/triplet_stats.json:files.v3-llm03_qwen72b'
+    v2-bm25gold: '{exp_dir}/results/triplet_stats.json:files.v2-bm25gold'
+  per_query: null
+  artifacts: []

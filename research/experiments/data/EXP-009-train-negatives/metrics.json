@@ -11,5 +11,6 @@
  "source": {
   "metrics": "подсчёт строк файлов artifacts/training/reranker/ (2026-11-13)"
  },
- "legacy": true
+ "legacy": true,
+ "rechecked_by": "EXP-029"
 }

@@ -1,0 +1,33 @@
+# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
+# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
+#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
+# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
+# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
+# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
+# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
+experiment_id: EXP-031
+name: judge-qwen-vs-llama-recheck
+category: evaluation
+research_question: Насколько совпадают оценки Qwen2.5-72B и Llama-3.3-70B (обе AWQ, CoT, одна рубрика и карточка) на 200 калибровочных
+  парах — воспроизводятся ли 62% и 16.5% из заметок EXP-019?
+hypothesis: Точное совпадение оценок Qwen и Llama ≈ 0.62, бинарная релевантность (g ≥ 2) расходится у ≈ 16.5% пар (бинарное
+  совпадение ≈ 0.835).
+baseline: EXP-019 (числа из заметок)
+seed: 42
+command: PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
+  artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out {exp_dir}/results/qwen_vs_llama.json
+inputs:
+- artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
+- artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
+models:
+  encoder: null
+  reranker: null
+params:
+  primary_metric: exact
+  rel_threshold: 2
+  judges: Qwen2.5-72B-Instruct-AWQ vs Llama-3.3-70B-Instruct-AWQ, CoT, рубрика v2, документ judge
+outputs:
+  metrics: '{exp_dir}/results/qwen_vs_llama.json:self_agreement.pairwise.0'
+  variants: {}
+  per_query: null
+  artifacts: []

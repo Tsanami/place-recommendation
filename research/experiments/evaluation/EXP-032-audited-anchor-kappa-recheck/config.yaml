@@ -1,0 +1,45 @@
+# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
+# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
+#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
+# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
+# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
+# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
+# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
+experiment_id: EXP-032
+name: audited-anchor-kappa-recheck
+category: evaluation
+research_question: 'Воспроизводятся ли κ судей на исправленном якоре (EXP-021): Llama 0.756 и Qwen 0.477?'
+hypothesis: 'На human_labels_rich_audited quadratic κ по всем 200 парам: Llama = 0.7564 (как в файле EXP-021), Qwen = 0.477
+  (заметки EXP-021; не 0.466 из файла .INVALID, посчитанного на неисправленных метках).'
+baseline: EXP-021:all_200 (Llama на исправленном якоре)
+seed: 42
+command: PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl
+  --cache artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl --out {exp_dir}/results/kappa_qwen_audited.json
+  && PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl
+  --cache artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out {exp_dir}/results/kappa_llama_audited.json
+inputs:
+- data/gold/calibration/human_labels_rich_audited.jsonl
+- data/gold/calibration/calib_200_key.jsonl
+- data/gold/gold_set/gold_queries.jsonl
+- artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
+- artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
+models:
+  encoder: null
+  reranker: null
+params:
+  primary_metric: kappa
+  n_boot: 2000
+  boot_seed: 42
+  bin_threshold: 2
+  anchor: human_labels_rich_audited (12 правок аудита EXP-021)
+outputs:
+  metrics: null
+  variants:
+    qwen_all_200: '{exp_dir}/results/kappa_qwen_audited.json:kappa.all_200'
+    qwen_stratum_A_headline: '{exp_dir}/results/kappa_qwen_audited.json:kappa.stratum_A_headline'
+    qwen_stratum_B_boundary: '{exp_dir}/results/kappa_qwen_audited.json:kappa.stratum_B_boundary'
+    llama_all_200: '{exp_dir}/results/kappa_llama_audited.json:kappa.all_200'
+    llama_stratum_A_headline: '{exp_dir}/results/kappa_llama_audited.json:kappa.stratum_A_headline'
+    llama_stratum_B_boundary: '{exp_dir}/results/kappa_llama_audited.json:kappa.stratum_B_boundary'
+  per_query: null
+  artifacts: []

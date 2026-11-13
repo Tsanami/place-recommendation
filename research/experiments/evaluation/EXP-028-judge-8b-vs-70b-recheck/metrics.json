@@ -1,0 +1,76 @@
+{
+ "primary": "kappa_quadratic",
+ "source": {
+  "metrics": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json"
+ },
+ "metrics": {
+  "n_pairs": 1338,
+  "n_queries": 160,
+  "rel_threshold": 2,
+  "kappa_quadratic": 0.6438,
+  "kappa_linear": 0.5218,
+  "kappa_unweighted": 0.3629,
+  "binary_kappa": 0.5936,
+  "exact": 0.5433,
+  "within1": 0.8767,
+  "extreme_share_ref": 0.5045,
+  "extreme_share_cand": 0.7608,
+  "false_neg": 79,
+  "false_neg_of_relevant": 913,
+  "false_neg_share": 0.0865,
+  "lost_pos": 68,
+  "lost_pos_of": 450,
+  "lost_pos_share": 0.1511,
+  "verdict_ok": true,
+  "distribution": {
+   "ref": {
+    "0": 225,
+    "1": 200,
+    "2": 463,
+    "3": 450
+   },
+   "cand": {
+    "0": 343,
+    "1": 84,
+    "2": 236,
+    "3": 675
+   }
+  },
+  "confusion_ref_x_cand": [
+   [
+    175,
+    7,
+    18,
+    25
+   ],
+   [
+    89,
+    37,
+    41,
+    33
+   ],
+   [
+    65,
+    30,
+    133,
+    235
+   ],
+   [
+    14,
+    10,
+    44,
+    382
+   ]
+  ],
+  "inputs": {
+   "ref": {
+    "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl",
+    "md5": "da45a08396b4da6b16ad325ddf827bfe"
+   },
+   "cand": {
+    "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl",
+    "md5": "2e62d54535a1a2336ba36be5bd7b6bb5"
+   }
+  }
+ }
+}

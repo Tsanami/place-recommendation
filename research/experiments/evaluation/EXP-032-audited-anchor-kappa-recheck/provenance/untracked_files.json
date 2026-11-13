@@ -1,0 +1,224 @@
+[
+ {
+  "path": "pipelines/training/triplets/triplet_stats.py",
+  "bytes": 6606,
+  "md5": "1bd9078c340156d67ed46f9454dcf75a",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/README.md",
+  "bytes": 5050,
+  "md5": "163684ff4a5e26a9b698d536d855246f",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/config.yaml",
+  "bytes": 3085,
+  "md5": "6b3912ea5839c3ae14cf92a819b57546",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/manifest.json",
+  "bytes": 2335,
+  "md5": "e47cffbcf2bafa1bfc4df7126d8cc047",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/provenance/git_diff.patch",
+  "bytes": 29976,
+  "md5": "25703da68a93c4ab3941ff121c7fcd34",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/provenance/untracked.patch",
+  "bytes": 61837,
+  "md5": "11778a2d737b1c715f99adb13ba3924e",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/provenance/untracked_files.json",
+  "bytes": 3329,
+  "md5": "cc8cd936c771d6c3fd9840b1c0567447",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json",
+  "bytes": 3150,
+  "md5": "21add855febcfdad0c3254ca7432e2fe",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/data/EXP-029-train-negatives-fill-recheck/run.log",
+  "bytes": 2057,
+  "md5": "ceb3ad413c3dc7c691db0f534f7afcd7",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/README.md",
+  "bytes": 5446,
+  "md5": "84de552b1512a8a33debc3bcee249115",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/config.yaml",
+  "bytes": 2574,
+  "md5": "3a24f2a698e5c7efe1a57f0bb736e3cb",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/manifest.json",
+  "bytes": 1815,
+  "md5": "0a3f0faa2e99b747fc0f61ae010e341d",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/provenance/git_diff.patch",
+  "bytes": 29880,
+  "md5": "a3e527518a38ab8f0f581a85f3cca9e5",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/provenance/untracked.patch",
+  "bytes": 56157,
+  "md5": "5c816ce0656a70cba4a670701c759d0b",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/provenance/untracked_files.json",
+  "bytes": 2198,
+  "md5": "8800b869de2d528763a4b32c066ca6ae",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json",
+  "bytes": 1095,
+  "md5": "543f011ff95a6a6b070bc8fc2b64f7a2",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/run.log",
+  "bytes": 1616,
+  "md5": "2e5af72cf999555ff03949c3026224b8",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/README.md",
+  "bytes": 4548,
+  "md5": "14e87054373dee57c0ce8395c3d57fbf",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/config.yaml",
+  "bytes": 2520,
+  "md5": "0daaab42640fa004a9c26a4c8773ef7e",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/manifest.json",
+  "bytes": 2020,
+  "md5": "f661eaab8a80622dff76f69dc6070b4c",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/provenance/git_diff.patch",
+  "bytes": 30072,
+  "md5": "c70f94a2af3545f3798f050d42f43ada",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/provenance/untracked.patch",
+  "bytes": 70591,
+  "md5": "81270b2892981cdc4734c1c40c815160",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/provenance/untracked_files.json",
+  "bytes": 4452,
+  "md5": "12eada3df7d6976013deb6265fd78f5c",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json",
+  "bytes": 1831,
+  "md5": "dde44832ed83ed9c755f9c568825b2d4",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-030-judge-stability-recheck/run.log",
+  "bytes": 2830,
+  "md5": "60ba68df66c778b71003cff80857d7cd",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/README.md",
+  "bytes": 4293,
+  "md5": "eef83eee8a39c4a2e43f94bd19a92622",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/config.yaml",
+  "bytes": 2388,
+  "md5": "62e6d368be5fb2e055cd4d9022cfdf34",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/manifest.json",
+  "bytes": 1773,
+  "md5": "0a3aa362fba0037c0d4b2ef68e678308",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/provenance/git_diff.patch",
+  "bytes": 30168,
+  "md5": "ab57a2716c9a79110f4ab7719f0d88ce",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/provenance/untracked.patch",
+  "bytes": 78506,
+  "md5": "5d8985395565f4061569969e48b023f4",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/provenance/untracked_files.json",
+  "bytes": 5583,
+  "md5": "553e039f5e1227c6f6c43967e5c406f6",
+  "in_patch": false
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/results/qwen_vs_llama.json",
+  "bytes": 1102,
+  "md5": "2a00be7d62c28937c00bb8c4b6587b18",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/run.log",
+  "bytes": 1642,
+  "md5": "456003faa252bf50171e8fdb022d234b",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/README.md",
+  "bytes": 4885,
+  "md5": "9b6662f495812df1f3494b234b326207",
+  "in_patch": true
+ },
+ {
+  "path": "research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/config.yaml",
+  "bytes": 3217,
+  "md5": "289d43edc0ffe943942dfda9651c35a7",
+  "in_patch": true
+ },
+ {
+  "path": "tests/unit/test_calibration_scripts.py",
+  "bytes": 4529,
+  "md5": "9d5b2a019f58e27e7f5e3dffdbeae768",
+  "in_patch": true
+ },
+ {
+  "path": "tests/unit/test_triplet_stats.py",
+  "bytes": 2387,
+  "md5": "bf0b718a8863a10d5f83a1a0091e7ab7",
+  "in_patch": true
+ }
+]

@@ -43,7 +43,7 @@ quadratic κ, κ на пограничном страте с 95% ДИ.
 Закрыть развилку можно только БОЛЬШИМ якорем (больше запросов), не правками меток.
 
 ## 12. Ограничения (Limitations)
-Правились только ячейки расхождения → κ = оптимистичная верхняя граница; инструмент разбора не в репо; файл .INVALID оставлен как есть.
+Правились только ячейки расхождения → κ = оптимистичная верхняя граница; инструмент разбора не в репо; файл .INVALID оставлен как есть. κ Qwen 0.477 (из заметок) и все числа Llama пересчитаны в EXP-032 — совпали.
 
 ## 13. Как воспроизвести (Reproduction instructions)
 calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl --cache artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out …

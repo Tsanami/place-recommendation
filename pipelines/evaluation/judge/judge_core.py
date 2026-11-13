@@ -217,8 +217,9 @@ def append_cache(path, qid, grades):
 # ═════════════════════════════════════════════════════════════════════
 # Калибровка по gold (согласованность judge↔человек)
 # ═════════════════════════════════════════════════════════════════════
-def cohen_kappa(a, b):
-    """Взвешенная (quadratic) каппа для порядковой шкалы 0-3."""
+def cohen_kappa(a, b, weights="quadratic"):
+    """Каппа Коэна для порядковой шкалы 0-3. weights: "quadratic" (по умолчанию — основная κ проекта),
+    "linear" или None — невзвешенная (любое расхождение = полное несогласие; заметно ниже quadratic)."""
     a, b = np.asarray(a), np.asarray(b)
     n = len(a)
     if n == 0:
@@ -227,7 +228,14 @@ def cohen_kappa(a, b):
     O = np.zeros((4, 4))
     for x, y in zip(a, b):
         O[x, y] += 1
-    W = np.array([[(i - j) ** 2 / 9 for j in cats] for i in cats])
+    if weights == "quadratic":
+        W = np.array([[(i - j) ** 2 / 9 for j in cats] for i in cats])
+    elif weights == "linear":
+        W = np.array([[abs(i - j) / 3 for j in cats] for i in cats])
+    elif weights is None:
+        W = np.array([[float(i != j) for j in cats] for i in cats])
+    else:
+        raise ValueError(f"weights: 'quadratic', 'linear' или None, а не {weights!r}")
     ra, cb = O.sum(1), O.sum(0)
     E = np.outer(ra, cb) / n
     num = (W * O).sum(); den = (W * E).sum()

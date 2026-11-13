@@ -1,0 +1,24 @@
+### 2026-11-13T06:31:11+00:00 PYTHONPATH=src:. python pipelines/evaluation/calibration/calibrate_judge.py --ref artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl --cand artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl --out research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json
+Пар для сравнения: 1338 (запросов: 160)
+quadratic κ:        0.644   ✅ ≥0.6
+невзвешенная κ:     0.363   (linear: 0.522; порог 0.6 — для quadratic)
+бинарная κ (g≥2):  0.594
+точное совпадение:  54.3%
+в пределах ±1:      87.7%
+
+Распределение оценок 0-3:
+  эталон   : {0: 225, 1: 200, 2: 463, 3: 450}  доли={0: '17%', 1: '15%', 2: '35%', 3: '34%'}  крайних(0+3)=50%
+  кандидат : {0: 343, 1: 84, 2: 236, 3: 675}  доли={0: '26%', 1: '6%', 2: '18%', 3: '50%'}  крайних(0+3)=76%
+
+⚠️ Ложные негативы (эталон≥2, кандидат=0): 79/913 релевантных = 8.7%  (травят train!)
+Потерянные позитивы (эталон=3, кандидат≠3): 68/450 = 15.1%
+
+Матрица (эталон → кандидат):
+            канд:0    1    2    3
+  эталон:0  [175, 7, 18, 25]
+  эталон:1  [89, 37, 41, 33]
+  эталон:2  [65, 30, 133, 235]
+  эталон:3  [14, 10, 44, 382]
+
+Вердикт: МОЖНО брать кандидата
+→ research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json

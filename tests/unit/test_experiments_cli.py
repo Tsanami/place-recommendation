@@ -118,6 +118,25 @@ def test_allow_dirty_saves_full_diff_and_new_files(repo):
     assert "X = 1" in (d / "provenance" / "untracked.patch").read_text(encoding="utf-8")
 
 
+
+def test_allow_dirty_does_not_nest_other_experiments_provenance(repo):
+    """Два прогона подряд на «грязном» дереве: снимок второго перечисляет provenance первого (путь, md5),
+    но не вкладывает его содержимое — иначе патчи растут вдвое с каждым прогоном."""
+    for name in ("first", "second"):
+        cli(repo, "create", "--name", name, "--category", "retrieval")
+    fill(repo, "EXP-001", 0.5)
+    fill(repo, "EXP-002", 0.6)
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "two")
+    (repo / "new_helper.py").write_text("X = 1\n", encoding="utf-8")
+    cli(repo, "run", "--id", "EXP-001", "--allow-dirty")
+    cli(repo, "run", "--id", "EXP-002", "--allow-dirty")
+    d2 = repo / "research" / "experiments" / "retrieval" / "EXP-002-second"
+    listing = {x["path"]: x for x in json.loads((d2 / "provenance" / "untracked_files.json").read_text(encoding="utf-8"))}
+    nested = [p for p in listing if p.startswith("research/experiments/retrieval/EXP-001-first/provenance/")]
+    assert nested and not any(listing[p]["in_patch"] for p in nested)
+    assert listing["new_helper.py"]["in_patch"]
+    assert (d2 / "provenance" / "untracked.patch").read_text(encoding="utf-8").count("X = 1") == 1
+
 def test_finalize_without_dvc_remote_says_not_complete(repo):
     cli(repo, "create", "--name", "hybrid-rrf", "--category", "retrieval")
     fill(repo, "EXP-001", 0.9)

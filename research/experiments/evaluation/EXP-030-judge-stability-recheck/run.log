@@ -1,0 +1,36 @@
+### 2026-11-13T06:31:13+00:00 PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl --out research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json
+прогонов: 3 | общих пар: 200 (из [200, 200, 200])
+
+Распределение оценок (по общим парам):
+  run1.jsonl                   0:10 1:19 2:117 3:54   релев(g≥2): 171/200
+  run2.jsonl                   0:10 1:19 2:117 3:54   релев(g≥2): 171/200
+  run3.jsonl                   0:10 1:19 2:117 3:54   релев(g≥2): 171/200
+
+──────────────────────────────────────────────────────────────
+САМО-СОГЛАСИЕ (temp=0, один порядок)
+──────────────────────────────────────────────────────────────
+идеально-стабильных пар (все 3 равны): 200/200 = 100.0%
+разброс max−min по парам: 0:200
+перескок порога g≥2 (влияет на бинарные метрики 07): 0/200 = 0.0%
+
+попарно (exact / quad-κ / binary@2):
+  run1.jsonl               vs run2.jsonl                exact=1.000  κ=1.000  bin=1.000
+  run1.jsonl               vs run3.jsonl                exact=1.000  κ=1.000  bin=1.000
+  run2.jsonl               vs run3.jsonl                exact=1.000  κ=1.000  bin=1.000
+
+Fleiss κ по 3 прогонам: graded=1.000  binary@2=1.000
+
+──────────────────────────────────────────────────────────────
+ORDER-BIAS: run1.jsonl (порядок ранга)  vs  perm.jsonl (перестановка)
+──────────────────────────────────────────────────────────────
+общих пар: 200
+exact=0.735  quad-κ=0.739  binary@2=0.945
+средний сдвиг балла (perm − база): -0.050  (≈0 → систематического смещения нет)
+матрица 4×4 (строка=база g, столбец=perm g):
+             0     1     2     3
+  g=0:      7     3     0     0
+  g=1:      5    11     3     0
+  g=2:      1     5    94    17
+  g=3:      0     2    17    35
+
+→ research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json

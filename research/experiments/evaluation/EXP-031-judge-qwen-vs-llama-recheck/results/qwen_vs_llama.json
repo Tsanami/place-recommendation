@@ -1,0 +1,64 @@
+{
+ "inputs": {
+  "runs": [
+   {
+    "path": "artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl",
+    "md5": "2750f78411e29bc3aa993f8681dc3445"
+   },
+   {
+    "path": "artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl",
+    "md5": "eec71385c9b023c197f945cab529385a"
+   }
+  ],
+  "perm": null
+ },
+ "rel_threshold": 2,
+ "n_common": 200,
+ "n_per_run": [
+  200,
+  200
+ ],
+ "distribution": [
+  {
+   "run": "qwen2.5-72b-awq_cot.jsonl",
+   "counts": {
+    "0": 2,
+    "1": 14,
+    "2": 106,
+    "3": 78
+   }
+  },
+  {
+   "run": "llama-3.3-70b-awq_cot.jsonl",
+   "counts": {
+    "0": 11,
+    "1": 32,
+    "2": 65,
+    "3": 92
+   }
+  }
+ ],
+ "self_agreement": {
+  "stable": 124,
+  "stable_share": 0.62,
+  "spread": {
+   "0": 124,
+   "1": 66,
+   "2": 10
+  },
+  "threshold_flips": 33,
+  "threshold_flip_share": 0.165,
+  "pairwise": [
+   {
+    "a": "qwen2.5-72b-awq_cot.jsonl",
+    "b": "llama-3.3-70b-awq_cot.jsonl",
+    "exact": 0.62,
+    "quad_kappa": 0.5677,
+    "binary": 0.835
+   }
+  ],
+  "fleiss_graded": 0.3894,
+  "fleiss_binary": 0.3439
+ },
+ "order_bias": null
+}

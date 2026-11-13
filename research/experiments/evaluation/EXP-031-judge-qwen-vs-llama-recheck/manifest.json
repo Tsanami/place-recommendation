@@ -1,0 +1,44 @@
+{
+ "experiment_id": "EXP-031",
+ "git_commit": "1aa7a9fe3f5e4481fd1cc900ba9f5ba36b8b5d2f",
+ "git_dirty": true,
+ "dataset_version": "sha256:49b2c3e75ab0d357",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "97b773e390fe96d3da5238fe46a79c84812f73bb84a80063486b7f9444adf352",
+ "random_seed": 42,
+ "python_version": "3.11.9",
+ "dependencies_hash": "77799b0c66fd540ad00a75f1cbb0fbb4c491a5faab7c6b5bd515071cea5cbe0f",
+ "hardware": "Darwin arm64 | arm",
+ "command": "PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/results/qwen_vs_llama.json",
+ "started_at": "2026-11-13T06:31:13+00:00",
+ "completed_at": "2026-11-13T06:31:13+00:00",
+ "code_version_source": "git",
+ "git_branch": "refactor/demo-service",
+ "git_dirty_provenance": {
+  "git_diff_patch": "provenance/git_diff.patch",
+  "git_diff_sha256": "2b68a8eef4c6a66281177b280336dcf0fca0487c5fa4762134da31242d1f97b2",
+  "untracked_files": "provenance/untracked_files.json",
+  "untracked_patch": "provenance/untracked.patch",
+  "untracked_count": 31
+ },
+ "encoder_code_revision": null,
+ "inputs": [
+  {
+   "path": "artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl",
+   "md5": "2750f78411e29bc3aa993f8681dc3445",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl",
+   "md5": "eec71385c9b023c197f945cab529385a",
+   "exists": true
+  }
+ ],
+ "host": "Ildars-MacBook-Pro.local",
+ "slurm_job_id": null,
+ "exit_code": 0,
+ "artifacts": []
+}

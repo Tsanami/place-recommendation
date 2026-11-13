@@ -1,0 +1,35 @@
+# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
+# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
+#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
+# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
+# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
+# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
+# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
+experiment_id: EXP-028
+name: judge-8b-vs-70b-recheck
+category: evaluation
+research_question: Воспроизводятся ли числа EXP-008 (согласие llama-3.1-8b с llama-3.3-70b) из сохранённых оценок судей?
+hypothesis: 'Числа заметок EXP-008 воспроизводятся из кэшей eval_llm: 76% оценок 8b — крайние (0 или 3), около 8% релевантных
+  по 70b (g ≥ 2) 8b обнуляет, κ = 0.36. Пробный расчёт до регистрации показал, что 0.36 — невзвешенная κ, а квадратичная (основная
+  κ проекта, порог 0.6) ≈ 0.64; прогон должен это подтвердить.'
+baseline: EXP-008 (числа из заметок)
+seed: 42
+command: PYTHONPATH=src:. python pipelines/evaluation/calibration/calibrate_judge.py --ref artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl
+  --cand artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl --out {exp_dir}/results/judge_8b_vs_70b.json
+inputs:
+- artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl
+- artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl
+models:
+  encoder: null
+  reranker: null
+params:
+  primary_metric: kappa_quadratic
+  judge_ref: llama-3.3-70b-versatile (Groq)
+  judge_cand: llama-3.1-8b-instant (Groq)
+  pairs: eval_llm
+  rel_threshold: 2
+outputs:
+  metrics: '{exp_dir}/results/judge_8b_vs_70b.json'
+  variants: {}
+  per_query: null
+  artifacts: []

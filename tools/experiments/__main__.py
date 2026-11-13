@@ -19,7 +19,7 @@ CONFIG_HEADER = """\
 #   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
 # inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
 # models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
-# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize);
+# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
 # outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
 """
 
@@ -135,7 +135,7 @@ def _value(root, d, exp_id, spec):
     path, _, key = expand(spec, root, d, exp_id).partition(":")
     data = json.loads((root / path).read_text(encoding="utf-8"))
     for k in [k for k in key.split(".") if k]:
-        data = data[k]
+        data = data[int(k)] if isinstance(data, list) else data[k]      # «pairwise.0» — элемент списка
     return data, path
 
 

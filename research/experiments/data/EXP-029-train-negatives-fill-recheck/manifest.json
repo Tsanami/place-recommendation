@@ -1,0 +1,59 @@
+{
+ "experiment_id": "EXP-029",
+ "git_commit": "1aa7a9fe3f5e4481fd1cc900ba9f5ba36b8b5d2f",
+ "git_dirty": true,
+ "dataset_version": "sha256:5e23c78ccb9f286d",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "c9bf4873215ee2c90fa73219022ad5c2bd2ee47a0478c425fccb84c4f541e25b",
+ "random_seed": 42,
+ "python_version": "3.11.9",
+ "dependencies_hash": "77799b0c66fd540ad00a75f1cbb0fbb4c491a5faab7c6b5bd515071cea5cbe0f",
+ "hardware": "Darwin arm64 | arm",
+ "command": "PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl --out research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json",
+ "started_at": "2026-11-13T06:31:12+00:00",
+ "completed_at": "2026-11-13T06:31:12+00:00",
+ "code_version_source": "git",
+ "git_branch": "refactor/demo-service",
+ "git_dirty_provenance": {
+  "git_diff_patch": "provenance/git_diff.patch",
+  "git_diff_sha256": "dc44a780de932c904196b747c881d9ef2db71e2b19d8617e70d2648eeb9b5e26",
+  "untracked_files": "provenance/untracked_files.json",
+  "untracked_patch": "provenance/untracked.patch",
+  "untracked_count": 19
+ },
+ "encoder_code_revision": null,
+ "inputs": [
+  {
+   "path": "artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl",
+   "md5": "a71cfa091bfd45b48c45fc95353281f8",
+   "exists": true
+  },
+  {
+   "path": "artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl",
+   "md5": "982a929d0583c42c27d6247eb73b0e9e",
+   "exists": true
+  },
+  {
+   "path": "artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl",
+   "md5": "1486878cd3f26a35cfcc7fdde6711d57",
+   "exists": true
+  },
+  {
+   "path": "artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl",
+   "md5": "136cfc510963574908b13f3ad83df73a",
+   "exists": true
+  },
+  {
+   "path": "artifacts/training/reranker/v2/train_bm25gold_debug.jsonl",
+   "md5": "b4901f265c6155139a32777dea3d562e",
+   "exists": true
+  }
+ ],
+ "host": "Ildars-MacBook-Pro.local",
+ "slurm_job_id": null,
+ "exit_code": 0,
+ "artifacts": []
+}

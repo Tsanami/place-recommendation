@@ -43,7 +43,7 @@ Fleiss κ, точное совпадение, бинарное совпаден�
 Верить бинарным метрикам; graded-зазоры — со звёздочкой; чистый graded — chunk = 1.
 
 ## 12. Ограничения (Limitations)
-Модель судьи не записана (по умолчанию скрипта — Qwen2.5-72B); числа — из вывода на экран (пересчёт — в плане); входные срезы остались на кластере.
+Модель судьи не записана (по умолчанию скрипта — Qwen2.5-72B); числа — из вывода на экран; пересчитаны в EXP-030 — совпали; входные срезы остались на кластере.
 
 ## 13. Как воспроизвести (Reproduction instructions)
 python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run{1,2,3}.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl

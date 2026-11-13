@@ -24,6 +24,13 @@ SPEC_FIELDS = ["experiment_id", "git_commit", "git_dirty", "dataset_version", "e
                "reranker_name", "reranker_revision", "config_hash", "random_seed", "python_version",
                "dependencies_hash", "hardware", "command", "started_at", "completed_at"]
 UNTRACKED_TEXT_MAX = 1 << 20      # содержимое новых файлов кладём в патч, если файл текстовый и ≤ 1 МБ
+EXPERIMENTS_DIR = "research/experiments/"
+
+
+def _other_provenance(rel):
+    """Снимок правок ДРУГОГО эксперимента (его provenance/): в опись — да, в патч — нет, иначе при нескольких
+    прогонах подряд на «грязном» дереве патчи вкладываются друг в друга и растут вдвое с каждым прогоном."""
+    return rel.startswith(EXPERIMENTS_DIR) and "/provenance/" in rel
 
 
 def now():
@@ -84,8 +91,9 @@ def save_dirty_provenance(root, outdir):
         p = Path(root) / rel
         if not p.is_file():
             continue
-        listing.append({"path": rel, "bytes": p.stat().st_size, "md5": md5_file(p)})
-        if p.stat().st_size <= UNTRACKED_TEXT_MAX:
+        entry = {"path": rel, "bytes": p.stat().st_size, "md5": md5_file(p), "in_patch": False}
+        listing.append(entry)
+        if p.stat().st_size <= UNTRACKED_TEXT_MAX and not _other_provenance(rel):
             try:
                 p.read_text(encoding="utf-8")
             except UnicodeDecodeError:
@@ -93,6 +101,7 @@ def save_dirty_provenance(root, outdir):
             r = subprocess.run(["git", "-C", str(root), "diff", "--no-index", "--binary", "/dev/null", rel],
                                capture_output=True)
             patch += r.stdout
+            entry["in_patch"] = True
     (outdir / "untracked_files.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1), encoding="utf-8")
     (outdir / "untracked.patch").write_bytes(patch)
     return {"git_diff_patch": "provenance/git_diff.patch", "git_diff_sha256": hashlib.sha256(diff).hexdigest(),

@@ -1,10 +1,12 @@
 {
  "metrics": {
-  "quadratic_kappa": 0.36,
+  "kappa_unweighted": 0.36,
   "share_extreme_8b": 0.76
  },
  "source": {
   "metrics": "docs/history/CLAUDE_2026-10-22.md"
  },
- "legacy": true
+ "legacy": true,
+ "correction": "в заметках — «κ»; повтор EXP-028 показал, что это невзвешенная κ (0.3629), квадратичная — 0.6438",
+ "rechecked_by": "EXP-028"
 }

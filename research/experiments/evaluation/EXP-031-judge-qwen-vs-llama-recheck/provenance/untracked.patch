@@ -1,0 +1,1425 @@
+diff --git a/pipelines/training/triplets/triplet_stats.py b/pipelines/training/triplets/triplet_stats.py
+new file mode 100644
+index 0000000..6c8b251
+--- /dev/null
++++ b/pipelines/training/triplets/triplet_stats.py
+@@ -0,0 +1,119 @@
++#!/usr/bin/env python3
++# -*- coding: utf-8 -*-
++"""triplet_stats.py — откуда взялись негативы train-триплетов: «из разметки судьи» или «добор».
++
++Читает *_debug.jsonl (одна строка = один триплет; пишут 01_build_train_data.py, build_triplets.py,
++01b_neg_bm25_gold.py) и считает по каждому файлу:
++  • v2 (поле негатива random_filled): негатив добран СЛУЧАЙНЫМ местом корпуса — off-distribution, баг v2;
++  • v3 (поле негатива deep_filled): негатив добран низкоранговым кандидатом ретривера того же запроса;
++  • BM25+Gold (поля строки n_bm25 / n_gold): негативы из BM25 и позитивы других запросов.
++Доли добора — и по негативам, и по триплетам (триплет, где добран хотя бы один негатив).
++В --out файлы идут под короткими метками «<папка>-<имя без train_ и _debug>» (v2-llm03_glm, v2-bm25gold):
++по ним metrics.json эксперимента ссылается на результат (путь:files.<метка>).
++
++Запуск (из корня репо):
++    python pipelines/training/triplets/triplet_stats.py \
++        --debug artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl \
++                artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl \
++        --out stats.json
++"""
++import argparse
++import hashlib
++import json
++import statistics
++import sys
++from collections import Counter
++from pathlib import Path
++
++FILL_FIELDS = ("random_filled", "deep_filled")      # v2 / v3: поле негатива «добран, а не из разметки»
++
++
++def md5_file(path):
++    h = hashlib.md5()
++    with open(path, "rb") as f:
++        for b in iter(lambda: f.read(1 << 20), b""):
++            h.update(b)
++    return h.hexdigest()
++
++
++def stats_for(rows):
++    """Статистика одного debug-файла (список строк). Формат определяется по полям."""
++    if not rows:
++        raise ValueError("пустой файл")
++    if "n_bm25" in rows[0]:                                    # BM25+Gold (01b)
++        n_bm25 = sum(r["n_bm25"] for r in rows)
++        n_gold = sum(r["n_gold"] for r in rows)
++        n_neg = sum(r["n_neg"] for r in rows)
++        return {"kind": "bm25gold", "n_triplets": len(rows), "n_neg": n_neg, "n_bm25": n_bm25, "n_gold": n_gold,
++                "share_bm25": round(n_bm25 / n_neg, 4), "share_gold": round(n_gold / n_neg, 4),
++                "neg_per_triplet": dict(sorted(Counter(r["n_neg"] for r in rows).items()))}
++    negs = [n for r in rows for n in r["neg"]]
++    field = next((f for f in FILL_FIELDS if any(f in n for n in negs)), None)
++    if field is None:
++        raise ValueError(f"у негативов нет поля добора ({' / '.join(FILL_FIELDS)})")
++    filled = [n for n in negs if n.get(field)]
++    judged = [n for n in negs if not n.get(field)]
++    t_filled = sum(1 for r in rows if any(n.get(field) for n in r["neg"]))
++    t_all_filled = sum(1 for r in rows if r["neg"] and all(n.get(field) for n in r["neg"]))
++    return {
++        "kind": "v2_random_fill" if field == "random_filled" else "v3_deep_fill",
++        "fill_field": field,
++        "n_triplets": len(rows),
++        "n_neg": len(negs),
++        "neg_from_judge": len(judged),
++        "neg_filled": len(filled),
++        "share_neg_from_judge": round(len(judged) / len(negs), 4),
++        "share_neg_filled": round(len(filled) / len(negs), 4),
++        "triplets_with_fill": t_filled,
++        "share_triplets_with_fill": round(t_filled / len(rows), 4),
++        "triplets_fully_filled": t_all_filled,
++        "judge_neg_grades": {str(g): c for g, c in sorted(Counter(n["grade"] for n in judged).items(),
++                                                          key=lambda x: (x[0] is None, x[0]))},
++        "judge_neg_rank_median": statistics.median(n["rank"] for n in judged) if judged else None,
++        "pos_per_triplet": dict(sorted(Counter(len(r["pos"]) for r in rows).items())),
++        "neg_per_triplet": dict(sorted(Counter(len(r["neg"]) for r in rows).items())),
++    }
++
++
++def label_for(path):
++    """artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl → v2-llm03_glm (без точек: ключ в путь:ключ)."""
++    p = Path(path)
++    stem = p.name.split(".")[0]
++    stem = stem[len("train_"):] if stem.startswith("train_") else stem
++    stem = stem[:-len("_debug")] if stem.endswith("_debug") else stem
++    return f"{p.parent.name}-{stem}"
++
++
++def main(argv=None):
++    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
++    ap.add_argument("--debug", nargs="+", required=True, help="*_debug.jsonl триплетов (v2, v3, bm25gold)")
++    ap.add_argument("--out", help="JSON с результатом (иначе только на экран)")
++    a = ap.parse_args(argv)
++    res = {"files": {}}
++    for p in a.debug:
++        rows = [json.loads(line) for line in open(p, encoding="utf-8") if line.strip()]
++        try:
++            s = stats_for(rows)
++        except ValueError as e:
++            sys.exit(f"{p}: {e}")
++        s["input"] = {"path": p, "md5": md5_file(p), "bytes": Path(p).stat().st_size}
++        label = label_for(p)
++        if label in res["files"]:
++            sys.exit(f"две метки {label}: {res['files'][label]['input']['path']} и {p}")
++        res["files"][label] = s
++        if s["kind"] == "bm25gold":
++            print(f"{label} ({p})\n  триплетов {s['n_triplets']}, негативов {s['n_neg']}: BM25 {s['share_bm25']:.1%}, "
++                  f"позитивы других запросов {s['share_gold']:.1%}")
++        else:
++            print(f"{label} ({p})\n  триплетов {s['n_triplets']}, негативов {s['n_neg']}: из разметки судьи "
++                  f"{s['share_neg_from_judge']:.1%}, добор ({s['fill_field']}) {s['share_neg_filled']:.1%}\n"
++                  f"  триплетов с добором {s['triplets_with_fill']} = {s['share_triplets_with_fill']:.1%}; "
++                  f"оценки негативов судьи {s['judge_neg_grades']}")
++    if a.out:
++        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
++        Path(a.out).write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
++        print(f"→ {a.out}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/research/experiments/data/EXP-029-train-negatives-fill-recheck/README.md b/research/experiments/data/EXP-029-train-negatives-fill-recheck/README.md
+new file mode 100644
+index 0000000..6acdc13
+--- /dev/null
++++ b/research/experiments/data/EXP-029-train-negatives-fill-recheck/README.md
+@@ -0,0 +1,57 @@
++# EXP-029 — train-negatives-fill-recheck
++
++| Поле | Значение |
++|---|---|
++| Категория | data |
++| Статус | см. `research/experiment_registry.csv` |
++| Повтор эксперимента | EXP-009 |
++| Бейзлайн | EXP-009 (доли из заметок) |
++| Версии кода, данных, моделей | `manifest.json` (заполняется `python -m tools.experiments run`) |
++
++## 1. Исследовательский вопрос (Research question)
++Какая доля негативов в триплетах v2 и v3 взята из разметки судьи, а какая добрана (v2 — случайными местами корпуса, v3 — низкоранговыми кандидатами ретривера того же запроса)?
++
++## 2. Гипотеза (Hypothesis)
++Заметки EXP-009: в v2 у qwen добор случайными — до 81%; в v3 у qwen соотношение «разметка/добор» около 60/40. debug-файлы триплетов это подтвердят. Единица (негативы или запросы) в заметках не указана — считаем обе.
++
++## 3. Мотивация (Motivation)
++Доли добора — главный довод, почему рецепт v2 сочли багом (добор случайными местами корпуса — off-distribution) и перешли на v3; в EXP-009 они только из заметок.
++
++## 4. Бейзлайн (Baseline)
++EXP-009 (доли из заметок)
++
++## 5. Данные (Dataset)
++debug-файлы триплетов `artifacts/training/reranker/{v2,v3}/*_debug.jsonl` (DVC; md5 — manifest.json): одна строка = один триплет, у каждого негатива флаг добора (v2 `random_filled`, v3 `deep_filled`), у BM25+Gold — счётчики `n_bm25`/`n_gold`. Число строк равно числу триплетов в соседних train-файлах.
++
++## 6. Методология (Methodology)
++`triplet_stats.py`: доля негативов из разметки судьи и добранных; доля триплетов с добором (хотя бы один добранный негатив) и целиком добранных; оценки судьи у негативов из разметки; медианный ранг ретривера.
++
++## 7. Постановка эксперимента (Experimental setup)
++Команда — `config.yaml` → `command`; `run --allow-dirty` на Mac (CPU), без моделей. Скрипт новый, после коммита → полный текст в `provenance/untracked.patch`.
++
++## 8. Метрики (Metrics)
++Главная — `share_neg_filled` (доля добранных негативов); рядом `share_triplets_with_fill` — заметки не говорят, по негативам или по запросам считалась доля.
++
++## 9. Результаты (Results)
++_заполнить: таблица — `python -m tools.experiments compare EXP-029 --baseline <EXP:вариант>`_
++
++## 10. Анализ (Analysis)
++_заполнить_
++
++## 11. Вывод (Conclusion)
++_заполнить_
++
++## 12. Ограничения (Limitations)
++Код сборки v2/v3 до 2026-10 не сохранился → проверяем записанное в debug-файлах, а не саму сборку. Ранг добранных негативов в файлах не записан (`rank = -1`) → глубину добора проверить нельзя.
++
++## 13. Как воспроизвести (Reproduction instructions)
++Прогон шёл на незакоммиченных правках (`--allow-dirty`) → код = коммит из manifest.json + патчи из provenance/.
++```bash
++cp -r research/experiments/data/EXP-029-train-negatives-fill-recheck/provenance /tmp/prov_EXP-029               # патчи — до checkout (папки в базовом коммите ещё нет)
++git checkout <git_commit из manifest.json>
++git apply /tmp/prov_EXP-029/git_diff.patch /tmp/prov_EXP-029/untracked.patch
++dvc pull artifacts/training/reranker.dvc            # после настройки хранилища DVC; сейчас данные только в локальном кэше
++PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl --out research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json
++```
++Если папка эксперимента уже закоммичена — достаточно `git checkout` этого коммита, `dvc pull` и команды.
++
+diff --git a/research/experiments/data/EXP-029-train-negatives-fill-recheck/config.yaml b/research/experiments/data/EXP-029-train-negatives-fill-recheck/config.yaml
+new file mode 100644
+index 0000000..06f642a
+--- /dev/null
++++ b/research/experiments/data/EXP-029-train-negatives-fill-recheck/config.yaml
+@@ -0,0 +1,42 @@
++# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
++# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
++#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
++# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
++# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
++# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
++# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
++experiment_id: EXP-029
++name: train-negatives-fill-recheck
++category: data
++research_question: Какая доля негативов в триплетах v2 и v3 взята из разметки судьи, а какая добрана (v2 — случайными местами
++  корпуса, v3 — низкоранговыми кандидатами ретривера того же запроса)?
++hypothesis: 'Заметки EXP-009: в v2 у qwen добор случайными — до 81%; в v3 у qwen соотношение «разметка/добор» около 60/40.
++  debug-файлы триплетов это подтвердят. Единица (негативы или запросы) в заметках не указана — считаем обе.'
++baseline: EXP-009 (доли из заметок)
++seed: 42
++command: PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl
++  artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl
++  artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl
++  --out {exp_dir}/results/triplet_stats.json
++inputs:
++- artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl
++- artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl
++- artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl
++- artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl
++- artifacts/training/reranker/v2/train_bm25gold_debug.jsonl
++models:
++  encoder: null
++  reranker: null
++params:
++  primary_metric: share_neg_filled
++  n_neg_per_triplet: 7
++outputs:
++  metrics: null
++  variants:
++    v2-glm: '{exp_dir}/results/triplet_stats.json:files.v2-llm03_glm'
++    v2-qwen: '{exp_dir}/results/triplet_stats.json:files.v2-llm03_qwen72b'
++    v3-glm: '{exp_dir}/results/triplet_stats.json:files.v3-llm03_glm'
++    v3-qwen: '{exp_dir}/results/triplet_stats.json:files.v3-llm03_qwen72b'
++    v2-bm25gold: '{exp_dir}/results/triplet_stats.json:files.v2-bm25gold'
++  per_query: null
++  artifacts: []
+diff --git a/research/experiments/data/EXP-029-train-negatives-fill-recheck/manifest.json b/research/experiments/data/EXP-029-train-negatives-fill-recheck/manifest.json
+new file mode 100644
+index 0000000..4027a3a
+--- /dev/null
++++ b/research/experiments/data/EXP-029-train-negatives-fill-recheck/manifest.json
+@@ -0,0 +1,58 @@
++{
++ "experiment_id": "EXP-029",
++ "git_commit": "1aa7a9fe3f5e4481fd1cc900ba9f5ba36b8b5d2f",
++ "git_dirty": true,
++ "dataset_version": "sha256:5e23c78ccb9f286d",
++ "encoder_name": "n/a",
++ "encoder_revision": "n/a",
++ "reranker_name": "n/a",
++ "reranker_revision": "n/a",
++ "config_hash": "c9bf4873215ee2c90fa73219022ad5c2bd2ee47a0478c425fccb84c4f541e25b",
++ "random_seed": 42,
++ "python_version": "3.11.9",
++ "dependencies_hash": "77799b0c66fd540ad00a75f1cbb0fbb4c491a5faab7c6b5bd515071cea5cbe0f",
++ "hardware": "Darwin arm64 | arm",
++ "command": "PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl --out research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json",
++ "started_at": "2026-11-13T06:31:12+00:00",
++ "completed_at": "2026-11-13T06:31:12+00:00",
++ "code_version_source": "git",
++ "git_branch": "refactor/demo-service",
++ "git_dirty_provenance": {
++  "git_diff_patch": "provenance/git_diff.patch",
++  "git_diff_sha256": "dc44a780de932c904196b747c881d9ef2db71e2b19d8617e70d2648eeb9b5e26",
++  "untracked_files": "provenance/untracked_files.json",
++  "untracked_patch": "provenance/untracked.patch",
++  "untracked_count": 19
++ },
++ "encoder_code_revision": null,
++ "inputs": [
++  {
++   "path": "artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl",
++   "md5": "a71cfa091bfd45b48c45fc95353281f8",
++   "exists": true
++  },
++  {
++   "path": "artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl",
++   "md5": "982a929d0583c42c27d6247eb73b0e9e",
++   "exists": true
++  },
++  {
++   "path": "artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl",
++   "md5": "1486878cd3f26a35cfcc7fdde6711d57",
++   "exists": true
++  },
++  {
++   "path": "artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl",
++   "md5": "136cfc510963574908b13f3ad83df73a",
++   "exists": true
++  },
++  {
++   "path": "artifacts/training/reranker/v2/train_bm25gold_debug.jsonl",
++   "md5": "b4901f265c6155139a32777dea3d562e",
++   "exists": true
++  }
++ ],
++ "host": "Ildars-MacBook-Pro.local",
++ "slurm_job_id": null,
++ "exit_code": 0
++}
+diff --git a/research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json b/research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json
+new file mode 100644
+index 0000000..b01d5b9
+--- /dev/null
++++ b/research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json
+@@ -0,0 +1,135 @@
++{
++ "files": {
++  "v2-llm03_glm": {
++   "kind": "v2_random_fill",
++   "fill_field": "random_filled",
++   "n_triplets": 4606,
++   "n_neg": 32242,
++   "neg_from_judge": 9744,
++   "neg_filled": 22498,
++   "share_neg_from_judge": 0.3022,
++   "share_neg_filled": 0.6978,
++   "triplets_with_fill": 3936,
++   "share_triplets_with_fill": 0.8545,
++   "triplets_fully_filled": 1811,
++   "judge_neg_grades": {
++    "0": 9744
++   },
++   "judge_neg_rank_median": 15.0,
++   "pos_per_triplet": {
++    "1": 4606
++   },
++   "neg_per_triplet": {
++    "7": 4606
++   },
++   "input": {
++    "path": "artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl",
++    "md5": "a71cfa091bfd45b48c45fc95353281f8",
++    "bytes": 2796337
++   }
++  },
++  "v2-llm03_qwen72b": {
++   "kind": "v2_random_fill",
++   "fill_field": "random_filled",
++   "n_triplets": 4585,
++   "n_neg": 32095,
++   "neg_from_judge": 5849,
++   "neg_filled": 26246,
++   "share_neg_from_judge": 0.1822,
++   "share_neg_filled": 0.8178,
++   "triplets_with_fill": 4186,
++   "share_triplets_with_fill": 0.913,
++   "triplets_fully_filled": 2811,
++   "judge_neg_grades": {
++    "0": 5849
++   },
++   "judge_neg_rank_median": 17,
++   "pos_per_triplet": {
++    "1": 4585
++   },
++   "neg_per_triplet": {
++    "7": 4585
++   },
++   "input": {
++    "path": "artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl",
++    "md5": "982a929d0583c42c27d6247eb73b0e9e",
++    "bytes": 2780972
++   }
++  },
++  "v3-llm03_glm": {
++   "kind": "v3_deep_fill",
++   "fill_field": "deep_filled",
++   "n_triplets": 4606,
++   "n_neg": 32242,
++   "neg_from_judge": 25449,
++   "neg_filled": 6793,
++   "share_neg_from_judge": 0.7893,
++   "share_neg_filled": 0.2107,
++   "triplets_with_fill": 1663,
++   "share_triplets_with_fill": 0.3611,
++   "triplets_fully_filled": 167,
++   "judge_neg_grades": {
++    "0": 5506,
++    "1": 19943
++   },
++   "judge_neg_rank_median": 10,
++   "pos_per_triplet": {
++    "1": 4606
++   },
++   "neg_per_triplet": {
++    "7": 4606
++   },
++   "input": {
++    "path": "artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl",
++    "md5": "1486878cd3f26a35cfcc7fdde6711d57",
++    "bytes": 2702553
++   }
++  },
++  "v3-llm03_qwen72b": {
++   "kind": "v3_deep_fill",
++   "fill_field": "deep_filled",
++   "n_triplets": 4585,
++   "n_neg": 32095,
++   "neg_from_judge": 18402,
++   "neg_filled": 13693,
++   "share_neg_from_judge": 0.5734,
++   "share_neg_filled": 0.4266,
++   "triplets_with_fill": 2865,
++   "share_triplets_with_fill": 0.6249,
++   "triplets_fully_filled": 729,
++   "judge_neg_grades": {
++    "0": 3730,
++    "1": 14672
++   },
++   "judge_neg_rank_median": 12.0,
++   "pos_per_triplet": {
++    "1": 4585
++   },
++   "neg_per_triplet": {
++    "7": 4585
++   },
++   "input": {
++    "path": "artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl",
++    "md5": "136cfc510963574908b13f3ad83df73a",
++    "bytes": 2709404
++   }
++  },
++  "v2-bm25gold": {
++   "kind": "bm25gold",
++   "n_triplets": 4643,
++   "n_neg": 32501,
++   "n_bm25": 18565,
++   "n_gold": 13936,
++   "share_bm25": 0.5712,
++   "share_gold": 0.4288,
++   "neg_per_triplet": {
++    "7": 4643
++   },
++   "input": {
++    "path": "artifacts/training/reranker/v2/train_bm25gold_debug.jsonl",
++    "md5": "b4901f265c6155139a32777dea3d562e",
++    "bytes": 541392
++   }
++  }
++ }
++}
+diff --git a/research/experiments/data/EXP-029-train-negatives-fill-recheck/run.log b/research/experiments/data/EXP-029-train-negatives-fill-recheck/run.log
+new file mode 100644
+index 0000000..fe38005
+--- /dev/null
++++ b/research/experiments/data/EXP-029-train-negatives-fill-recheck/run.log
+@@ -0,0 +1,16 @@
++### 2026-11-13T06:31:12+00:00 PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl --out research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json
++v2-llm03_glm (artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl)
++  триплетов 4606, негативов 32242: из разметки судьи 30.2%, добор (random_filled) 69.8%
++  триплетов с добором 3936 = 85.5%; оценки негативов судьи {'0': 9744}
++v2-llm03_qwen72b (artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl)
++  триплетов 4585, негативов 32095: из разметки судьи 18.2%, добор (random_filled) 81.8%
++  триплетов с добором 4186 = 91.3%; оценки негативов судьи {'0': 5849}
++v3-llm03_glm (artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl)
++  триплетов 4606, негативов 32242: из разметки судьи 78.9%, добор (deep_filled) 21.1%
++  триплетов с добором 1663 = 36.1%; оценки негативов судьи {'0': 5506, '1': 19943}
++v3-llm03_qwen72b (artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl)
++  триплетов 4585, негативов 32095: из разметки судьи 57.3%, добор (deep_filled) 42.7%
++  триплетов с добором 2865 = 62.5%; оценки негативов судьи {'0': 3730, '1': 14672}
++v2-bm25gold (artifacts/training/reranker/v2/train_bm25gold_debug.jsonl)
++  триплетов 4643, негативов 32501: BM25 57.1%, позитивы других запросов 42.9%
++→ research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json
+diff --git a/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/README.md b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/README.md
+new file mode 100644
+index 0000000..636ee63
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/README.md
+@@ -0,0 +1,57 @@
++# EXP-028 — judge-8b-vs-70b-recheck
++
++| Поле | Значение |
++|---|---|
++| Категория | evaluation |
++| Статус | см. `research/experiment_registry.csv` |
++| Повтор эксперимента | EXP-008 |
++| Бейзлайн | EXP-008 (числа из заметок) |
++| Версии кода, данных, моделей | `manifest.json` (заполняется `python -m tools.experiments run`) |
++
++## 1. Исследовательский вопрос (Research question)
++Воспроизводятся ли числа EXP-008 (согласие llama-3.1-8b с llama-3.3-70b) из сохранённых оценок судей?
++
++## 2. Гипотеза (Hypothesis)
++Числа заметок EXP-008 воспроизводятся из кэшей eval_llm: 76% оценок 8b — крайние (0 или 3), около 8% релевантных по 70b (g ≥ 2) 8b обнуляет, κ = 0.36. Пробный расчёт до регистрации показал, что 0.36 — невзвешенная κ, а квадратичная (основная κ проекта, порог 0.6) ≈ 0.64; прогон должен это подтвердить.
++
++## 3. Мотивация (Motivation)
++Числа EXP-008 сохранились только в заметках (скрипт печатал их на экран), а на вывод «8b непригодна как graded-судья» опираются выбор судьи и методология оценки. Нужен записанный прогон с версиями входов.
++
++## 4. Бейзлайн (Baseline)
++EXP-008 (числа из заметок)
++
++## 5. Данные (Dataset)
++Оценки 0–3 двух судей Groq на парах eval_llm: llama-3.3-70b-versatile (эталон) и llama-3.1-8b-instant (кандидат) — `artifacts/evaluation/judge/legacy_evalllm/labels/` (DVC; md5 — manifest.json → inputs). Промпт и рубрика того прогона судей не записаны (legacy).
++
++## 6. Методология (Methodology)
++`calibrate_judge.py`: каппа Коэна с квадратичными весами (основная κ проекта, порог 0.6), линейными и без весов; бинарная κ при пороге релевантности g ≥ 2; распределение оценок и доля крайних (0 или 3); ложные негативы — эталон g ≥ 2, кандидат 0; потерянные позитивы — эталон 3, кандидат ≠ 3. Расчёт детерминирован.
++
++## 7. Постановка эксперимента (Experimental setup)
++Команда — `config.yaml` → `command`; `python -m tools.experiments run --id EXP-028 --allow-dirty` на Mac (CPU), без моделей. Вывод в JSON (`--out`) и невзвешенная κ добавлены в скрипт после коммита → полный diff в `provenance/`.
++
++## 8. Метрики (Metrics)
++Главная — `kappa_quadratic` (как во всех калибровках проекта). Для сверки с заметками — `kappa_unweighted`. Плюс `extreme_share_cand` (разрушенная середина шкалы) и `false_neg_share` (риск ложных негативов в train). Определения — `docs/methodology/metrics.md`.
++
++## 9. Результаты (Results)
++_заполнить: таблица — `python -m tools.experiments compare EXP-028 --baseline <EXP:вариант>`_
++
++## 10. Анализ (Analysis)
++_заполнить_
++
++## 11. Вывод (Conclusion)
++_заполнить_
++
++## 12. Ограничения (Limitations)
++Исходный расчёт 0.36 не сохранился: что это невзвешенная κ — вывод по совпадению значения, а не по коду. eval_llm — устаревший набор (одно релевантное место на запрос); промпт судей того прогона не записан. Сравнение 8b с 70b, а не с человеком.
++
++## 13. Как воспроизвести (Reproduction instructions)
++Прогон шёл на незакоммиченных правках (`--allow-dirty`) → код = коммит из manifest.json + патчи из provenance/.
++```bash
++cp -r research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/provenance /tmp/prov_EXP-028               # патчи — до checkout (папки в базовом коммите ещё нет)
++git checkout <git_commit из manifest.json>
++git apply /tmp/prov_EXP-028/git_diff.patch /tmp/prov_EXP-028/untracked.patch
++dvc pull artifacts/evaluation/judge/legacy_evalllm.dvc            # после настройки хранилища DVC; сейчас данные только в локальном кэше
++PYTHONPATH=src:. python pipelines/evaluation/calibration/calibrate_judge.py --ref artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl --cand artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl --out research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json
++```
++Если папка эксперимента уже закоммичена — достаточно `git checkout` этого коммита, `dvc pull` и команды.
++
+diff --git a/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/config.yaml b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/config.yaml
+new file mode 100644
+index 0000000..99049cd
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/config.yaml
+@@ -0,0 +1,35 @@
++# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
++# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
++#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
++# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
++# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
++# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
++# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
++experiment_id: EXP-028
++name: judge-8b-vs-70b-recheck
++category: evaluation
++research_question: Воспроизводятся ли числа EXP-008 (согласие llama-3.1-8b с llama-3.3-70b) из сохранённых оценок судей?
++hypothesis: 'Числа заметок EXP-008 воспроизводятся из кэшей eval_llm: 76% оценок 8b — крайние (0 или 3), около 8% релевантных
++  по 70b (g ≥ 2) 8b обнуляет, κ = 0.36. Пробный расчёт до регистрации показал, что 0.36 — невзвешенная κ, а квадратичная (основная
++  κ проекта, порог 0.6) ≈ 0.64; прогон должен это подтвердить.'
++baseline: EXP-008 (числа из заметок)
++seed: 42
++command: PYTHONPATH=src:. python pipelines/evaluation/calibration/calibrate_judge.py --ref artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl
++  --cand artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl --out {exp_dir}/results/judge_8b_vs_70b.json
++inputs:
++- artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl
++- artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl
++models:
++  encoder: null
++  reranker: null
++params:
++  primary_metric: kappa_quadratic
++  judge_ref: llama-3.3-70b-versatile (Groq)
++  judge_cand: llama-3.1-8b-instant (Groq)
++  pairs: eval_llm
++  rel_threshold: 2
++outputs:
++  metrics: '{exp_dir}/results/judge_8b_vs_70b.json'
++  variants: {}
++  per_query: null
++  artifacts: []
+diff --git a/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/manifest.json b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/manifest.json
+new file mode 100644
+index 0000000..0a13eb5
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/manifest.json
+@@ -0,0 +1,43 @@
++{
++ "experiment_id": "EXP-028",
++ "git_commit": "1aa7a9fe3f5e4481fd1cc900ba9f5ba36b8b5d2f",
++ "git_dirty": true,
++ "dataset_version": "sha256:f0632638b127d975",
++ "encoder_name": "n/a",
++ "encoder_revision": "n/a",
++ "reranker_name": "n/a",
++ "reranker_revision": "n/a",
++ "config_hash": "ba8a61ca79114a546c6d51a399eb07581899a91ce2650b5c0ed1da7905081c73",
++ "random_seed": 42,
++ "python_version": "3.11.9",
++ "dependencies_hash": "77799b0c66fd540ad00a75f1cbb0fbb4c491a5faab7c6b5bd515071cea5cbe0f",
++ "hardware": "Darwin arm64 | arm",
++ "command": "PYTHONPATH=src:. python pipelines/evaluation/calibration/calibrate_judge.py --ref artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl --cand artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl --out research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json",
++ "started_at": "2026-11-13T06:31:11+00:00",
++ "completed_at": "2026-11-13T06:31:12+00:00",
++ "code_version_source": "git",
++ "git_branch": "refactor/demo-service",
++ "git_dirty_provenance": {
++  "git_diff_patch": "provenance/git_diff.patch",
++  "git_diff_sha256": "e664da533eefeb26bfd36b62f6869b7b37155809cefb3c8ff50d119d2736e20c",
++  "untracked_files": "provenance/untracked_files.json",
++  "untracked_patch": "provenance/untracked.patch",
++  "untracked_count": 13
++ },
++ "encoder_code_revision": null,
++ "inputs": [
++  {
++   "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl",
++   "md5": "da45a08396b4da6b16ad325ddf827bfe",
++   "exists": true
++  },
++  {
++   "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl",
++   "md5": "2e62d54535a1a2336ba36be5bd7b6bb5",
++   "exists": true
++  }
++ ],
++ "host": "Ildars-MacBook-Pro.local",
++ "slurm_job_id": null,
++ "exit_code": 0
++}
+diff --git a/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json
+new file mode 100644
+index 0000000..9e7e2c5
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json
+@@ -0,0 +1,70 @@
++{
++ "n_pairs": 1338,
++ "n_queries": 160,
++ "rel_threshold": 2,
++ "kappa_quadratic": 0.6438,
++ "kappa_linear": 0.5218,
++ "kappa_unweighted": 0.3629,
++ "binary_kappa": 0.5936,
++ "exact": 0.5433,
++ "within1": 0.8767,
++ "extreme_share_ref": 0.5045,
++ "extreme_share_cand": 0.7608,
++ "false_neg": 79,
++ "false_neg_of_relevant": 913,
++ "false_neg_share": 0.0865,
++ "lost_pos": 68,
++ "lost_pos_of": 450,
++ "lost_pos_share": 0.1511,
++ "verdict_ok": true,
++ "distribution": {
++  "ref": {
++   "0": 225,
++   "1": 200,
++   "2": 463,
++   "3": 450
++  },
++  "cand": {
++   "0": 343,
++   "1": 84,
++   "2": 236,
++   "3": 675
++  }
++ },
++ "confusion_ref_x_cand": [
++  [
++   175,
++   7,
++   18,
++   25
++  ],
++  [
++   89,
++   37,
++   41,
++   33
++  ],
++  [
++   65,
++   30,
++   133,
++   235
++  ],
++  [
++   14,
++   10,
++   44,
++   382
++  ]
++ ],
++ "inputs": {
++  "ref": {
++   "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl",
++   "md5": "da45a08396b4da6b16ad325ddf827bfe"
++  },
++  "cand": {
++   "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl",
++   "md5": "2e62d54535a1a2336ba36be5bd7b6bb5"
++  }
++ }
++}
+diff --git a/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/run.log b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/run.log
+new file mode 100644
+index 0000000..7c74ec6
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/run.log
+@@ -0,0 +1,24 @@
++### 2026-11-13T06:31:11+00:00 PYTHONPATH=src:. python pipelines/evaluation/calibration/calibrate_judge.py --ref artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl --cand artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl --out research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json
++Пар для сравнения: 1338 (запросов: 160)
++quadratic κ:        0.644   ✅ ≥0.6
++невзвешенная κ:     0.363   (linear: 0.522; порог 0.6 — для quadratic)
++бинарная κ (g≥2):  0.594
++точное совпадение:  54.3%
++в пределах ±1:      87.7%
++
++Распределение оценок 0-3:
++  эталон   : {0: 225, 1: 200, 2: 463, 3: 450}  доли={0: '17%', 1: '15%', 2: '35%', 3: '34%'}  крайних(0+3)=50%
++  кандидат : {0: 343, 1: 84, 2: 236, 3: 675}  доли={0: '26%', 1: '6%', 2: '18%', 3: '50%'}  крайних(0+3)=76%
++
++⚠️ Ложные негативы (эталон≥2, кандидат=0): 79/913 релевантных = 8.7%  (травят train!)
++Потерянные позитивы (эталон=3, кандидат≠3): 68/450 = 15.1%
++
++Матрица (эталон → кандидат):
++            канд:0    1    2    3
++  эталон:0  [175, 7, 18, 25]
++  эталон:1  [89, 37, 41, 33]
++  эталон:2  [65, 30, 133, 235]
++  эталон:3  [14, 10, 44, 382]
++
++Вердикт: МОЖНО брать кандидата
++→ research/experiments/evaluation/EXP-028-judge-8b-vs-70b-recheck/results/judge_8b_vs_70b.json
+diff --git a/research/experiments/evaluation/EXP-030-judge-stability-recheck/README.md b/research/experiments/evaluation/EXP-030-judge-stability-recheck/README.md
+new file mode 100644
+index 0000000..a05cd8f
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-030-judge-stability-recheck/README.md
+@@ -0,0 +1,57 @@
++# EXP-030 — judge-stability-recheck
++
++| Поле | Значение |
++|---|---|
++| Категория | evaluation |
++| Статус | см. `research/experiment_registry.csv` |
++| Повтор эксперимента | EXP-017 |
++| Бейзлайн | EXP-017 (числа из заметок) |
++| Версии кода, данных, моделей | `manifest.json` (заполняется `python -m tools.experiments run`) |
++
++## 1. Исследовательский вопрос (Research question)
++Воспроизводятся ли числа EXP-017 (шум судьи: повторы при temp = 0 и перестановка карточек в промпте) из сохранённых оценок задачи Slurm 4459?
++
++## 2. Гипотеза (Hypothesis)
++Числа заметок EXP-017: Fleiss κ по трём прогонам = 1.0; перестановка — точное совпадение 0.735, бинарное (g ≥ 2) 0.945, средний сдвиг оценки около 0.
++
++## 3. Мотивация (Motivation)
++На выводе «верить бинарным метрикам, graded — со звёздочкой» держится чтение всех таблиц абляции; числа EXP-017 — только из вывода на экран.
++
++## 4. Бейзлайн (Baseline)
++EXP-017 (числа из заметок)
++
++## 5. Данные (Dataset)
++Четыре кэша оценок задачи Slurm 4459: три прогона одного среза (temp = 0) и прогон с перестановкой карточек в чанке — `artifacts/evaluation/runs/EXP-017/` (DVC; md5 — manifest.json).
++
++## 6. Методология (Methodology)
++`judge_agreement.py`: само-согласие трёх прогонов (Fleiss κ, доля одинаковых пар, перескоки порога g ≥ 2); order-bias — база (run1) против перестановки: точное совпадение, квадратичная κ, бинарное совпадение, средний сдвиг, матрица 4×4.
++
++## 7. Постановка эксперимента (Experimental setup)
++Команда — `config.yaml` → `command`; `run --allow-dirty` на Mac (CPU), без моделей. Вывод в JSON (`--out`) добавлен после коммита → diff в `provenance/`.
++
++## 8. Метрики (Metrics)
++Главные — `binary` и `exact` у перестановки (устойчивость к порядку карточек), `fleiss_graded` у повторов (детерминизм декодинга).
++
++## 9. Результаты (Results)
++_заполнить: таблица — `python -m tools.experiments compare EXP-030 --baseline <EXP:вариант>`_
++
++## 10. Анализ (Analysis)
++_заполнить_
++
++## 11. Вывод (Conclusion)
++_заполнить_
++
++## 12. Ограничения (Limitations)
++Модель судьи в прогоне не записана (умолчание скрипта — Qwen2.5-72B-AWQ); задачи среза остались на кластере → проверяется расчёт согласия по готовым оценкам, а не сам прогон судьи.
++
++## 13. Как воспроизвести (Reproduction instructions)
++Прогон шёл на незакоммиченных правках (`--allow-dirty`) → код = коммит из manifest.json + патчи из provenance/.
++```bash
++cp -r research/experiments/evaluation/EXP-030-judge-stability-recheck/provenance /tmp/prov_EXP-030               # патчи — до checkout (папки в базовом коммите ещё нет)
++git checkout <git_commit из manifest.json>
++git apply /tmp/prov_EXP-030/git_diff.patch /tmp/prov_EXP-030/untracked.patch
++dvc pull artifacts/evaluation/runs/EXP-017.dvc            # после настройки хранилища DVC; сейчас данные только в локальном кэше
++PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl --out research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json
++```
++Если папка эксперимента уже закоммичена — достаточно `git checkout` этого коммита, `dvc pull` и команды.
++
+diff --git a/research/experiments/evaluation/EXP-030-judge-stability-recheck/config.yaml b/research/experiments/evaluation/EXP-030-judge-stability-recheck/config.yaml
+new file mode 100644
+index 0000000..db40810
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-030-judge-stability-recheck/config.yaml
+@@ -0,0 +1,38 @@
++# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
++# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
++#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
++# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
++# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
++# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
++# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
++experiment_id: EXP-030
++name: judge-stability-recheck
++category: evaluation
++research_question: 'Воспроизводятся ли числа EXP-017 (шум судьи: повторы при temp = 0 и перестановка карточек в промпте) из
++  сохранённых оценок задачи Slurm 4459?'
++hypothesis: 'Числа заметок EXP-017: Fleiss κ по трём прогонам = 1.0; перестановка — точное совпадение 0.735, бинарное (g ≥
++  2) 0.945, средний сдвиг оценки около 0.'
++baseline: EXP-017 (числа из заметок)
++seed: 42
++command: PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl
++  artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl
++  --out {exp_dir}/results/judge_stability.json
++inputs:
++- artifacts/evaluation/runs/EXP-017/run1.jsonl
++- artifacts/evaluation/runs/EXP-017/run2.jsonl
++- artifacts/evaluation/runs/EXP-017/run3.jsonl
++- artifacts/evaluation/runs/EXP-017/perm.jsonl
++models:
++  encoder: null
++  reranker: null
++params:
++  primary_metric: binary
++  rel_threshold: 2
++  judge: unknown (не записан; умолчание скрипта — Qwen2.5-72B-AWQ)
++outputs:
++  metrics: null
++  variants:
++    repeat_temp0: '{exp_dir}/results/judge_stability.json:self_agreement'
++    permutation: '{exp_dir}/results/judge_stability.json:order_bias'
++  per_query: null
++  artifacts: []
+diff --git a/research/experiments/evaluation/EXP-030-judge-stability-recheck/manifest.json b/research/experiments/evaluation/EXP-030-judge-stability-recheck/manifest.json
+new file mode 100644
+index 0000000..511aada
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-030-judge-stability-recheck/manifest.json
+@@ -0,0 +1,53 @@
++{
++ "experiment_id": "EXP-030",
++ "git_commit": "1aa7a9fe3f5e4481fd1cc900ba9f5ba36b8b5d2f",
++ "git_dirty": true,
++ "dataset_version": "sha256:b82ad8ff169ae08d",
++ "encoder_name": "n/a",
++ "encoder_revision": "n/a",
++ "reranker_name": "n/a",
++ "reranker_revision": "n/a",
++ "config_hash": "19add41a51b03970587ea1ad274694008063814cdd69ec758178fee4bad648ef",
++ "random_seed": 42,
++ "python_version": "3.11.9",
++ "dependencies_hash": "77799b0c66fd540ad00a75f1cbb0fbb4c491a5faab7c6b5bd515071cea5cbe0f",
++ "hardware": "Darwin arm64 | arm",
++ "command": "PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl --out research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json",
++ "started_at": "2026-11-13T06:31:13+00:00",
++ "completed_at": "2026-11-13T06:31:13+00:00",
++ "code_version_source": "git",
++ "git_branch": "refactor/demo-service",
++ "git_dirty_provenance": {
++  "git_diff_patch": "provenance/git_diff.patch",
++  "git_diff_sha256": "18134ab5a4cd840486c7b2228e8ee4d5c7cb58a839af51d58a3fd1ce33b5c13b",
++  "untracked_files": "provenance/untracked_files.json",
++  "untracked_patch": "provenance/untracked.patch",
++  "untracked_count": 25
++ },
++ "encoder_code_revision": null,
++ "inputs": [
++  {
++   "path": "artifacts/evaluation/runs/EXP-017/run1.jsonl",
++   "md5": "c47117e7705b0e9ac3f696ff269d91f4",
++   "exists": true
++  },
++  {
++   "path": "artifacts/evaluation/runs/EXP-017/run2.jsonl",
++   "md5": "c47117e7705b0e9ac3f696ff269d91f4",
++   "exists": true
++  },
++  {
++   "path": "artifacts/evaluation/runs/EXP-017/run3.jsonl",
++   "md5": "c47117e7705b0e9ac3f696ff269d91f4",
++   "exists": true
++  },
++  {
++   "path": "artifacts/evaluation/runs/EXP-017/perm.jsonl",
++   "md5": "a076105758a9585539be5f79cb116125",
++   "exists": true
++  }
++ ],
++ "host": "Ildars-MacBook-Pro.local",
++ "slurm_job_id": null,
++ "exit_code": 0
++}
+diff --git a/research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json b/research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json
+new file mode 100644
+index 0000000..e03cae1
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json
+@@ -0,0 +1,127 @@
++{
++ "inputs": {
++  "runs": [
++   {
++    "path": "artifacts/evaluation/runs/EXP-017/run1.jsonl",
++    "md5": "c47117e7705b0e9ac3f696ff269d91f4"
++   },
++   {
++    "path": "artifacts/evaluation/runs/EXP-017/run2.jsonl",
++    "md5": "c47117e7705b0e9ac3f696ff269d91f4"
++   },
++   {
++    "path": "artifacts/evaluation/runs/EXP-017/run3.jsonl",
++    "md5": "c47117e7705b0e9ac3f696ff269d91f4"
++   }
++  ],
++  "perm": {
++   "path": "artifacts/evaluation/runs/EXP-017/perm.jsonl",
++   "md5": "a076105758a9585539be5f79cb116125"
++  }
++ },
++ "rel_threshold": 2,
++ "n_common": 200,
++ "n_per_run": [
++  200,
++  200,
++  200
++ ],
++ "distribution": [
++  {
++   "run": "run1.jsonl",
++   "counts": {
++    "0": 10,
++    "1": 19,
++    "2": 117,
++    "3": 54
++   }
++  },
++  {
++   "run": "run2.jsonl",
++   "counts": {
++    "0": 10,
++    "1": 19,
++    "2": 117,
++    "3": 54
++   }
++  },
++  {
++   "run": "run3.jsonl",
++   "counts": {
++    "0": 10,
++    "1": 19,
++    "2": 117,
++    "3": 54
++   }
++  }
++ ],
++ "self_agreement": {
++  "stable": 200,
++  "stable_share": 1.0,
++  "spread": {
++   "0": 200
++  },
++  "threshold_flips": 0,
++  "threshold_flip_share": 0.0,
++  "pairwise": [
++   {
++    "a": "run1.jsonl",
++    "b": "run2.jsonl",
++    "exact": 1.0,
++    "quad_kappa": 1.0,
++    "binary": 1.0
++   },
++   {
++    "a": "run1.jsonl",
++    "b": "run3.jsonl",
++    "exact": 1.0,
++    "quad_kappa": 1.0,
++    "binary": 1.0
++   },
++   {
++    "a": "run2.jsonl",
++    "b": "run3.jsonl",
++    "exact": 1.0,
++    "quad_kappa": 1.0,
++    "binary": 1.0
++   }
++  ],
++  "fleiss_graded": 1.0,
++  "fleiss_binary": 1.0
++ },
++ "order_bias": {
++  "base": "run1.jsonl",
++  "perm": "perm.jsonl",
++  "n": 200,
++  "exact": 0.735,
++  "quad_kappa": 0.7387,
++  "binary": 0.945,
++  "mean_shift": -0.05,
++  "confusion": [
++   [
++    7,
++    3,
++    0,
++    0
++   ],
++   [
++    5,
++    11,
++    3,
++    0
++   ],
++   [
++    1,
++    5,
++    94,
++    17
++   ],
++   [
++    0,
++    2,
++    17,
++    35
++   ]
++  ]
++ }
++}
+diff --git a/research/experiments/evaluation/EXP-030-judge-stability-recheck/run.log b/research/experiments/evaluation/EXP-030-judge-stability-recheck/run.log
+new file mode 100644
+index 0000000..66c6929
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-030-judge-stability-recheck/run.log
+@@ -0,0 +1,36 @@
++### 2026-11-13T06:31:13+00:00 PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl --out research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json
++прогонов: 3 | общих пар: 200 (из [200, 200, 200])
++
++Распределение оценок (по общим парам):
++  run1.jsonl                   0:10 1:19 2:117 3:54   релев(g≥2): 171/200
++  run2.jsonl                   0:10 1:19 2:117 3:54   релев(g≥2): 171/200
++  run3.jsonl                   0:10 1:19 2:117 3:54   релев(g≥2): 171/200
++
++──────────────────────────────────────────────────────────────
++САМО-СОГЛАСИЕ (temp=0, один порядок)
++──────────────────────────────────────────────────────────────
++идеально-стабильных пар (все 3 равны): 200/200 = 100.0%
++разброс max−min по парам: 0:200
++перескок порога g≥2 (влияет на бинарные метрики 07): 0/200 = 0.0%
++
++попарно (exact / quad-κ / binary@2):
++  run1.jsonl               vs run2.jsonl                exact=1.000  κ=1.000  bin=1.000
++  run1.jsonl               vs run3.jsonl                exact=1.000  κ=1.000  bin=1.000
++  run2.jsonl               vs run3.jsonl                exact=1.000  κ=1.000  bin=1.000
++
++Fleiss κ по 3 прогонам: graded=1.000  binary@2=1.000
++
++──────────────────────────────────────────────────────────────
++ORDER-BIAS: run1.jsonl (порядок ранга)  vs  perm.jsonl (перестановка)
++──────────────────────────────────────────────────────────────
++общих пар: 200
++exact=0.735  quad-κ=0.739  binary@2=0.945
++средний сдвиг балла (perm − база): -0.050  (≈0 → систематического смещения нет)
++матрица 4×4 (строка=база g, столбец=perm g):
++             0     1     2     3
++  g=0:      7     3     0     0
++  g=1:      5    11     3     0
++  g=2:      1     5    94    17
++  g=3:      0     2    17    35
++
++→ research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json
+diff --git a/research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/README.md b/research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/README.md
+new file mode 100644
+index 0000000..e64b7e3
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/README.md
+@@ -0,0 +1,57 @@
++# EXP-031 — judge-qwen-vs-llama-recheck
++
++| Поле | Значение |
++|---|---|
++| Категория | evaluation |
++| Статус | см. `research/experiment_registry.csv` |
++| Повтор эксперимента | EXP-019 |
++| Бейзлайн | EXP-019 (числа из заметок) |
++| Версии кода, данных, моделей | `manifest.json` (заполняется `python -m tools.experiments run`) |
++
++## 1. Исследовательский вопрос (Research question)
++Насколько совпадают оценки Qwen2.5-72B и Llama-3.3-70B (обе AWQ, CoT, одна рубрика и карточка) на 200 калибровочных парах — воспроизводятся ли 62% и 16.5% из заметок EXP-019?
++
++## 2. Гипотеза (Hypothesis)
++Точное совпадение оценок Qwen и Llama ≈ 0.62, бинарная релевантность (g ≥ 2) расходится у ≈ 16.5% пар (бинарное совпадение ≈ 0.835).
++
++## 3. Мотивация (Motivation)
++«Выбор судьи не безразличен» — довод за смену основного судьи на Llama; 62% совпадений — только из заметок.
++
++## 4. Бейзлайн (Baseline)
++EXP-019 (числа из заметок)
++
++## 5. Данные (Dataset)
++Оценки 0–3 двух судей на 200 калибровочных парах (одна рубрика, CoT, одна карточка `judge`, AWQ на A100): `artifacts/evaluation/judge/calibration/labels/{qwen2.5-72b-awq_cot,llama-3.3-70b-awq_cot}.jsonl` (DVC; md5 — manifest.json).
++
++## 6. Методология (Methodology)
++`judge_agreement.py` с двумя «прогонами» — Qwen и Llama: точное совпадение, квадратичная κ, бинарное совпадение при g ≥ 2 (= 1 − доля перескоков порога), распределения оценок.
++
++## 7. Постановка эксперимента (Experimental setup)
++Команда — `config.yaml` → `command`; `run --allow-dirty` на Mac (CPU), без моделей.
++
++## 8. Метрики (Metrics)
++`exact` (заметки: 0.62) и `binary` (заметки: 16.5% перескоков → 0.835); `quad_kappa` — для полноты.
++
++## 9. Результаты (Results)
++_заполнить: таблица — `python -m tools.experiments compare EXP-031 --baseline <EXP:вариант>`_
++
++## 10. Анализ (Analysis)
++_заполнить_
++
++## 11. Вывод (Conclusion)
++_заполнить_
++
++## 12. Ограничения (Limitations)
++200 пар, отобранных стратифицированно (страт B — пограничные), а не случайно из пула → совпадение на всём пуле может отличаться. Согласие двух судей не говорит, кто из них прав (это — EXP-019 против человека).
++
++## 13. Как воспроизвести (Reproduction instructions)
++Прогон шёл на незакоммиченных правках (`--allow-dirty`) → код = коммит из manifest.json + патчи из provenance/.
++```bash
++cp -r research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/provenance /tmp/prov_EXP-031               # патчи — до checkout (папки в базовом коммите ещё нет)
++git checkout <git_commit из manifest.json>
++git apply /tmp/prov_EXP-031/git_diff.patch /tmp/prov_EXP-031/untracked.patch
++dvc pull artifacts/evaluation/judge/calibration.dvc            # после настройки хранилища DVC; сейчас данные только в локальном кэше
++PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/results/qwen_vs_llama.json
++```
++Если папка эксперимента уже закоммичена — достаточно `git checkout` этого коммита, `dvc pull` и команды.
++
+diff --git a/research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/config.yaml b/research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/config.yaml
+new file mode 100644
+index 0000000..78952fc
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/config.yaml
+@@ -0,0 +1,33 @@
++# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
++# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
++#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
++# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
++# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
++# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
++# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
++experiment_id: EXP-031
++name: judge-qwen-vs-llama-recheck
++category: evaluation
++research_question: Насколько совпадают оценки Qwen2.5-72B и Llama-3.3-70B (обе AWQ, CoT, одна рубрика и карточка) на 200 калибровочных
++  парах — воспроизводятся ли 62% и 16.5% из заметок EXP-019?
++hypothesis: Точное совпадение оценок Qwen и Llama ≈ 0.62, бинарная релевантность (g ≥ 2) расходится у ≈ 16.5% пар (бинарное
++  совпадение ≈ 0.835).
++baseline: EXP-019 (числа из заметок)
++seed: 42
++command: PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
++  artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out {exp_dir}/results/qwen_vs_llama.json
++inputs:
++- artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
++- artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
++models:
++  encoder: null
++  reranker: null
++params:
++  primary_metric: exact
++  rel_threshold: 2
++  judges: Qwen2.5-72B-Instruct-AWQ vs Llama-3.3-70B-Instruct-AWQ, CoT, рубрика v2, документ judge
++outputs:
++  metrics: '{exp_dir}/results/qwen_vs_llama.json:self_agreement.pairwise.0'
++  variants: {}
++  per_query: null
++  artifacts: []
+diff --git a/research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/README.md b/research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/README.md
+new file mode 100644
+index 0000000..fca695a
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/README.md
+@@ -0,0 +1,58 @@
++# EXP-032 — audited-anchor-kappa-recheck
++
++| Поле | Значение |
++|---|---|
++| Категория | evaluation |
++| Статус | см. `research/experiment_registry.csv` |
++| Повтор эксперимента | EXP-021 |
++| Бейзлайн | EXP-021:all_200 (Llama на исправленном якоре) |
++| Версии кода, данных, моделей | `manifest.json` (заполняется `python -m tools.experiments run`) |
++
++## 1. Исследовательский вопрос (Research question)
++Воспроизводятся ли κ судей на исправленном якоре (EXP-021): Llama 0.756 и Qwen 0.477?
++
++## 2. Гипотеза (Hypothesis)
++На human_labels_rich_audited quadratic κ по всем 200 парам: Llama = 0.7564 (как в файле EXP-021), Qwen = 0.477 (заметки EXP-021; не 0.466 из файла .INVALID, посчитанного на неисправленных метках).
++
++## 3. Мотивация (Motivation)
++В EXP-021 κ Qwen на исправленном якоре — только из заметок (0.477), а файл результата неверен (`.INVALID`, посчитан на неисправленных метках); κ Llama 0.756 есть в файле, но без записи версий входов.
++
++## 4. Бейзлайн (Baseline)
++EXP-021:all_200 (Llama на исправленном якоре)
++
++## 5. Данные (Dataset)
++Исправленный якорь `data/gold/calibration/human_labels_rich_audited.jsonl`, ключ страт `calib_200_key.jsonl` (чувствительный: только под DVC), gold-запросы для срезов по стратам; оценки Qwen и Llama на тех же 200 парах — `artifacts/evaluation/judge/calibration/labels/` (DVC; md5 — manifest.json).
++
++## 6. Методология (Methodology)
++`calc_calib_kappa.py` дважды (Qwen, затем Llama): квадратичная κ, бинарная κ (g ≥ 2), 95% бутстрап-ДИ по запросам (2000 повторов, seed 42) — для страт A, B и всех 200 пар.
++
++## 7. Постановка эксперимента (Experimental setup)
++Команда — `config.yaml` → `command`; `run --allow-dirty` на Mac (CPU), без моделей.
++
++## 8. Метрики (Metrics)
++Главная — `kappa` на `all_200`; пограничный страт B — с ДИ относительно порога 0.6.
++
++## 9. Результаты (Results)
++_заполнить: таблица — `python -m tools.experiments compare EXP-032 --baseline <EXP:вариант>`_
++
++## 10. Анализ (Analysis)
++_заполнить_
++
++## 11. Вывод (Conclusion)
++_заполнить_
++
++## 12. Ограничения (Limitations)
++Аудит правил только ячейки расхождения Llama с человеком → κ Llama — оптимистичная верхняя граница, а сравнение Qwen с Llama на этом якоре смещено в пользу Llama (пары для правки выбирались по Llama). Несмещённо — слепой переаудит случайной выборки.
++
++## 13. Как воспроизвести (Reproduction instructions)
++Прогон шёл на незакоммиченных правках (`--allow-dirty`) → код = коммит из manifest.json + патчи из provenance/.
++```bash
++cp -r research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/provenance /tmp/prov_EXP-032               # патчи — до checkout (папки в базовом коммите ещё нет)
++git checkout <git_commit из manifest.json>
++git apply /tmp/prov_EXP-032/git_diff.patch /tmp/prov_EXP-032/untracked.patch
++dvc pull data/gold/calibration.dvc data/gold/gold_set.dvc artifacts/evaluation/judge/calibration.dvc            # после настройки хранилища DVC; сейчас данные только в локальном кэше
++PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl --cache artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl --out research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/results/kappa_qwen_audited.json &&
++  PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl --cache artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/results/kappa_llama_audited.json
++```
++Если папка эксперимента уже закоммичена — достаточно `git checkout` этого коммита, `dvc pull` и команды.
++
+diff --git a/research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/config.yaml b/research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/config.yaml
+new file mode 100644
+index 0000000..5c17a11
+--- /dev/null
++++ b/research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/config.yaml
+@@ -0,0 +1,45 @@
++# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
++# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
++#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
++# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
++# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
++# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
++# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
++experiment_id: EXP-032
++name: audited-anchor-kappa-recheck
++category: evaluation
++research_question: 'Воспроизводятся ли κ судей на исправленном якоре (EXP-021): Llama 0.756 и Qwen 0.477?'
++hypothesis: 'На human_labels_rich_audited quadratic κ по всем 200 парам: Llama = 0.7564 (как в файле EXP-021), Qwen = 0.477
++  (заметки EXP-021; не 0.466 из файла .INVALID, посчитанного на неисправленных метках).'
++baseline: EXP-021:all_200 (Llama на исправленном якоре)
++seed: 42
++command: PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl
++  --cache artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl --out {exp_dir}/results/kappa_qwen_audited.json
++  && PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl
++  --cache artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out {exp_dir}/results/kappa_llama_audited.json
++inputs:
++- data/gold/calibration/human_labels_rich_audited.jsonl
++- data/gold/calibration/calib_200_key.jsonl
++- data/gold/gold_set/gold_queries.jsonl
++- artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
++- artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
++models:
++  encoder: null
++  reranker: null
++params:
++  primary_metric: kappa
++  n_boot: 2000
++  boot_seed: 42
++  bin_threshold: 2
++  anchor: human_labels_rich_audited (12 правок аудита EXP-021)
++outputs:
++  metrics: null
++  variants:
++    qwen_all_200: '{exp_dir}/results/kappa_qwen_audited.json:kappa.all_200'
++    qwen_stratum_A_headline: '{exp_dir}/results/kappa_qwen_audited.json:kappa.stratum_A_headline'
++    qwen_stratum_B_boundary: '{exp_dir}/results/kappa_qwen_audited.json:kappa.stratum_B_boundary'
++    llama_all_200: '{exp_dir}/results/kappa_llama_audited.json:kappa.all_200'
++    llama_stratum_A_headline: '{exp_dir}/results/kappa_llama_audited.json:kappa.stratum_A_headline'
++    llama_stratum_B_boundary: '{exp_dir}/results/kappa_llama_audited.json:kappa.stratum_B_boundary'
++  per_query: null
++  artifacts: []
+diff --git a/tests/unit/test_calibration_scripts.py b/tests/unit/test_calibration_scripts.py
+new file mode 100644
+index 0000000..64f8a0d
+--- /dev/null
++++ b/tests/unit/test_calibration_scripts.py
+@@ -0,0 +1,82 @@
++# -*- coding: utf-8 -*-
++"""Скрипты согласия судей: каппы judge_core.cohen_kappa (веса), calibrate_judge --out, judge_agreement --out.
++Эти JSON — источник metrics.json экспериментов (EXP-028…032), поэтому числа в них сверяются с ручным счётом."""
++import json
++import sys
++
++import numpy as np
++import pytest
++
++from pipelines.evaluation.calibration import calibrate_judge, judge_agreement
++from pipelines.evaluation.judge import judge_core
++
++# «70b (строка) → 8b (столбец)» на eval_llm, 1338 пар (EXP-008 → EXP-028).
++# Эталонные значения — sklearn.metrics.cohen_kappa_score (weights=quadratic / linear / None).
++M_8B_VS_70B = [[175, 7, 18, 25], [89, 37, 41, 33], [65, 30, 133, 235], [14, 10, 44, 382]]
++
++
++def from_matrix(m):
++    a, b = [], []
++    for i, row in enumerate(m):
++        for j, c in enumerate(row):
++            a += [i] * c
++            b += [j] * c
++    return np.array(a), np.array(b)
++
++
++def write_cache(path, grades):
++    path.write_text("".join(json.dumps({"q": q, "pid": pid, "g": g}) + "\n" for (q, pid), g in grades.items()),
++                    encoding="utf-8")
++
++
++def test_cohen_kappa_weights_match_sklearn():
++    a, b = from_matrix(M_8B_VS_70B)
++    assert abs(judge_core.cohen_kappa(a, b) - 0.6438) < 5e-5                  # умолчание — quadratic, как раньше
++    assert abs(judge_core.cohen_kappa(a, b, weights="linear") - 0.5218) < 5e-5
++    assert abs(judge_core.cohen_kappa(a, b, weights=None) - 0.3629) < 5e-5    # «κ 0.36» из старых заметок
++    with pytest.raises(ValueError):
++        judge_core.cohen_kappa(a, b, weights="cubic")
++
++
++def test_calibrate_judge_out(tmp_path, monkeypatch):
++    ref = {("q1", 1): 3, ("q1", 2): 2, ("q2", 3): 0, ("q2", 4): 1}
++    cand = {("q1", 1): 3, ("q1", 2): 0, ("q2", 3): 0, ("q2", 4): 3, ("q3", 9): 2}   # q3 нет у эталона
++    write_cache(tmp_path / "ref.jsonl", ref)
++    write_cache(tmp_path / "cand.jsonl", cand)
++    out = tmp_path / "res" / "kappa.json"
++    monkeypatch.setattr(sys, "argv", ["calibrate_judge.py", "--ref", str(tmp_path / "ref.jsonl"),
++                                      "--cand", str(tmp_path / "cand.jsonl"), "--out", str(out)])
++    calibrate_judge.main()
++    r = json.loads(out.read_text(encoding="utf-8"))
++    a, b = np.array([3, 2, 0, 1]), np.array([3, 0, 0, 3])                          # общие пары в порядке (q, pid)
++    assert r["n_pairs"] == 4 and r["n_queries"] == 2 and r["exact"] == 0.5
++    assert r["kappa_quadratic"] == round(judge_core.cohen_kappa(a, b), 4)
++    assert r["kappa_unweighted"] == round(judge_core.cohen_kappa(a, b, weights=None), 4)
++    assert (r["false_neg"], r["false_neg_of_relevant"], r["false_neg_share"]) == (1, 2, 0.5)  # эталон 2 → кандидат 0
++    assert (r["lost_pos"], r["lost_pos_of"], r["lost_pos_share"]) == (0, 1, 0.0)
++    assert (r["extreme_share_ref"], r["extreme_share_cand"]) == (0.5, 1.0)
++    assert r["confusion_ref_x_cand"][2][0] == 1 and r["confusion_ref_x_cand"][1][3] == 1
++    assert len(r["inputs"]["ref"]["md5"]) == 32
++
++
++def test_judge_agreement_out(tmp_path, monkeypatch):
++    base = {("q1", p): g for p, g in enumerate([0, 1, 2, 3, 3, 2, 1, 0])}
++    write_cache(tmp_path / "r1.jsonl", base)
++    write_cache(tmp_path / "r2.jsonl", base)
++    perm = dict(base)
++    perm[("q1", 1)] = 2                    # 1 → 2: перескок порога g≥2
++    perm[("q1", 2)] = 3                    # 2 → 3: только graded
++    write_cache(tmp_path / "perm.jsonl", perm)
++    out = tmp_path / "agree.json"
++    monkeypatch.setattr(sys, "argv", ["judge_agreement.py", "--runs", str(tmp_path / "r1.jsonl"),
++                                      str(tmp_path / "r2.jsonl"), "--perm", str(tmp_path / "perm.jsonl"),
++                                      "--out", str(out)])
++    judge_agreement.main()
++    r = json.loads(out.read_text(encoding="utf-8"))
++    sa, ob = r["self_agreement"], r["order_bias"]
++    assert r["n_common"] == 8 and sa["stable_share"] == 1.0 and sa["threshold_flips"] == 0
++    assert sa["fleiss_graded"] == 1.0 and sa["pairwise"] == [
++        {"a": "r1.jsonl", "b": "r2.jsonl", "exact": 1.0, "quad_kappa": 1.0, "binary": 1.0}]
++    assert ob["n"] == 8 and ob["exact"] == 0.75 and ob["binary"] == 0.875 and ob["mean_shift"] == 0.25
++    assert ob["confusion"][1][2] == 1 and ob["confusion"][2][3] == 1
++    assert r["inputs"]["runs"][0]["md5"] == r["inputs"]["runs"][1]["md5"]
+diff --git a/tests/unit/test_triplet_stats.py b/tests/unit/test_triplet_stats.py
+new file mode 100644
+index 0000000..352db44
+--- /dev/null
++++ b/tests/unit/test_triplet_stats.py
+@@ -0,0 +1,51 @@
++# -*- coding: utf-8 -*-
++"""triplet_stats: доли негативов «из разметки судьи» и «добор» по debug-файлам триплетов (v2, v3, BM25+Gold)."""
++import pytest
++
++from pipelines.training.triplets.triplet_stats import label_for, stats_for
++
++
++def neg(pid, rank, grade, field, filled):
++    return {"pid": pid, "rank": rank, "grade": grade, field: filled}
++
++
++def test_v2_random_fill_shares():
++    f = "random_filled"
++    rows = [{"query": "a", "pos": [{"pid": 1}], "neg": [neg(2, 3, 0, f, False), neg(3, -1, 0, f, True)],
++             "random_filled": True, "n_random": 1},
++            {"query": "b", "pos": [{"pid": 4}], "neg": [neg(5, 1, 0, f, False), neg(6, 7, 0, f, False)],
++             "random_filled": False, "n_random": 0}]
++    s = stats_for(rows)
++    assert s["kind"] == "v2_random_fill" and s["n_neg"] == 4 and s["neg_filled"] == 1
++    assert s["share_neg_filled"] == 0.25 and s["share_triplets_with_fill"] == 0.5 and s["triplets_fully_filled"] == 0
++    assert s["judge_neg_grades"] == {"0": 3} and s["judge_neg_rank_median"] == 3
++
++
++def test_v3_deep_fill():
++    f = "deep_filled"
++    rows = [{"query": "a", "pos": [{"pid": 1}], "neg": [neg(2, -1, None, f, True), neg(3, -1, None, f, True)],
++             "n_hard": 0, "n_deep": 2},
++            {"query": "b", "pos": [{"pid": 4}], "neg": [neg(5, 2, 1, f, False), neg(6, 4, 0, f, False)],
++             "n_hard": 2, "n_deep": 0}]
++    s = stats_for(rows)
++    assert s["kind"] == "v3_deep_fill" and s["triplets_fully_filled"] == 1 and s["share_neg_from_judge"] == 0.5
++    assert s["judge_neg_grades"] == {"0": 1, "1": 1} and s["judge_neg_rank_median"] == 3
++
++
++def test_bm25gold():
++    s = stats_for([{"query": "a", "n_bm25": 4, "n_gold": 3, "n_neg": 7},
++                   {"query": "b", "n_bm25": 3, "n_gold": 4, "n_neg": 7}])
++    assert s["kind"] == "bm25gold" and s["share_bm25"] == 0.5 and s["share_gold"] == 0.5
++    assert s["neg_per_triplet"] == {7: 2}
++
++
++def test_labels_have_no_dots():
++    assert label_for("artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl") == "v2-llm03_glm"
++    assert label_for("artifacts/training/reranker/v2/train_bm25gold_debug.jsonl") == "v2-bm25gold"
++
++
++def test_unknown_format_is_an_error():
++    with pytest.raises(ValueError):
++        stats_for([{"query": "a", "pos": [], "neg": [{"pid": 1}]}])
++    with pytest.raises(ValueError):
++        stats_for([])

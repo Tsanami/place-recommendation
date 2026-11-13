@@ -1,0 +1,54 @@
+{
+ "experiment_id": "EXP-030",
+ "git_commit": "1aa7a9fe3f5e4481fd1cc900ba9f5ba36b8b5d2f",
+ "git_dirty": true,
+ "dataset_version": "sha256:b82ad8ff169ae08d",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "19add41a51b03970587ea1ad274694008063814cdd69ec758178fee4bad648ef",
+ "random_seed": 42,
+ "python_version": "3.11.9",
+ "dependencies_hash": "77799b0c66fd540ad00a75f1cbb0fbb4c491a5faab7c6b5bd515071cea5cbe0f",
+ "hardware": "Darwin arm64 | arm",
+ "command": "PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl --out research/experiments/evaluation/EXP-030-judge-stability-recheck/results/judge_stability.json",
+ "started_at": "2026-11-13T06:31:13+00:00",
+ "completed_at": "2026-11-13T06:31:13+00:00",
+ "code_version_source": "git",
+ "git_branch": "refactor/demo-service",
+ "git_dirty_provenance": {
+  "git_diff_patch": "provenance/git_diff.patch",
+  "git_diff_sha256": "18134ab5a4cd840486c7b2228e8ee4d5c7cb58a839af51d58a3fd1ce33b5c13b",
+  "untracked_files": "provenance/untracked_files.json",
+  "untracked_patch": "provenance/untracked.patch",
+  "untracked_count": 25
+ },
+ "encoder_code_revision": null,
+ "inputs": [
+  {
+   "path": "artifacts/evaluation/runs/EXP-017/run1.jsonl",
+   "md5": "c47117e7705b0e9ac3f696ff269d91f4",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/runs/EXP-017/run2.jsonl",
+   "md5": "c47117e7705b0e9ac3f696ff269d91f4",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/runs/EXP-017/run3.jsonl",
+   "md5": "c47117e7705b0e9ac3f696ff269d91f4",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/runs/EXP-017/perm.jsonl",
+   "md5": "a076105758a9585539be5f79cb116125",
+   "exists": true
+  }
+ ],
+ "host": "Ildars-MacBook-Pro.local",
+ "slurm_job_id": null,
+ "exit_code": 0,
+ "artifacts": []
+}

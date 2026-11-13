@@ -39,7 +39,8 @@
  },
  "source": {
   "variants": "results/calib_kappa_rich_llama_cot_audited.json",
-  "qwen_on_audited": "пересчёт аудита (план: EXP-021, повторный прогон)"
+  "qwen_on_audited": "заметки; подтверждено повтором EXP-032"
  },
- "legacy": true
+ "legacy": true,
+ "rechecked_by": "EXP-032"
 }

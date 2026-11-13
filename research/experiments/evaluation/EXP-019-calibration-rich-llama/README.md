@@ -43,7 +43,7 @@ quadratic κ, binary κ, κ на узких запросах, совпадени
 Llama-3.3-70B — основной судья.
 
 ## 12. Ограничения (Limitations)
-Совпадение судей 62% — из заметок (пересчёт — в плане).
+Совпадение судей 62% — из заметок; пересчитано в EXP-031 — совпало (0.620, перескок порога g ≥ 2 — 16.5%).
 
 ## 13. Как воспроизвести (Reproduction instructions)
 calc_calib_kappa.py --human data/gold/calibration/human_labels_rich.jsonl --cache artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out …

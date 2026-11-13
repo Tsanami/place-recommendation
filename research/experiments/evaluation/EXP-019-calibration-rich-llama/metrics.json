@@ -41,5 +41,6 @@
   "variants": "results/calib_kappa_rich_llama_cot.json",
   "inter_judge": "docs/history/CLAUDE_2026-10-22.md"
  },
- "legacy": true
+ "legacy": true,
+ "rechecked_by": "EXP-031"
 }

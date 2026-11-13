@@ -1,0 +1,53 @@
+### 2026-11-13T06:31:14+00:00 PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl --cache artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl --out research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/results/kappa_qwen_audited.json && PYTHONPATH=src:. python pipelines/evaluation/calibration/calc_calib_kappa.py --human data/gold/calibration/human_labels_rich_audited.jsonl --cache artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/results/kappa_llama_audited.json
+
+========================================================================
+КАЛИБРОВКА: человек ↔ llama-70b (quadratic-weighted κ)
+========================================================================
+  Страт A (headline)  : κ=0.569 CI[0.381,0.703] ρ=0.595 | bκ≥2=0.378(acc82%)  n=120(q58); точн=53%,±1=93%
+  Страт B (boundary)  : κ=0.343 CI[0.153,0.531] ρ=0.484 | bκ≥2=0.224(acc70%)  n=80(q45); точн=52%,±1=81%   ← вход в развилку
+  Все 200             : κ=0.477 CI[0.329,0.608] ρ=0.567 | bκ≥2=0.307(acc77%)  n=200(q65); точн=53%,±1=88%
+  По стратам запросов :
+    broad  : κ=0.567 CI[0.287,0.742] ρ=0.604 | bκ≥2=0.400(acc81%)  n=68(q23); точн=51%,±1=90%
+    narrow : κ=0.447 CI[0.252,0.628] ρ=0.560 | bκ≥2=0.316(acc74%)  n=95(q28); точн=51%,±1=89%
+    corner : κ=0.333 CI[0.083,0.503] ρ=0.515 | bκ≥2=-0.050(acc78%)  n=37(q14); точн=62%,±1=84%
+
+  Матрица (строки — человек, столбцы — llama):
+           llama:0   1   2   3
+    чел:0   [2, 9, 15, 2]
+    чел:1   [0, 4, 23, 5]
+    чел:2   [0, 0, 42, 13]
+    чел:3   [0, 1, 26, 58]
+
+  Ложные негативы (страт A): человек≥2 & llama=0 = 0/89 = 0.0%  (из них человек=3 & llama=0: 0)
+
+  РАЗВИЛКА (по calibration_plan.md):
+    boundary-κ CI полностью < 0.6 → пересчитать порядок арок на human-подмножестве, приросты пометить неподтверждёнными.
+
+[✓] Результат: research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/results/kappa_qwen_audited.json
+========================================================================
+
+========================================================================
+КАЛИБРОВКА: человек ↔ llama-70b (quadratic-weighted κ)
+========================================================================
+  Страт A (headline)  : κ=0.819 CI[0.693,0.906] ρ=0.824 | bκ≥2=0.668(acc88%)  n=120(q58); точн=78%,±1=96%
+  Страт B (boundary)  : κ=0.655 CI[0.487,0.773] ρ=0.707 | bκ≥2=0.565(acc81%)  n=80(q45); точн=56%,±1=94%   ← вход в развилку
+  Все 200             : κ=0.756 CI[0.648,0.841] ρ=0.782 | bκ≥2=0.624(acc86%)  n=200(q65); точн=69%,±1=95%
+  По стратам запросов :
+    broad  : κ=0.801 CI[0.601,0.921] ρ=0.852 | bκ≥2=0.610(acc85%)  n=68(q23); точн=74%,±1=94%
+    narrow : κ=0.725 CI[0.538,0.840] ρ=0.755 | bκ≥2=0.652(acc85%)  n=95(q28); точн=69%,±1=95%
+    corner : κ=0.710 CI[0.454,0.848] ρ=0.685 | bκ≥2=0.534(acc86%)  n=37(q14); точн=59%,±1=97%
+
+  Матрица (строки — человек, столбцы — llama):
+           llama:0   1   2   3
+    чел:0   [11, 11, 5, 1]
+    чел:1   [0, 15, 13, 4]
+    чел:2   [0, 6, 37, 12]
+    чел:3   [0, 0, 10, 75]
+
+  Ложные негативы (страт A): человек≥2 & llama=0 = 0/89 = 0.0%  (из них человек=3 & llama=0: 0)
+
+  РАЗВИЛКА (по calibration_plan.md):
+    CI пересекает 0.6 (точка 0.655) → неоднозначно, нужен больший якорь (это НЕ провал).
+
+[✓] Результат: research/experiments/evaluation/EXP-032-audited-anchor-kappa-recheck/results/kappa_llama_audited.json
+========================================================================

@@ -1,0 +1,38 @@
+# Конфигурация эксперимента. Её хеш попадает в manifest.json (config_hash).
+# command — запуск из корня репо; подстановки {exp_dir} (папка эксперимента), {run_dir}
+#   (тяжёлые выходы: artifacts/evaluation/runs/<EXP>), {exp_id}; в окружении команды — EXP_ID, EXP_DIR, RUN_DIR.
+# inputs — данные, от которых зависит результат (их md5 → manifest: inputs, dataset_version).
+# models — алиасы из configs/models.yaml (там неизменяемые SHA коммитов HF).
+# outputs.metrics / outputs.variants — «путь:ключ.в.json» для metrics.json (finalize; элемент списка — номером: pairwise.0);
+# outputs.per_query — оценки по запросам (для парной статистики в compare); outputs.artifacts — под DVC.
+experiment_id: EXP-030
+name: judge-stability-recheck
+category: evaluation
+research_question: 'Воспроизводятся ли числа EXP-017 (шум судьи: повторы при temp = 0 и перестановка карточек в промпте) из
+  сохранённых оценок задачи Slurm 4459?'
+hypothesis: 'Числа заметок EXP-017: Fleiss κ по трём прогонам = 1.0; перестановка — точное совпадение 0.735, бинарное (g ≥
+  2) 0.945, средний сдвиг оценки около 0.'
+baseline: EXP-017 (числа из заметок)
+seed: 42
+command: PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/runs/EXP-017/run1.jsonl
+  artifacts/evaluation/runs/EXP-017/run2.jsonl artifacts/evaluation/runs/EXP-017/run3.jsonl --perm artifacts/evaluation/runs/EXP-017/perm.jsonl
+  --out {exp_dir}/results/judge_stability.json
+inputs:
+- artifacts/evaluation/runs/EXP-017/run1.jsonl
+- artifacts/evaluation/runs/EXP-017/run2.jsonl
+- artifacts/evaluation/runs/EXP-017/run3.jsonl
+- artifacts/evaluation/runs/EXP-017/perm.jsonl
+models:
+  encoder: null
+  reranker: null
+params:
+  primary_metric: binary
+  rel_threshold: 2
+  judge: unknown (не записан; умолчание скрипта — Qwen2.5-72B-AWQ)
+outputs:
+  metrics: null
+  variants:
+    repeat_temp0: '{exp_dir}/results/judge_stability.json:self_agreement'
+    permutation: '{exp_dir}/results/judge_stability.json:order_bias'
+  per_query: null
+  artifacts: []

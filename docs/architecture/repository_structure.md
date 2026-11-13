@@ -22,7 +22,7 @@ place-recommendation/
 ├── data/                       raw/ processed/ reference/ gold/   — под DVC
 ├── artifacts/                  indexes/ training/ evaluation/      — под DVC
 ├── configs/                    pipeline.yaml, models.yaml, evaluation/gold_criteria.md
-├── tools/                      experiments/ (CLI), check_repo.py, check_migration.py, cluster_sync.sh, dump_*.py
+├── tools/                      experiments/ (CLI), check_repo.py, check_migration.py, cluster_sync.sh, colab_pack.sh, dump_*.py
 ├── tests/                      unit/ integration/ fixtures/ conftest.py (разрешённые пропуски)
 ├── docs/                       architecture/ methodology/ experiments/ adr/ history/ references/ search_contract.md
 ├── requirements/               runtime / evaluation / training / data / dev + locks/

@@ -1,0 +1,20 @@
+### 2026-11-13T06:31:13+00:00 PYTHONPATH=src:. python pipelines/evaluation/calibration/judge_agreement.py --runs artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl --out research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/results/qwen_vs_llama.json
+прогонов: 2 | общих пар: 200 (из [200, 200])
+
+Распределение оценок (по общим парам):
+  qwen2.5-72b-awq_cot.jsonl    0:2 1:14 2:106 3:78   релев(g≥2): 184/200
+  llama-3.3-70b-awq_cot.jsonl  0:11 1:32 2:65 3:92   релев(g≥2): 157/200
+
+──────────────────────────────────────────────────────────────
+САМО-СОГЛАСИЕ (temp=0, один порядок)
+──────────────────────────────────────────────────────────────
+идеально-стабильных пар (все 2 равны): 124/200 = 62.0%
+разброс max−min по парам: 0:124 1:66 2:10
+перескок порога g≥2 (влияет на бинарные метрики 07): 33/200 = 16.5%
+
+попарно (exact / quad-κ / binary@2):
+  qwen2.5-72b-awq_cot.jsonl vs llama-3.3-70b-awq_cot.jsonl  exact=0.620  κ=0.568  bin=0.835
+
+Fleiss κ по 2 прогонам: graded=0.389  binary@2=0.344
+
+→ research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/results/qwen_vs_llama.json

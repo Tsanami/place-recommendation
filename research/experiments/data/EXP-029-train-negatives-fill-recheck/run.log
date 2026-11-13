@@ -1,0 +1,16 @@
+### 2026-11-13T06:31:12+00:00 PYTHONPATH=src:. python pipelines/training/triplets/triplet_stats.py --debug artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl artifacts/training/reranker/v2/train_bm25gold_debug.jsonl --out research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json
+v2-llm03_glm (artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl)
+  триплетов 4606, негативов 32242: из разметки судьи 30.2%, добор (random_filled) 69.8%
+  триплетов с добором 3936 = 85.5%; оценки негативов судьи {'0': 9744}
+v2-llm03_qwen72b (artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl)
+  триплетов 4585, негативов 32095: из разметки судьи 18.2%, добор (random_filled) 81.8%
+  триплетов с добором 4186 = 91.3%; оценки негативов судьи {'0': 5849}
+v3-llm03_glm (artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl)
+  триплетов 4606, негативов 32242: из разметки судьи 78.9%, добор (deep_filled) 21.1%
+  триплетов с добором 1663 = 36.1%; оценки негативов судьи {'0': 5506, '1': 19943}
+v3-llm03_qwen72b (artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl)
+  триплетов 4585, негативов 32095: из разметки судьи 57.3%, добор (deep_filled) 42.7%
+  триплетов с добором 2865 = 62.5%; оценки негативов судьи {'0': 3730, '1': 14672}
+v2-bm25gold (artifacts/training/reranker/v2/train_bm25gold_debug.jsonl)
+  триплетов 4643, негативов 32501: BM25 57.1%, позитивы других запросов 42.9%
+→ research/experiments/data/EXP-029-train-negatives-fill-recheck/results/triplet_stats.json

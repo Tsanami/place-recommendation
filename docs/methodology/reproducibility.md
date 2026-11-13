@@ -23,7 +23,8 @@ python -m tools.experiments validate --id EXP-XXX --restore-check
 # повторить прогон — команда из config.yaml (`run` создаст НОВЫЙ manifest; для повтора лучше новый EXP)
 ```
 
-На кластере (без `.git`) версию кода фиксирует `CODE_VERSION.json`, который пишет `bash tools/cluster_sync.sh to user@host`.
+На кластере (без `.git`) версию кода фиксирует `CODE_VERSION.json`, который пишет `bash tools/cluster_sync.sh to user@host`;
+на Colab тот же файл лежит в архиве кода от `tools/colab_pack.sh`.
 
 ## Хранилище DVC — НЕ НАСТРОЕНО
 
@@ -67,11 +68,39 @@ SSH — `ls -ld` папки (только владелец); Drive — папк�
 HuggingFace хранилищем DVC быть не может (в DVC нет такого типа хранилища). Если нужен датасет на HF — это
 отдельный выпуск-копия (закрытый HF-датасет), а не замена DVC.
 
-## Colab
+## Colab (демо: бэкенд + фронт по одной ссылке)
 
-```python
-!git clone <репозиторий> /content/place-recommendation && cd /content/place-recommendation
-!pip -q install -r requirements/runtime.txt && pip -q install -e . --no-deps
-!uv tool install "dvc[ssh]" && dvc pull $(cat tools/service_data.txt)   # ~140 МБ, только то, что нужно сервису
-# сервис — рецепт в докстринге apps/api/main.py (uvicorn в потоке + cloudflared)
+Пока у репозитория нет удалённого адреса и хранилища DVC, код и данные едут через Google Drive двумя архивами.
+Собрать на маке (код — ровно последний коммит + `CODE_VERSION.json`; данные — `tools/service_data.txt`, ~70 МБ):
+```bash
+bash tools/colab_pack.sh ~/Documents/place-recommendation-colab
 ```
+Оба файла — в папку `MyDrive/place-recommendation` на Google Drive. В Colab: среда с GPU (T4), затем ячейки:
+```python
+from google.colab import drive; drive.mount('/content/drive')
+D = '/content/drive/MyDrive/place-recommendation'
+!tar -xzf {D}/place-recommendation-code.tar.gz -C /content
+!tar -xzf {D}/service_data.tar.gz -C /content/place-recommendation
+
+# зависимости: torch и numpy — родные колабовские (НЕ requirements/runtime.txt: он со снимка мака и
+# переставил бы torch); transformers строго 4.44.0 — jina-clip-v2 на 5.x падает
+!pip -q install fastapi uvicorn "transformers==4.44.0" einops timm pillow faiss-cpu rank_bm25 pymorphy3
+
+import sys, threading, uvicorn
+sys.path[:0] = ['/content/place-recommendation/src', '/content/place-recommendation']
+from apps.api.main import app            # модели грузятся на старте сервера: jina + арка по умолчанию, ~3–5 мин
+threading.Thread(target=lambda: uvicorn.run(app, host='0.0.0.0', port=8000), daemon=True).start()
+```
+```python
+!curl -s localhost:8000/health           # когда модели загрузились — device, число мест, прогретые арки
+!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O cf && chmod +x cf
+!./cf tunnel --url http://localhost:8000   # → https://xxxx.trycloudflare.com: эта ссылка и есть демо (фронт с бэкенда)
+```
+- Ссылка живёт, пока жива сессия Colab. Правка кода без перезагрузки моделей — `import place_search.service as svc;
+  svc.reload()`.
+- Модели качаются с HF по SHA из `configs/models.yaml`. Если загрузка по SHA сломается — аварийно
+  `os.environ["PLACE_SEARCH_PIN_MODELS"] = "0"` до импорта `apps.api.main` (ветки вместо SHA), и записать, что случилось.
+- Остальные арки прогреваются в фоне (ещё ~4 ГБ скачивания и память): на бесплатном Colab возможна нехватка памяти.
+
+Когда появятся удалённый репозиторий и хранилище DVC: первые две строки заменяются на `git clone` и
+`dvc pull $(grep -v '^#' tools/service_data.txt)`.

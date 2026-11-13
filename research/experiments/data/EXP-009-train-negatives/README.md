@@ -43,7 +43,7 @@ pipelines/training/triplets/{01_build_train_data,01b_neg_bm25_gold,build_triplet
 Рецепт v3 (candgen-only) — текущий; влияние на качество — EXP-023/024.
 
 ## 12. Ограничения (Limitations)
-Доли добора — из заметок (пересчитываются из *_debug.jsonl — в плане); код v2-добора и v3 до 2026-10 не сохранился → триплеты v2/v3 не пересобрать из текущего кода.
+Доли добора — из заметок; пересчитаны в EXP-029 — совпали (по негативам: 81.8% случайных у qwen в v2, 57/43 «разметка/добор» у qwen в v3); код v2-добора и v3 до 2026-10 не сохранился → триплеты v2/v3 не пересобрать из текущего кода.
 
 ## 13. Как воспроизвести (Reproduction instructions)
 Триплеты — artifacts/training/reranker/; оценки судей — artifacts/training/judge/labels/.

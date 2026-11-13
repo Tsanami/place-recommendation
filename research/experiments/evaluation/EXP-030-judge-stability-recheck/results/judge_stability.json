@@ -1,0 +1,127 @@
+{
+ "inputs": {
+  "runs": [
+   {
+    "path": "artifacts/evaluation/runs/EXP-017/run1.jsonl",
+    "md5": "c47117e7705b0e9ac3f696ff269d91f4"
+   },
+   {
+    "path": "artifacts/evaluation/runs/EXP-017/run2.jsonl",
+    "md5": "c47117e7705b0e9ac3f696ff269d91f4"
+   },
+   {
+    "path": "artifacts/evaluation/runs/EXP-017/run3.jsonl",
+    "md5": "c47117e7705b0e9ac3f696ff269d91f4"
+   }
+  ],
+  "perm": {
+   "path": "artifacts/evaluation/runs/EXP-017/perm.jsonl",
+   "md5": "a076105758a9585539be5f79cb116125"
+  }
+ },
+ "rel_threshold": 2,
+ "n_common": 200,
+ "n_per_run": [
+  200,
+  200,
+  200
+ ],
+ "distribution": [
+  {
+   "run": "run1.jsonl",
+   "counts": {
+    "0": 10,
+    "1": 19,
+    "2": 117,
+    "3": 54
+   }
+  },
+  {
+   "run": "run2.jsonl",
+   "counts": {
+    "0": 10,
+    "1": 19,
+    "2": 117,
+    "3": 54
+   }
+  },
+  {
+   "run": "run3.jsonl",
+   "counts": {
+    "0": 10,
+    "1": 19,
+    "2": 117,
+    "3": 54
+   }
+  }
+ ],
+ "self_agreement": {
+  "stable": 200,
+  "stable_share": 1.0,
+  "spread": {
+   "0": 200
+  },
+  "threshold_flips": 0,
+  "threshold_flip_share": 0.0,
+  "pairwise": [
+   {
+    "a": "run1.jsonl",
+    "b": "run2.jsonl",
+    "exact": 1.0,
+    "quad_kappa": 1.0,
+    "binary": 1.0
+   },
+   {
+    "a": "run1.jsonl",
+    "b": "run3.jsonl",
+    "exact": 1.0,
+    "quad_kappa": 1.0,
+    "binary": 1.0
+   },
+   {
+    "a": "run2.jsonl",
+    "b": "run3.jsonl",
+    "exact": 1.0,
+    "quad_kappa": 1.0,
+    "binary": 1.0
+   }
+  ],
+  "fleiss_graded": 1.0,
+  "fleiss_binary": 1.0
+ },
+ "order_bias": {
+  "base": "run1.jsonl",
+  "perm": "perm.jsonl",
+  "n": 200,
+  "exact": 0.735,
+  "quad_kappa": 0.7387,
+  "binary": 0.945,
+  "mean_shift": -0.05,
+  "confusion": [
+   [
+    7,
+    3,
+    0,
+    0
+   ],
+   [
+    5,
+    11,
+    3,
+    0
+   ],
+   [
+    1,
+    5,
+    94,
+    17
+   ],
+   [
+    0,
+    2,
+    17,
+    35
+   ]
+  ]
+ }
+}

@@ -1,0 +1,13 @@
+{
+ "primary": "exact",
+ "source": {
+  "metrics": "research/experiments/evaluation/EXP-031-judge-qwen-vs-llama-recheck/results/qwen_vs_llama.json"
+ },
+ "metrics": {
+  "a": "qwen2.5-72b-awq_cot.jsonl",
+  "b": "llama-3.3-70b-awq_cot.jsonl",
+  "exact": 0.62,
+  "quad_kappa": 0.5677,
+  "binary": 0.835
+ }
+}

@@ -7,5 +7,6 @@
  "source": {
   "metrics": "docs/history/CLAUDE_2026-10-22.md"
  },
- "legacy": true
+ "legacy": true,
+ "rechecked_by": "EXP-030"
 }
