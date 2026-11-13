@@ -1,0 +1,124 @@
+{
+  "date": "2026-08-03",
+  "git_commit": "c269e7c",
+  "pool": "outputs_results/gold_pool_v3_new.jsonl",
+  "seeds": {
+    "boot": 42
+  },
+  "n_boot": 2000,
+  "kappa_threshold": 0.6,
+  "kappa": {
+    "stratum_A_headline": {
+      "n": 120,
+      "n_queries": 58,
+      "kappa": 0.5284,
+      "exact_agree": 0.5833,
+      "within1": 0.8417,
+      "ci95": [
+        0.309,
+        0.7018
+      ],
+      "boot_used": 2000,
+      "boot_degenerate_frac": 0.0
+    },
+    "stratum_B_boundary": {
+      "n": 80,
+      "n_queries": 45,
+      "kappa": 0.2989,
+      "exact_agree": 0.4375,
+      "within1": 0.95,
+      "ci95": [
+        0.1257,
+        0.4549
+      ],
+      "boot_used": 2000,
+      "boot_degenerate_frac": 0.0
+    },
+    "all_200": {
+      "n": 200,
+      "n_queries": 65,
+      "kappa": 0.4852,
+      "exact_agree": 0.525,
+      "within1": 0.885,
+      "ci95": [
+        0.3343,
+        0.6132
+      ],
+      "boot_used": 2000,
+      "boot_degenerate_frac": 0.0
+    }
+  },
+  "by_query_strata": {
+    "broad": {
+      "n": 68,
+      "n_queries": 23,
+      "kappa": 0.5923,
+      "exact_agree": 0.5588,
+      "within1": 0.8529,
+      "ci95": [
+        0.2781,
+        0.787
+      ],
+      "boot_used": 2000,
+      "boot_degenerate_frac": 0.0
+    },
+    "narrow": {
+      "n": 95,
+      "n_queries": 28,
+      "kappa": 0.3493,
+      "exact_agree": 0.4947,
+      "within1": 0.8947,
+      "ci95": [
+        0.1731,
+        0.5104
+      ],
+      "boot_used": 2000,
+      "boot_degenerate_frac": 0.0
+    },
+    "corner": {
+      "n": 37,
+      "n_queries": 14,
+      "kappa": 0.4484,
+      "exact_agree": 0.5405,
+      "within1": 0.9189,
+      "ci95": [
+        0.1384,
+        0.7029
+      ],
+      "boot_used": 2000,
+      "boot_degenerate_frac": 0.0
+    }
+  },
+  "confusion_human_x_llama": [
+    [
+      5,
+      5,
+      4,
+      0
+    ],
+    [
+      3,
+      17,
+      14,
+      6
+    ],
+    [
+      6,
+      14,
+      46,
+      9
+    ],
+    [
+      0,
+      7,
+      27,
+      37
+    ]
+  ],
+  "false_negatives_stratumA": {
+    "human_rel_ge2": 90,
+    "llama0_of_them": 6,
+    "frac": 0.0667,
+    "strong_human3_llama0": 0
+  }
+}

@@ -1,0 +1,24 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-020
+name: cot-gate
+category: evaluation
+research_question: Улучшит ли согласие правило «если в рассуждении судьи подтип молчит
+  — оценка не выше 1»?
+hypothesis: Судья видит, что подтип не подтверждён, но не снижает балл.
+baseline: EXP-019
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/calibration/calib_200_key.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E20
+  date: 2026-09

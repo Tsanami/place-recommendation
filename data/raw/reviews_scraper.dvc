@@ -1,0 +1,6 @@
+outs:
+- md5: 6f8350ccf10ae7588d3d64a3cd15f0bb.dir
+  size: 130124498
+  nfiles: 2
+  hash: md5
+  path: reviews_scraper

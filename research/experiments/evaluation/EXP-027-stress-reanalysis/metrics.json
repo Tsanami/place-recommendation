@@ -1,0 +1,10 @@
+{
+ "metrics": {
+  "scenarios_matched": 18,
+  "scenarios_total": 18
+ },
+ "source": {
+  "metrics": "вывод research/notebooks/danya_pro_analysis.ipynb"
+ },
+ "legacy": true
+}

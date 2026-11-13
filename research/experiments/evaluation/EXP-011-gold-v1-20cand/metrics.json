@@ -1,0 +1,13 @@
+{
+ "metrics": {
+  "pairs": 2029,
+  "share_g0": 0.1755,
+  "share_g1": 0.1572,
+  "share_g2": 0.3011,
+  "share_g3": 0.3662
+ },
+ "source": {
+  "metrics": "подсчёт по artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl"
+ },
+ "legacy": true
+}

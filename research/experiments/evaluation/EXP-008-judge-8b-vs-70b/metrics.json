@@ -1,0 +1,10 @@
+{
+ "metrics": {
+  "quadratic_kappa": 0.36,
+  "share_extreme_8b": 0.76
+ },
+ "source": {
+  "metrics": "docs/history/CLAUDE_2026-10-22.md"
+ },
+ "legacy": true
+}

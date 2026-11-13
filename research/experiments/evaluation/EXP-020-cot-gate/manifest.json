@@ -1,0 +1,30 @@
+{
+ "experiment_id": "EXP-020",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "c54bf10c2c3e690606be8561bd02d1b406b2e3e4821a6a5304862c318e6cfe29",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "мак (CPU)",
+ "command": "legacy",
+ "started_at": "2026-09",
+ "completed_at": "2026-09",
+ "legacy": true,
+ "legacy_id": "E20",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "data/gold/calibration/calib_200_key.jsonl",
+   "md5": "31af74aaa2f7bfe6bbbf4942d89b575c",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

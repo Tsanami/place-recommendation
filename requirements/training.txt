@@ -1,0 +1,5 @@
+# Дообучение реранкера — ОТДЕЛЬНОЕ окружение (конфликт с runtime: transformers 4.46.3 против 4.44.0).
+# На transformers 5.x FlagEmbedding падает (удалён overwrite_output_dir) — пин обязателен; torch — сборка под CUDA кластера.
+FlagEmbedding==1.2.11
+transformers==4.46.3
+huggingface_hub>=0.23.2

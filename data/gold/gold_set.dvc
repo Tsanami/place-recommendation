@@ -1,0 +1,6 @@
+outs:
+- md5: 3ca08cfda2dc0025452fdb681aae67eb.dir
+  size: 58664188
+  nfiles: 10
+  hash: md5
+  path: gold_set

@@ -1,0 +1,26 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-011
+name: gold-v1-20cand
+category: evaluation
+research_question: Можно ли собрать gold-набор для сравнения реранкеров разметкой
+  LLM, без ручной (решение руководителя)?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: eval_llm.json
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/gold_set/legacy_pools/gold_pool_v2_20cand.jsonl
+- artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl
+models:
+  encoder: jina-clip-v2
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E11
+  date: '2026-07-22'

@@ -1,0 +1,17 @@
+# Сервис и ядро поиска (src/place_search, apps/api). Версии — рабочего окружения, на котором проходят тесты
+# (полный снимок: locks/dev-macos-py3.11.txt). jina-clip-v2 работает только на transformers 4.44 (на 5.x падает).
+pandas==2.2.2
+numpy==1.26.4
+PyYAML==6.0.3
+tqdm==4.66.4
+torch==2.4.0
+transformers==4.44.0
+faiss-cpu==1.7.4
+einops==0.8.0
+timm==1.0.27
+pillow==12.2.0
+rank-bm25==0.2.2
+pymorphy3==2.0.6
+pymorphy3-dicts-ru==2.4.417150.4580142
+fastapi==0.142.2
+uvicorn==0.54.0

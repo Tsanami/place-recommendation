@@ -1,0 +1,30 @@
+{
+ "experiment_id": "EXP-017",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "a747600459e1f80912086e9d451330c67ad49a6ef5e69023a95452adb4fba929",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Slurm A100 80GB",
+ "command": "legacy",
+ "started_at": "2026-09-14",
+ "completed_at": "2026-09-14",
+ "legacy": true,
+ "legacy_id": "E17",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "artifacts/evaluation/runs/EXP-017",
+   "md5": "6b2ca8b5adcdddcffe9463efa690256f",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

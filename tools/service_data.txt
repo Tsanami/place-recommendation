@@ -1,0 +1,10 @@
+artifacts/indexes/jina-clip-v2/faiss_text.index
+artifacts/indexes/jina-clip-v2/faiss_photo_mean.index
+artifacts/indexes/jina-clip-v2/places_metadata.csv
+artifacts/indexes/jina-clip-v2/bm25_cache.pkl
+data/reference/aspects_hours_map.csv
+data/reference/gazetteer.json
+data/reference/geo_map.csv
+data/reference/photo_map.csv
+data/gold/gold_set/gold_queries.jsonl
+artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl

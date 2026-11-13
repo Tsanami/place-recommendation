@@ -1,0 +1,40 @@
+{
+ "experiment_id": "EXP-014",
+ "git_commit": "0d9c5d08b5794a9fb8dad9df1936b7b70eda4e7a",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "737c1428f55f40c2697888a69fb3951f72596cfe5910e3699b49aa2cce644e8e",
+ "random_seed": 42,
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "мак (CPU)",
+ "command": "legacy",
+ "started_at": "2026-09-04",
+ "completed_at": "2026-09-04",
+ "legacy": true,
+ "legacy_id": "E14",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "data/gold/calibration/calib_200_key.jsonl",
+   "md5": "31af74aaa2f7bfe6bbbf4942d89b575c",
+   "exists": true
+  },
+  {
+   "path": "data/gold/calibration/human_labels.jsonl",
+   "md5": "24afe2b866af77a07d5509e01883c3c7",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_nocot.jsonl",
+   "md5": "6c8fdf2837f130ddf9df21d2eba87958",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

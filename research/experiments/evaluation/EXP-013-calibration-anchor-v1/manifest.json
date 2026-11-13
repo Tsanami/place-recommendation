@@ -1,0 +1,40 @@
+{
+ "experiment_id": "EXP-013",
+ "git_commit": "c269e7c9ff27dd735c67981a81048d3992519f20",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "76509e7cb65442cb3d625cba17c4f8d0e126812bff00184789404e135558115a",
+ "random_seed": 42,
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "мак (CPU)",
+ "command": "legacy",
+ "started_at": "2026-08-03 (пересчёт 2026-09-14)",
+ "completed_at": "2026-08-03 (пересчёт 2026-09-14)",
+ "legacy": true,
+ "legacy_id": "E13",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "data/gold/calibration/calib_200_key.jsonl",
+   "md5": "31af74aaa2f7bfe6bbbf4942d89b575c",
+   "exists": true
+  },
+  {
+   "path": "data/gold/calibration/human_labels.jsonl",
+   "md5": "24afe2b866af77a07d5509e01883c3c7",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl",
+   "md5": "5a0c52e10c565276ad2eee51bf9649dc",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

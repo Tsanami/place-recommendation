@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "retriever": {
+   "recall@1": 0.1437,
+   "recall@10": 0.4188,
+   "recall@100": 0.8,
+   "mrr@10": 0.2171,
+   "ndcg@10": 0.2643
+  },
+  "frozen": {
+   "recall@1": 0.2875,
+   "recall@10": 0.575,
+   "recall@100": 0.825,
+   "mrr@10": 0.3792,
+   "ndcg@10": 0.4262
+  }
+ },
+ "source": {
+  "variants": "docs/history/CLAUDE_2026-10-22.md (таблица «Статус»); вывод ноутбука"
+ },
+ "legacy": true
+}

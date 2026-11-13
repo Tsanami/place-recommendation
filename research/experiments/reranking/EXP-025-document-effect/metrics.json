@@ -1,0 +1,20 @@
+{
+ "variants": {
+  "raw": {
+   "best_ft_minus_frozen_success@1": 0.1343,
+   "best_ft_minus_frozen_map@10": 0.0205,
+   "best_ft_minus_frozen_precision@10": 0.0194,
+   "best_ft_minus_frozen_ndcg_bin@10": 0.0175
+  },
+  "prod": {
+   "best_ft_minus_frozen_success@1": 0.0597,
+   "best_ft_minus_frozen_map@10": 0.0033,
+   "best_ft_minus_frozen_precision@10": -0.0045,
+   "best_ft_minus_frozen_ndcg_bin@10": 0.0005
+  }
+ },
+ "source": {
+  "variants": "вычислено из results/ EXP-023 и EXP-024"
+ },
+ "legacy": true
+}

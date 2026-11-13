@@ -1,0 +1,6 @@
+# Сбор данных (pipelines/data): чистка выгрузок, скрейпер отзывов, публикация старого публичного корпуса.
+pandas==2.2.2
+PyYAML==6.0.3
+playwright          # скрейпер отзывов/фото; после установки: playwright install chromium
+datasets==5.0.0     # tools/upload_public_corpus.py
+huggingface_hub

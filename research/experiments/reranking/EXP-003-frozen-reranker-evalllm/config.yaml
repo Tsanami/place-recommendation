@@ -1,0 +1,25 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-003
+name: frozen-reranker-evalllm
+category: reranking
+research_question: Насколько cross-encoder bge-reranker-v2-m3 без дообучения улучшает
+  выдачу ретривера?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: ретривер (RRF всех веток) без реранка
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/legacy/eval_llm.json
+models:
+  encoder: jina-clip-v2
+  reranker: frozen
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E03
+  date: 2026-06 (конец)

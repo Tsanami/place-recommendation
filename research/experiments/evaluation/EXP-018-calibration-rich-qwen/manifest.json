@@ -1,0 +1,40 @@
+{
+ "experiment_id": "EXP-018",
+ "git_commit": "d3ac325a8fe066009a50c3e6da09e7745d069b9a",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "e377317d6ea22f3958a81f53236f11562fcfdf0f138dc745cb90ef48141d1c5b",
+ "random_seed": 42,
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Slurm A100 80GB (судья), мак (κ)",
+ "command": "legacy",
+ "started_at": "2026-09-14",
+ "completed_at": "2026-09-14",
+ "legacy": true,
+ "legacy_id": "E18",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "data/gold/calibration/calib_200_key.jsonl",
+   "md5": "31af74aaa2f7bfe6bbbf4942d89b575c",
+   "exists": true
+  },
+  {
+   "path": "data/gold/calibration/human_labels_rich.jsonl",
+   "md5": "d9626c35935ad0355bc932ae4957064c",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl",
+   "md5": "2750f78411e29bc3aa993f8681dc3445",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

@@ -1,0 +1,40 @@
+{
+ "experiment_id": "EXP-009",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "837de472cfa85360ba2dd22d65cf02521e945d639763d1111e7ab13b0f46a4bd",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Groq / Z.ai API, A100 (Qwen)",
+ "command": "legacy",
+ "started_at": "2026-06-19…08-04",
+ "completed_at": "2026-06-19…08-04",
+ "legacy": true,
+ "legacy_id": "E09",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "artifacts/training/reranker/v1",
+   "md5": "a9673fbe64599bfde8a8e8efc453126f",
+   "exists": true
+  },
+  {
+   "path": "artifacts/training/reranker/v2",
+   "md5": "124982e9fbd3378918b05f82badbb794",
+   "exists": true
+  },
+  {
+   "path": "artifacts/training/reranker/v3",
+   "md5": "62e32a24621d24ec58befac3d9c500d0",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

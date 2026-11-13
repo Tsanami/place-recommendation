@@ -1,0 +1,5 @@
+outs:
+- md5: 7fd1d4ac813a356fe2f09263b7df473e
+  size: 6828651
+  hash: md5
+  path: fixtures.json

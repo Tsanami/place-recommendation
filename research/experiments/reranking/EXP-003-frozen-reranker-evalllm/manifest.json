@@ -1,0 +1,30 @@
+{
+ "experiment_id": "EXP-003",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "BAAI/bge-reranker-v2-m3",
+ "reranker_revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+ "config_hash": "0800a6649e85b1595d15d1f80600605a4e8cf266acff1cb260131cf8c28d6074",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Colab (GPU)",
+ "command": "legacy",
+ "started_at": "2026-06 (конец)",
+ "completed_at": "2026-06 (конец)",
+ "legacy": true,
+ "legacy_id": "E03",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/legacy/eval_llm.json",
+   "md5": "c25bd4056de7f5b2dbe38481820c0869",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

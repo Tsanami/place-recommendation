@@ -1,127 +1,35 @@
-# === Системные файлы macOS ===
-.DS_Store
-.AppleDouble
-.LSOverride
-Icon?
-._*
+# ═══ Что НЕ попадает в git ═══
+# data/ и artifacts/ целиком НЕ игнорируются: их содержимое версионирует DVC — `dvc add` сам вписывает
+# отслеживаемые пути в .gitignore своей папки, а .dvc-файлы и dvc.lock идут в git.
+# Проверка (тест): tools/check_repo.py — в git под data/ и artifacts/ только .dvc и .gitignore.
 
-# === Окружение Python и Кэш ===
+# === macOS ===
+.DS_Store
+._*
+Icon?
+
+# === Python ===
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.cfg
-.env
-cache/
-*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+build/
+dist/
 
-
-# Виртуальное окружение
+# === Окружения ===
 venv/
 .venv/
 env/
-ENV/
 venv_st/
 
-# === Jupyter Notebooks ===
-.ipynb_checkpoints
-*/.ipynb_checkpoints/*
-^.ipynb_checkpoints/
+# === Секреты и локальные настройки (никогда не в git и не в DVC) ===
+.env
+.dvc/config.local
 
-# === Тяжелые артефакты векторизации и FAISS ===
-vectorized_output/
-vectorized_output.zip
-retrieval_and_data/
-models-ft/
-*.index
-*.npy
+# === Локальные настройки Claude Code и рабочие копии параллельных сессий ===
+.claude/
 
-
-
-# === Файлы данных (Datasets) ===
-results.csv
-data/apify_exports/
-data/*.csv
-# Исключение: компактная карта фото (~3МБ) — нужна демо-бэкенду на Colab, едет с репо
-!data/photo_map.csv
-!data/geo_map.csv
-# Карта Часы/Аспекты (Вариант 1 обогащения) — нужна демо/судье на кластере, едет с репо
-!data/aspects_hours_map.csv
-data/*.json
-*.jsonl
-*.json
-# Исключение: фикстуры тестов (снапшот документов реальных мест)
-!tests/fixtures/*.json
-# Исключение: конфиги фронтенда (иначе package.json теряется под *.json)
-!frontend-react/package.json
-!frontend-react/**/*.json
-# showcase.json (предпосчитанные примеры выдачи для онбординга) — едет с фронтом
-!frontend-html/showcase.json
-# dev-страница «Трудные сценарии» (report.html): данные из results/problem_clusters.json,
-# собирает scripts/export_stress_report.py — едет с фронтом (без неё страница пустая)
-!frontend-html/stress_report.json
-# Гео-запросы «что + где»: снапшот станций hh.ru и справочник мест — нужны демо на Colab/кластере
-!data/metro_hh.json
-!data/gazetteer.json
-# Стресс-набор (замороженный тестовый набор проблемных сценариев) и сводка отчёта по нему
-!data/stress_queries.jsonl
-!results/problem_clusters.json
-
-# Исключение: НЕ игнорировать Python-скрипты внутри папки data/
-!data/*.py
-
-# Исключение: gold-разметка и блайнд-сплит НЕ регенерируются (ручной труд) —
-# держать в git/бэкапе (урок про потери данных: веса и judge-кэш уже теряли)
-!gold_labels.jsonl
-!gold_blind_qids.json
-
-# Исключение: калибровочный якорь. human_labels.jsonl — невосполнимый ручной труд;
-# key/выборка регенерируются по seed, но держим бандл замороженным для аудита;
-# calib_kappa.json — итог наружу (требование «результаты в results/, git-commit»).
-!data/calib_200.jsonl
-!data/calib_200_key.jsonl
-!data/human_labels.jsonl
-# Обогащённый якорь (brief=text_block[:1500]) + его ручная разметка — тоже невосполнимо
-!data/calib_200_rich.jsonl
-!data/human_labels_rich.jsonl
-
-# === Результаты экспериментов и логов ===
-outputs_results/*
-bge-reranker-ft/
-README.md
-log.txt
-results/calib_kappa.json
-results/ablation*.md
-
-# === Эксперименты сайтов и фронтендов ===
-ai-frontend-exp1/
-ai-restaurant-search-interface/
-
-# === Claude файлы ===
-# docs/ — личные заметки; в git только решения (ADR) и контракт /search, на который ссылается код
-docs/*
-!docs/adr/
-!docs/search_contract.md
-CLAUDE.md
-calibration_plan.md
-CLAUDE_CODE_TASKS.md
-CLAUDE_CODE_TASKS_hard_negatives.md
-
-
-# === Научные статьи (PDF) ===
-# Скачанные файлы всегда можно восстановить по ссылкам, в Git им не место
-papers/*.pdf
+# === Временное ===
+*.tmp
+*.swp

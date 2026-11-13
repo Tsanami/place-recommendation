@@ -1,0 +1,19 @@
+{
+ "metrics": {
+  "n_configs": 189,
+  "min_recall@100": 0.6625,
+  "max_recall@100": 0.8063,
+  "base_recall@100": 0.8
+ },
+ "best_config": {
+  "retrieval_k": 200,
+  "w_sem": 1.0,
+  "w_ft": 1.0,
+  "w_photo": 0.5,
+  "rrf_c": 30
+ },
+ "source": {
+  "metrics": "results/rrf_sweep.json"
+ },
+ "legacy": true
+}

@@ -1,0 +1,26 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-018
+name: calibration-rich-qwen
+category: evaluation
+research_question: Поднимает ли согласие с человеком выровненный материал (обогащённая
+  карточка, та же рубрика) и CoT у Qwen2.5-72B?
+hypothesis: Прежнее низкое согласие — артефакт разного материала у судьи и человека.
+baseline: EXP-014
+seed: 42
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/calibration/calib_200_key.jsonl
+- data/gold/calibration/human_labels_rich.jsonl
+- artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E18
+  date: '2026-09-14'

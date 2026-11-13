@@ -1,0 +1,2155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Места — гид по Москве</title>
+
+  <!-- Шрифты: Unbounded (логотип/заголовки) + Onest (текст). Оба с кириллицей. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;500;700&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Карта: Leaflet + тайлы CARTO Voyager. CSS до Tailwind — препойнты Tailwind по специфичности не перебьют. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Кластеризация слипшихся пинов (UMD с cdnjs). Не доехал — карта работает без кластеров. -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+
+  <!-- Tailwind через CDN: ноль сборки. Для прод-версии заменить на билд-плагин. -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cream: "#FAF8F5",      // тёплый off-white — фон
+            ink:   "#1A1A1A",      // почти чёрный — текст
+            terra: "#E4572E",      // единственный акцент: CTA, активные состояния, пины
+          },
+          fontFamily: {
+            display: ['Unbounded', 'system-ui', 'sans-serif'],
+            sans:    ['Onest', 'system-ui', 'sans-serif'],
+          },
+          borderRadius: { card: "20px", photo: "16px" },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    :root { --dock-h: 76px; }
+
+    html { scroll-behavior: smooth; }
+    body {
+      background: #FAF8F5; color: #1A1A1A;
+      font-family: 'Onest', system-ui, sans-serif;
+      overflow-x: hidden;                  /* dev-панель в закрытом состоянии уезжает за правый край */
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-display { font-family: 'Unbounded', system-ui, sans-serif; }
+    .hide-sb::-webkit-scrollbar { display: none; }
+    .hide-sb { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Обрезка текста: свои классы, чтобы не зависеть от наличия line-clamp-плагина в CDN-сборке */
+    .clamp-1, .clamp-2, .clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+    .clamp-1 { -webkit-line-clamp: 1; } .clamp-2 { -webkit-line-clamp: 2; } .clamp-3 { -webkit-line-clamp: 3; }
+
+    /* ───────── Док поиска: один и тот же элемент плавно ужимается в sticky-хедер ─────────
+       Никакого переноса DOM — состояние переключает класс body.searched, анимируют CSS-переходы. */
+    .dock { position: sticky; top: 0; z-index: 30; transition: background .35s ease, box-shadow .35s ease; }
+    .dock-inner {
+      display: flex; flex-direction: column; align-items: center; gap: 22px;
+      padding: 13vh 20px 44px; max-width: 1400px; margin: 0 auto;
+      transition: padding .45s cubic-bezier(.4,0,.2,1), gap .45s cubic-bezier(.4,0,.2,1);
+    }
+    body.searched .dock {
+      background: rgba(250,248,245,.86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 1px 0 rgba(26,26,26,.07);
+    }
+    body.searched .dock-inner { flex-direction: row; gap: 16px; padding: 13px 20px; }
+
+    .logo { font-size: clamp(40px, 7vw, 60px); line-height: 1; letter-spacing: -.03em;
+            transition: font-size .45s cubic-bezier(.4,0,.2,1); white-space: nowrap; }
+    body.searched .logo { font-size: 19px; }
+    .logo .dot { color: #E4572E; }
+
+    #slogan { opacity: 1; max-height: 70px; transition: opacity .3s ease, max-height .45s ease, margin .45s ease; }
+    /* в доке слоган не просто прячется: без flex:0 0 0 он остаётся флекс-элементом
+       и продолжает отъедать ширину у поля ввода (на 375px от текста запроса оставалось 17px) */
+    body.searched #slogan { opacity: 0; max-height: 0; margin: 0; overflow: hidden; flex: 0 0 0; width: 0; }
+
+    .searchwrap { width: 100%; max-width: 680px; height: 64px; transition: height .45s cubic-bezier(.4,0,.2,1), max-width .45s cubic-bezier(.4,0,.2,1); }
+    body.searched .searchwrap { height: 48px; max-width: none; flex: 1 1 auto; }
+    .searchwrap input { height: 100%; }
+    body.searched .search-btn-text { display: none; }   /* в доке у кнопки остаётся только иконка */
+    /* ...а вместе с текстом кнопки ужимаются и паддинги поля — иначе на 375px под текст
+       запроса не остаётся ширины (pl-14 + pr-32 = 184px при поле ~190px) */
+    body.searched .searchwrap input { padding-left: 44px; padding-right: 60px; }
+    body.searched .searchwrap .s-icon { left: 14px; }
+    @media (max-width: 640px) {
+      body.searched .logo { font-size: 17px; }
+      body.searched .searchwrap input { padding-left: 38px; padding-right: 54px; font-size: 15px; }
+      body.searched .searchwrap .s-icon { left: 11px; width: 16px; height: 16px; }
+      body.searched .dock-inner { gap: 10px; padding: 10px 14px; }
+    }
+
+    body.searched #hero { display: none; }
+    body:not(.searched) #app { display: none; }
+
+    /* ───────── Карточка ───────── */
+    .card {
+      background: #fff; border-radius: 20px; overflow: hidden;
+      transition: transform .22s ease, box-shadow .22s ease;
+    }
+    .card:hover { transform: translateY(-3px); box-shadow: 0 14px 34px -12px rgba(26,26,26,.22); }
+    .card.card-active { box-shadow: 0 0 0 2px #E4572E, 0 14px 34px -12px rgba(228,87,46,.35); }
+    .ph { position: relative; aspect-ratio: 4 / 3; border-radius: 16px; overflow: hidden; background: #F0EBE4; }
+    .ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
+              transition: transform .5s ease; }
+    .card:hover .ph img { transform: scale(1.04); }
+    /* фолбэк лежит ПОД фото: если картинка не загрузилась — onerror снимает её, фолбэк проступает */
+    .ph-fallback { position: absolute; inset: 0; display: grid; place-items: center; font-size: 56px; opacity: .55; z-index: 0; }
+
+    .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: #F1ECE5; color: #6B6259;
+           white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+    .why { background: #FBF2EE; border-radius: 12px; }
+    /* «почему подходит»: у каждого фрагмента виден источник — цитаты отзывов под подписью,
+       аспект/особенность — строкой с подписью в начале (замечание: «и то, и то — отзыв») */
+    .why-sub { font-size: 11px; color: #A69C92; }
+    .why-quote { font-style: italic; color: #4A443E; }
+    .why-quote + .why-quote { margin-top: 2px; }
+    /* summary_kind="review" — это ЧУЖОЙ текст (§9 контракта), поэтому оформляем как цитату */
+    .sum-quote { font-style: italic; color: #4A443E; }
+    .sum-src { font-size: 11px; color: #A69C92; margin-top: 2px; }
+    .card-sum.sum-off { display: none; }   /* саммари-отзыв уступил место цитатам «почему подходит» */
+
+    /* ───────── ШАГ 5. Компактные карточки: ТОЛЬКО под .layout-compact ─────────
+       Базовые стили карточки не трогаем — откат = COMPACT_CARDS=false (одна строка в JS). */
+    .layout-compact #results { gap: 16px; }
+    .layout-compact .ph { aspect-ratio: 3 / 2; }
+    .layout-compact .card-body { padding: 2px 14px 14px; }
+    .layout-compact .card-title { font-size: 15px; }
+    .layout-compact .card-rating { margin-top: 4px; font-size: 12.5px; }
+    .layout-compact .card-tags { margin-top: 6px; gap: 4px; }
+    .layout-compact .tag { font-size: 10px; padding: 2px 7px; }
+    .layout-compact .why { margin-top: 8px; padding: 5px 10px; }
+    .layout-compact .why-label { font-size: 10px; }
+    .layout-compact .why-sub { font-size: 10px; }
+    .layout-compact .why-quote, .layout-compact .why-line { font-size: 12.5px; line-height: 1.45; }
+    .layout-compact .card-sum { margin-top: 8px; font-size: 12.5px; line-height: 1.45; }
+    .layout-compact .card-meta { margin-top: 8px; }
+
+    /* ───────── Тумблеры (dev-сайдбар) ───────── */
+    .tgl { position: relative; display: inline-flex; flex-shrink: 0; width: 38px; height: 22px; }
+    .tgl input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 2; }
+    .tgl input:disabled { cursor: not-allowed; }
+    .tgl-track { position: absolute; inset: 0; border-radius: 999px; background: #E2DCD3; transition: background .2s ease; }
+    .tgl input:checked ~ .tgl-track { background: #E4572E; }
+    .tgl input:disabled ~ .tgl-track { opacity: .35; }
+    .tgl input:focus-visible ~ .tgl-track { outline: 2px solid #E4572E; outline-offset: 2px; }
+    .tgl-knob { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 999px;
+                background: #fff; box-shadow: 0 1px 3px rgba(26,26,26,.28); transition: transform .2s ease; pointer-events: none; }
+    .tgl input:checked ~ .tgl-knob { transform: translateX(16px); }
+
+    /* ───────── Пилюли-фильтры с кастомным меню (вместо нативных select) ───────── */
+    .pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0;
+            padding: 6px 12px; border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px rgba(26,26,26,.10);
+            transition: box-shadow .15s ease, color .15s ease; cursor: pointer; }
+    .pill:hover:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(26,26,26,.22); }
+    .pill:disabled { opacity: .45; cursor: default; }
+    .pill.is-set { box-shadow: inset 0 0 0 1.5px #E4572E; color: #E4572E; }
+    .pill[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px #E4572E; }
+    .pill .caret { transition: transform .18s ease; }
+    .pill[aria-expanded="true"] .caret { transform: rotate(180deg); }
+    .menu { position: fixed; z-index: 70; max-width: 280px;
+            max-height: 288px; overflow-y: auto; padding: 6px; border-radius: 16px; background: #fff;
+            box-shadow: 0 18px 42px -14px rgba(26,26,26,.35), 0 0 0 1px rgba(26,26,26,.06); }
+    .menu[hidden] { display: none; }
+    .menu-item { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 10px;
+                 font-size: 13px; color: #1A1A1A; cursor: pointer; white-space: normal; }
+    .menu-item:hover, .menu-item.active { background: #F6F1EB; }
+    .menu-item[aria-selected="true"] { color: #E4572E; font-weight: 600; }
+
+    /* ───────── Плашка места из запроса («шаурма у покровки» → 📍 Покровка ✕) ───────── */
+    .geo-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 3px 4px 3px 11px;
+                border-radius: 999px; background: rgba(228,87,46,.10); color: #B8431F; font-size: 13px;
+                vertical-align: middle; white-space: normal; }
+    .geo-chip.is-off { background: #F1ECE5; color: #6B6259; padding-right: 11px; }
+    .geo-chip button { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 999px;
+                       color: inherit; opacity: .7; }
+    .geo-chip button:hover { opacity: 1; background: rgba(228,87,46,.16); }
+    .geo-chip .geo-link { width: auto; height: auto; padding: 0; text-decoration: underline; opacity: .85; }
+
+    /* ───────── Карта: плашка выбросов ───────── */
+    #mapOutliers { position: absolute; left: 12px; bottom: 12px; z-index: 400; max-width: calc(100% - 80px);
+                   padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.94);
+                   box-shadow: 0 6px 18px -6px rgba(26,26,26,.35); font-size: 12px; cursor: pointer; }
+    #mapOutliers[hidden] { display: none; }
+    /* кластер в акцентном цвете — как пины */
+    .cl-pin { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 999px;
+              background: #E4572E; color: #fff; font-weight: 700; font-size: 13px; border: 3px solid #fff;
+              box-shadow: 0 2px 10px rgba(26,26,26,.35); }
+    /* нейтрализуем дефолтные стили MarkerCluster.Default.css, но так, чтобы .cl-pin выиграл
+       по специфичности (.marker-cluster .cl-pin = 0,2,0 против .marker-cluster div = 0,1,1) */
+    .marker-cluster { background: none; }
+    .marker-cluster .cl-pin { width: 38px; height: 38px; margin: 0; background: #E4572E; border-radius: 999px; }
+
+    /* ───────── Dev Mode: не display:none (иначе нет анимации) и без сдвига B2C-вёрстки ───────── */
+    .dev-info {
+      opacity: 0; transform: translateY(-4px) scale(.96); pointer-events: none;
+      transition: opacity .25s ease, transform .25s ease;
+    }
+    body.dev .dev-info { opacity: 1; transform: none; pointer-events: auto; }
+    /* кнопка «Трудные сценарии» (report.html): dev-элемент только главного экрана — на выдаче прячем.
+       transition свой: tailwind-утилита transition-colors затёрла бы появление .dev-info */
+    #reportBtn { transition: opacity .25s ease, transform .25s ease, color .15s ease, box-shadow .15s ease; }
+    body.searched #reportBtn { opacity: 0; transform: translateY(-4px) scale(.96); pointer-events: none; }
+    /* блочные dev-панели: высота едет через grid-rows 0fr→1fr, место в потоке не резервируется */
+    .dev-block { display: grid; grid-template-rows: 0fr; opacity: 0;
+                 transition: grid-template-rows .35s cubic-bezier(.4,0,.2,1), opacity .25s ease; }
+    body.dev .dev-block { grid-template-rows: 1fr; opacity: 1; }
+    .dev-block > * { overflow: hidden; min-height: 0; }
+
+    /* инлайновый dev-бейдж внутри текста: при выключенном Dev Mode схлопывается по ширине,
+       иначе в строке «N мест по запросу…» остаётся пустая дыра */
+    .dev-info.dev-inline { display: inline-block; max-width: 0; overflow: hidden; vertical-align: middle;
+                           transition: max-width .3s ease, opacity .25s ease, transform .25s ease; }
+    body.dev .dev-info.dev-inline { max-width: 14rem; }
+    /* подсветка кластера — тем же приёмом, что и одиночного пина */
+    .pin-active .cl-pin { transform: scale(1.18); background: #1A1A1A; }
+
+    .ce-badge { background: rgba(26,26,26,.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #fff; }
+
+    /* ───────── Карта ───────── */
+    #map { height: 100%; width: 100%; border-radius: 20px; background: #EDE7DF; z-index: 0; }
+    .leaflet-container { font-family: 'Onest', system-ui, sans-serif; }
+    .pin {
+      width: 30px; height: 30px; border-radius: 999px; background: #E4572E; color: #fff;
+      display: grid; place-items: center; font-size: 12px; font-weight: 700;
+      box-shadow: 0 2px 8px rgba(26,26,26,.35); border: 2px solid #fff;
+      transition: transform .18s ease, background .18s ease;
+    }
+    .pin-active .pin { transform: scale(1.35); background: #1A1A1A; z-index: 500; }
+    .pin-wrap { background: none; border: none; }
+
+    /* ───────── ШАГ 4. Раскладка: карта вкл → 2 колонки + sticky-карта, выкл → 3 колонки ─────────
+       Вторая дорожка грида не появляется/исчезает, а ЕДЕТ от 0 до 400px — так переход
+       анимируется (смена числа дорожек не интерполируется). */
+    #layout { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; }
+    #results { display: grid; grid-template-columns: repeat(1, minmax(0,1fr)); gap: 20px; }
+    @media (min-width: 640px) { #results { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+    @media (min-width: 1280px) {
+      body:not(.with-map) #results { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    }
+    #mapCol { display: none; }
+    @media (min-width: 1024px) {
+      #layout { grid-template-columns: minmax(0,1fr) 0px; column-gap: 0;
+                transition: grid-template-columns .4s cubic-bezier(.4,0,.2,1), column-gap .4s cubic-bezier(.4,0,.2,1); }
+      body.with-map #layout { grid-template-columns: minmax(0,1fr) 400px; column-gap: 24px; }
+      #mapCol { display: block; position: sticky; top: 92px; height: calc(100vh - 120px);
+                overflow: hidden; opacity: 0; transition: opacity .3s ease; }
+      body.with-map #mapCol { opacity: 1; }
+    }
+    /* мобилка: колонка карты превращается в полноэкранный оверлей по кнопке «Карта» */
+    @media (max-width: 1023px) {
+      #mapCol { position: fixed; inset: 0; z-index: 50; display: none; padding: 12px; background: #FAF8F5; }
+      body.map-open #mapCol { display: block; }
+      body.map-open { overflow: hidden; }
+      #map { border-radius: 16px; }
+    }
+    @media (min-width: 1024px) { #mapClose, #mapBtn { display: none !important; } }
+
+    /* скелетоны */
+    @keyframes shimmer { 0% { opacity: .55 } 50% { opacity: 1 } 100% { opacity: .55 } }
+    .sk { background: #EFE9E1; border-radius: 8px; animation: shimmer 1.4s ease-in-out infinite; }
+
+    /* лоадер поэтапной выдачи: строка-статус #progress над выдачей и блок «почему подходит»,
+       который догружается в уже нарисованную карточку (плейсхолдер → фрагменты с проявлением) */
+    #progress[hidden] { display: none; }
+    #msg:empty { display: none; }          /* пока выдачи нет, статус встаёт на место «N мест…» */
+    @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+    .why-in { animation: fade-in .3s ease; }
+    .why-wait { animation: shimmer 1.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { .sk, .why-in, .why-wait { animation: none; } }
+
+    /* dev-сайдбар закреплён кликом по язычку (иначе выезжает только по наведению) */
+    #devbar.pinned { transform: translateX(0) !important; }
+  </style>
+</head>
+
+<body>
+  <!-- dev: отчёт по трудным сценариям стресс-набора (report.html) — виден в Dev Mode, только на главном экране -->
+  <a id="reportBtn" href="./report.html" title="Метрики выдачи по трудным сценариям (стресс-набор)"
+     class="dev-info fixed top-4 left-4 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full
+            bg-white text-[13px] text-ink/60 ring-1 ring-ink/10 hover:text-terra hover:ring-terra/40
+            shadow-[0_2px_12px_-6px_rgba(26,26,26,.25)]">
+    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+         stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+    Трудные сценарии
+  </a>
+
+  <!-- ═══════════ ДОК ПОИСКА: экран 1 — по центру, после поиска — sticky-хедер ═══════════ -->
+  <div class="dock">
+    <div class="dock-inner">
+      <button id="brand" type="button" aria-label="На главную" title="На главную"
+              class="logo font-display font-bold cursor-pointer select-none bg-transparent p-0
+                     rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-terra
+                     focus-visible:outline-offset-4">Места<span class="dot">.</span></button>
+
+      <p id="slogan" class="text-[17px] sm:text-[19px] text-ink/55 text-center max-w-xl">
+        Опиши словами, куда хочешь — найдём место в Москве
+      </p>
+
+      <form id="searchForm" class="searchwrap relative" autocomplete="off">
+        <svg class="s-icon absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-ink/35 pointer-events-none transition-all"
+             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+        </svg>
+        <input id="q" type="text" placeholder="уютная кофейня поработать с ноутбуком" autofocus
+               class="w-full pl-14 pr-32 rounded-full bg-white text-[16px] placeholder:text-ink/30
+                      outline-none ring-1 ring-ink/10 focus:ring-2 focus:ring-terra transition-shadow
+                      shadow-[0_2px_20px_-8px_rgba(26,26,26,.18)]" />
+        <button id="go" type="submit"
+                class="absolute right-2 top-1/2 -translate-y-1/2 h-[calc(100%-16px)] px-5 rounded-full
+                       bg-terra text-white font-semibold text-[15px] flex items-center gap-2
+                       hover:bg-[#cf4a24] active:scale-[.98] disabled:opacity-50 transition">
+          <span class="search-btn-text">Найти</span>
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14M13 6l6 6-6 6" />
+          </svg>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ═══════════ ЭКРАН 1: примеры ═══════════ -->
+  <section id="hero" class="max-w-3xl mx-auto px-5 pb-24 text-center">
+    <div id="chips" class="flex flex-wrap gap-2.5 justify-center"></div>
+
+    <button id="moreEx" class="mt-7 text-[13px] text-ink/45 hover:text-terra transition">
+      ещё примеры запросов ↓
+    </button>
+    <div id="more" class="hidden mt-6 text-left">
+      <div id="examples"></div>
+      <div id="showcase" class="mt-8"></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ ЭКРАН 2: выдача + карта ═══════════ -->
+  <main id="app" class="max-w-[1400px] mx-auto px-5 pb-20 pt-5">
+
+    <!-- строка статуса + пользовательские фильтры -->
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-3 mb-4">
+      <div id="msg" class="text-[15px] text-ink/60 min-w-0"></div>
+      <!-- крутилка: этап, который бэкенд выполняет СЕЙЧАС (события /search/stream), потом догрузка
+           «почему подходит»; читалке — только смена этапа, без ротации фраз и секундомера -->
+      <div id="progress" hidden role="status" class="flex items-center gap-2 text-[15px] text-ink/60 min-w-0">
+        <span class="w-4 h-4 shrink-0 rounded-full border-2 border-terra/25 border-t-terra motion-safe:animate-spin" aria-hidden="true"></span>
+        <span id="progressText" aria-hidden="true"></span>
+        <span id="progressSr" class="sr-only"></span>
+        <span id="progressDev" class="dev-info dev-inline font-mono text-[12px] text-ink/40" aria-hidden="true"></span>
+      </div>
+      <div id="toolbar" class="flex items-center gap-2 text-[13px] w-full overflow-x-auto hide-sb
+                  lg:w-auto lg:ml-auto lg:flex-wrap lg:overflow-visible">
+        <!-- select'ы скрыты (sr-only), но живут: на них завязана вся логика фильтров -->
+        <select id="sort" class="sr-only" tabindex="-1" aria-hidden="true">
+          <option value="relevance">по релевантности</option>
+          <option value="rating">по рейтингу</option>
+          <option value="reviews">по кол-ву отзывов</option>
+        </select>
+        <select id="fcat" class="sr-only" tabindex="-1" aria-hidden="true">
+          <option value="">все категории</option>
+        </select>
+        <select id="frating" class="sr-only" tabindex="-1" aria-hidden="true">
+          <option value="">любой рейтинг</option>
+          <option value="4">4.0+</option>
+          <option value="4.5">4.5+</option>
+          <option value="4.8">4.8+</option>
+        </select>
+        <select id="fdist" disabled class="sr-only" tabindex="-1" aria-hidden="true">
+          <option value="">любой радиус</option>
+          <option value="1">1 км</option>
+          <option value="2">2 км</option>
+          <option value="5">5 км</option>
+          <option value="10">10 км</option>
+        </select>
+        <button id="geo" class="pill">📍 рядом со мной</button>
+        <button id="mapToggle" type="button" class="pill" aria-pressed="true">🗺 Карта</button>
+      </div>
+    </div>
+
+    <!-- dev: панель метрик судьи (над выдачей) -->
+    <div id="metrics" class="dev-block"><div></div></div>
+    <!-- dev: техстрока (пул / реранкер / тайминги) -->
+    <div id="msgDev" class="dev-block"><div></div></div>
+
+    <div id="layout" class="mt-1">
+      <div class="min-w-0">
+        <div id="results"></div>
+        <div id="pager"></div>
+        <div id="filtered"></div>
+      </div>
+
+      <div id="mapCol">
+        <div class="relative h-full min-h-[320px]">
+          <div id="map"></div>
+          <button id="mapOutliers" hidden type="button"></button>
+          <button id="mapClose" class="absolute right-3 top-3 z-[400] w-10 h-10 rounded-full bg-white shadow-lg text-xl leading-none">×</button>
+        </div>
+      </div>
+    </div>
+
+    <button id="mapBtn" class="lg:hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 px-5 py-3 rounded-full
+                               bg-ink text-white text-sm font-semibold shadow-xl flex items-center gap-2">
+      🗺 Карта
+    </button>
+  </main>
+
+  <!-- ═══════════ Dev-сайдбар: язычок у правого края, наведение — выезд, клик — закрепить ═══════════ -->
+  <div id="devbar" class="fixed top-0 right-0 h-full z-[60] flex items-center
+                          translate-x-80 hover:translate-x-0 transition-transform duration-200">
+    <button id="devTab" title="Настройки разработчика · клик — закрепить"
+            class="shrink-0 px-1.5 py-8 rounded-l-xl bg-white shadow-lg text-ink/35 hover:text-terra">
+      <span id="devArrow" class="text-lg leading-none">‹</span>
+    </button>
+    <aside class="w-80 h-full overflow-y-auto p-4 space-y-4 text-sm bg-white shadow-2xl">
+      <div class="font-semibold text-xs uppercase tracking-wide text-ink/45">Настройки разработчика</div>
+
+      <label class="flex items-center gap-3 p-2.5 rounded-xl bg-cream cursor-pointer"
+             title="Показать технические элементы: CE-скор, подъём реранкером, оценки судьи, панель метрик">
+        <span class="tgl"><input id="devmode" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span class="font-semibold">Dev Mode</span>
+        <span class="text-xs text-ink/45 ml-auto">техданные в UI</span>
+      </label>
+
+      <label class="flex items-center gap-3 cursor-pointer"
+             title="Плотнее карточки: фото 3:2, меньше отступов — больше результатов над сгибом">
+        <span class="tgl"><input id="compact" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>компактные карточки</span>
+      </label>
+
+      <label class="block">Реранкер
+        <select id="rr" class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none disabled:opacity-60"></select>
+        <span id="rrNote" class="text-xs text-ink/45"></span>
+      </label>
+
+      <div class="flex gap-2">
+        <label class="flex-1">пул
+          <input id="pool" type="number" value="100" min="20" max="200" step="10"
+                 class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none" />
+        </label>
+        <label class="flex-1" title="сколько мест достать всего (листаются по 10); 100 = вся глубина пула">результатов
+          <input id="topn" type="number" value="100" min="5" max="200" step="10"
+                 class="mt-1 w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 outline-none" />
+        </label>
+      </div>
+
+      <label class="flex items-center gap-3 cursor-pointer" title="Оценки судьи 0-3 на карточках + метрики. Работает для запросов из gold-набора.">
+        <span class="tgl"><input id="judge" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>оценки судьи</span>
+      </label>
+
+      <label class="flex items-center gap-3 cursor-pointer" title="Блок «Почему подходит» на карточках: 0-2 дословных фрагмента из отзывов/аспектов места, подобранных под запрос. Фича в разработке. Догружается после выдачи по страницам (/why) и выдачу не задерживает; выключение экономит кодирование на CPU/MPS.">
+        <span class="tgl"><input id="whyOn" type="checkbox" checked /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>«почему подходит» <span class="text-xs text-ink/45">beta</span></span>
+      </label>
+
+      <label class="flex items-center gap-3 cursor-pointer" title="Рисовать из fixtures.json без бэкенда — для итераций по UI. Включается автоматически, если бэкенд недоступен.">
+        <span class="tgl"><input id="offline" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>офлайн (демо-данные)</span>
+      </label>
+      <div id="offlineInfo" class="text-xs text-ink/45 -mt-2"></div>
+
+      <label class="flex items-center gap-3 cursor-pointer" title="Офлайн: проиграть этапы поиска по timing_ms фикстуры и догрузить «почему подходит» по страницам с задержкой — чтобы видеть и настраивать лоадер без бэкенда.">
+        <span class="tgl"><input id="simDelay" type="checkbox" /><span class="tgl-track"></span><span class="tgl-knob"></span></span>
+        <span>имитировать задержки <span class="text-xs text-ink/45">офлайн</span></span>
+      </label>
+
+      <div class="pt-3 border-t border-ink/10">
+        <div class="text-xs font-semibold text-ink/45 mb-1">Backend URL</div>
+        <input id="api" type="text" placeholder="пусто = тот же сервер"
+               class="w-full px-2 py-1.5 rounded-lg bg-cream ring-1 ring-ink/10 text-xs outline-none" />
+        <button id="apiBtn" class="mt-2 w-full px-3 py-1.5 rounded-lg bg-ink text-white text-xs hover:bg-ink/105 transition">Подключить</button>
+        <div id="apiStatus" class="text-xs text-ink/60 mt-2 leading-relaxed"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- метрики выдачи по оценкам судьи: JS-двойник src/place_search/ranking_metrics.py (офлайн-пересчёт) -->
+  <script src="ranking_metrics.js"></script>
+  <script>
+    // ═════════════════════ ПАРАМЕТРЫ ═════════════════════
+    const COMPACT_CARDS = true;     // ШАГ 5 (эксперимент): плотные карточки. ОТКАТ — поставить false
+    const PAGE_SIZE = 10;           // мест на странице; сколько достать всего — «результатов» в dev-сайдбаре
+    const PAGE_SIZE_F = 10;         // скрытых фильтром на странице (у блока своя пагинация)
+    const WHY_MAX = 2;              // фрагментов «почему подходит» (контракт отдаёт 0-2)
+    // Подпись источника фрагмента (why_meta[i].source). Цитаты отзывов идут списком под одной подписью
+    const WHY_SRC_LABEL = { review: "В отзывах пишут:", aspect: "Посетители хвалят:", feature: "Особенность места:" };
+    const WHY_DUP_PREFIX = 40;      // цитата — дубль саммари, если её первые N символов уже видны в нём
+    // У места без описания саммари — общий отзыв. Есть цитаты в «почему подходит» → его не показываем,
+    // чтобы отзывы стояли в одном месте карточки. ОТКАТ — false (отзыв остаётся под блоком, как раньше)
+    const WHY_REPLACES_REVIEW_SUMMARY = true;
+    const SUMMARY_MAX_LINES = 3;    // clamp саммари — и для neuro, и для цитаты из отзыва
+    const MAP_OUTLIER_KM = 25;      // дальше медианного центра выдачи — не масштабируем карту под точку
+    const MAP_FIT_PADDING = 40;     // px вокруг bounds
+    const MAP_FIT_MAX_ZOOM = 15;    // не приближаться ближе этого зума на одиночной точке
+    const MAP_CLUSTER_RADIUS = 46;  // px склейки пинов в кластер
+    const MAP_DEFAULT_ON = false;   // карта по умолчанию выключена (явный выбор тумблером помнит localStorage)
+    const MAP_ANIM_MS = 420;        // длительность CSS-перехода дорожки грида (см. #layout)
+    // Крутилка поэтапной выдачи. Подпись = то, что бэкенд делает СЕЙЧАС: этап приходит событием
+    // stage из /search/stream. Несколько фраз = долгий этап, они сменяют друг друга по кругу.
+    const STAGE_TEXT = {
+      model_load: ["Загружаем модель — первый запрос к ней дольше обычного…"],
+      retrieval:  ["Ищем места…"],
+      rerank:     ["Сравниваем {n} с запросом…", "Читаем описания и отзывы…", "Выбираем лучшие…"],
+      why:        ["Анализируем отзывы…"],
+    };
+    const STAGE_MIN_MS = 400;       // подпись этапа держится не меньше (короткий не мелькает); выдача НЕ ждёт
+    const STAGE_ROTATE_MS = 2500;   // смена фразы внутри долгого этапа (реранк пула 100 на MPS ~40 с)
+    const WHY_PREFETCH_PAGES = 1;   // «почему подходит» на столько страниц вперёд — листание без ожидания
+    const WHY_TIMEOUT_MS = 60000;   // /why дольше — блоки страницы не рисуем (плейсхолдер не висит вечно)
+    const SIM_STAGE_MAX_MS = 2000;  // офлайн-имитация: этап длится по timing_ms фикстуры, но не дольше
+    const SIM_WHY_MS = 900;         // офлайн-имитация: «ответ /why» на страницу
+    // Тайлы CARTO Voyager. Условия CARTO basemaps: атрибуция «© OpenStreetMap contributors © CARTO»
+    // ОБЯЗАТЕЛЬНА; бесплатный тариф — только некоммерческое использование и умеренный трафик,
+    // коммерция/высокая нагрузка — платный план. ВАЖНО: без API-ключа CARTO отдаёт тайлы с водяным
+    // знаком «API KEY REQUIRED» (проверено) — впиши ключ, и включится стиль Voyager; пустой ключ =
+    // откат на стандартные тайлы OSM, чтобы демо не выглядело сломанным.
+    const CARTO_API_KEY = "";
+    const TILE_CARTO = {
+      url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+      sub: "abcd",
+      attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors '
+          + '© <a href="https://carto.com/attributions">CARTO</a>',
+    };
+    const TILE_OSM = {
+      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      sub: "abc",
+      attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    };
+    const TILE = CARTO_API_KEY
+      ? Object.assign({}, TILE_CARTO, { url: TILE_CARTO.url + "?api_key=" + CARTO_API_KEY })
+      : TILE_OSM;
+    const TILE_URL = TILE.url, TILE_SUBDOMAINS = TILE.sub, TILE_ATTR = TILE.attr;
+    const LS = { dev: "devMode", map: "mapOn", api: "apiUrl" };   // компакт намеренно НЕ запоминаем (см. applyCompact)
+    const URL_QUERY_KEYS = ["q", "query"];   // ключи состояния запроса, которые чистим при возврате на главную
+
+    // localStorage в приватном режиме бросает на запись/чтение — только через обёртки
+    function lsGet(k, dflt = null) { try { const v = localStorage.getItem(k); return v === null ? dflt : v; } catch (e) { return dflt; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* не запоминаем — не страшно */ } }
+
+    // Тематические подборки (онбординг): категории и сценарии из gold-запросов.
+    // Последняя — намеренно «трудная» (сленг/опечатки): показать, где качество проседает.
+    const COLLECTIONS = [
+      { t: "Кофе и работа", c: "#d97706", q: ["тихая спешелти кофейня поработать с ноутом","вкусный матча латте на кокосовом молоке","минималистичная кофейня в скандинавском стиле","недорогой кофе с собой и сэндвич","коворкинги и пространства для работы"] },
+      { t: "Где поесть", c: "#dc2626", q: ["где поесть стейки","грузинские рестораны","настоящая неаполитанская пицца из дровяной печи","где крутят самую годную шавуху","азиатская кухня"] },
+      { t: "Вечер и компания", c: "#7c3aed", q: ["в бар с друзьями","камерный бар с авторскими коктейлями без вывески","бары с разливным пивом и настолками у метро","кальянные с настольными играми","где поиграть в настолки с незнакомой компанией"] },
+      { t: "Свидание и события", c: "#db2777", q: ["куда сходить с девушкой на свидание","ресторан для свидания с панорамным видом на ночной город","красивое место на годовщину с живой музыкой","где отпраздновать день рождения с друзьями","где отметить корпоратив на 30 человек с красивым видом и играми"] },
+      { t: "На воздухе", c: "#16a34a", q: ["тихие набережные где можно посидеть с книгой","парки для прогулки с собакой","экотропы с красивым видом","места где пожарить шашлык на мангале пикник","аквапарки в москве"] },
+      { t: "Культура и досуг", c: "#2563eb", q: ["в какие музеи надо сходить","музей современного искусства с бесплатным входом","кинотеатры москва","компьютерные клубы","развлечения для туристов"] },
+      { t: "Необычное / вайб", c: "#0891b2", q: ["догфрендли кофейня пускают с большой собакой","заведения с животными и котиками","кофейня с розовыми стенами и неоном","хипстерское кафе чисто пофоткаться","залипательное место с красивым интерьером"] },
+      { t: "Трудные (сленг/опечатки)", c: "#64748b", q: ["кофе с мерным молоком","матча на альтернативном молоке серф","ресторан с панарамным видам на центр","быстрый двойной чизбургер с картошкой","вайбовые места на ночь с друзьями","вегитерианская еда без меса"] },
+    ];
+
+    // 6 чипов первого экрана — ДОСЛОВНО из COLLECTIONS (иначе оценки судьи не приклеятся: ключ — точный текст).
+    const HERO_CHIPS = [
+      "тихая спешелти кофейня поработать с ноутом",
+      "ресторан для свидания с панорамным видом на ночной город",
+      "парки для прогулки с собакой",
+      "камерный бар с авторскими коктейлями без вывески",
+      "музей современного искусства с бесплатным входом",
+      "где крутят самую годную шавуху",
+    ];
+    // страховка от расхождения: чип, которого нет в подборках, не найдётся и в gold
+    (() => {
+      const all = new Set(COLLECTIONS.flatMap((c) => c.q));
+      const bad = HERO_CHIPS.filter((q) => !all.has(q));
+      if (bad.length) console.warn("Чипы не из списка примеров (оценок судьи не будет):", bad);
+    })();
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    // ---- гео: координаты юзера остаются в браузере, расстояние считаем локально ----
+    let USER = null;   // {lat,lng} после разрешения геолокации
+    let LAST = null;   // последняя выдача (для пересчёта расстояний после включения гео)
+    let LAST_D = null; // весь ответ бэкенда (нужен секции «Скрыто фильтром» при перерисовке)
+    let PAGE = 1;
+    let PAGE_F = 1;    // страница блока «Скрыто фильтром» — отдельное состояние, не сбивается основной выдачей
+    let JUDGED = false;   // пришли ли оценки судьи для этого запроса (режим вкл + запрос из gold)
+
+    // Панель метрик «в моменте» по оценкам судьи: качество выдачи (реранкер) против исходной (ретривер).
+    // Те же метрики, что в офлайн-eval (07_eval_gold), но на текущем запросе — видно вклад реранкера.
+    // Причины недоступности оценок различаются и лечатся по-разному: файл на бэкенде vs текст запроса.
+    // Раньше всё сводилось к «запрос не из gold», из-за чего пропажу gold_queries.jsonl было не видно.
+    const JUDGE_REASON = {
+      no_cache: "Кэш судьи не найден на бэкенде — положи artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl (и перезапусти, если качал давно)",
+      no_query_map: "Нет data/gold/gold_set/gold_queries.jsonl на бэкенде — кэш ключуется по qid, сопоставить с запросом нечем",
+      error: "Оценки судьи не загрузились — смотри лог бэкенда",
+      not_gold: "Оценок судьи нет: запрос не из gold-набора (67 шт.) — возьми пример с первого экрана",
+      stale_fixtures: "Фикстуры собраны до общего модуля метрик (в них нет оценок пула) — пересобери: python tools/dump_fixtures.py",
+    };
+    // ШАГ 6c. Глубина метрик судьи: всегда @metrics_k (=10). Фикстуры без этого поля собраны до
+    // src/place_search/ranking_metrics — офлайн их метрики не пересчитывает (см. buildOffline, stale_fixtures).
+    function metricsK(d) {
+      const j = d.judge || {}, m = (j.metrics || {}).reranked || {};
+      return d.metrics_k != null ? d.metrics_k
+           : j.k != null ? j.k
+           : m.k != null ? m.k : null;
+    }
+    const kLabel = (m) => (m && m.k != null ? m.k : (m || {}).shown);
+
+    function judgeLine(d) {
+      if (!d.judge) return "";
+      if (!d.judge.matched) {
+        const why = JUDGE_REASON[d.judge.reason] || JUDGE_REASON.not_gold;
+        const cls = d.judge.reason && d.judge.reason !== "not_gold" ? "text-amber-600" : "text-ink/55";
+        return `<div class="text-xs px-4 py-3 rounded-2xl bg-white ${cls}">${esc(why)}</div>`;
+      }
+      const mm = d.judge.metrics || {};
+      const m = mm.reranked, base = mm.retriever;
+      if (!m) return "";
+      // метрики приходят НЕокруглёнными (src/place_search/ranking_metrics) — округляем здесь;
+      // null = метрика не определена (в пуле нет ни одного релевантного места) → «—», а не 0
+      const fmt = (v, digits = 3) => (v == null ? "—" : String(+v.toFixed(digits)));
+      const dlt = (cur, prev, digits = 3) => {   // вклад реранкера относительно ретривера
+        if (prev == null || cur == null) return "";
+        const x = +(cur - prev).toFixed(digits);
+        if (Math.abs(x) < 1e-9) return ` <span class="text-ink/30">=</span>`;
+        const c = x > 0 ? "text-green-600" : "text-red-500";
+        return ` <span class="${c}">${x > 0 ? "+" : ""}${x}</span>`;
+      };
+      const cell = (label, val, prev, hint, digits = 3) => `
+        <div class="px-2.5 py-1.5 rounded-xl bg-cream" title="${hint}">
+          <div class="text-[10px] uppercase tracking-wide text-ink/45">${label}</div>
+          <div class="font-mono text-[13px] font-semibold">${fmt(val, digits)}${dlt(
+              typeof val === "number" ? val : null, prev, digits)}</div>
+        </div>`;
+      const recall = m.recall != null
+        ? cell("recall@" + kLabel(m), m.recall, base ? base.recall : null,
+               `найдено ${Math.round(m.recall * m.total_rel)} из ${m.total_rel} релевантных (g≥2) во всём пуле ${m.pool_judged}`)
+        : "";
+      return `<div class="px-4 py-3 rounded-2xl bg-white">
+        <div class="flex flex-wrap gap-1.5 items-stretch text-ink/80">
+          ${cell("prec@" + kLabel(m), m.prec, base ? base.prec : null, "доля релевантных (g≥2) в топ-" + kLabel(m))}
+          ${cell("nDCG@" + kLabel(m), m.ndcg_bin, base ? base.ndcg_bin : null, "бинарный nDCG: релевантные должны стоять выше")}
+          ${cell("graded nDCG", m.ndcg_graded, base ? base.ndcg_graded : null, "graded nDCG по оценкам 0-3 (различает 2 и 3)")}
+          ${cell("MAP", m.map, base ? base.map : null, "средняя точность по позициям релевантных")}
+          ${cell("MRR", m.mrr, base ? base.mrr : null, "1/позиция первого релевантного")}
+          ${recall}
+          ${cell("ср. оценка", m.mean_g, base ? base.mean_g : null, "средний балл судьи по выдаче", 2)}
+          <div class="px-2.5 py-1.5 rounded-xl bg-cream" title="идеальных (g=3) и плохих (g≤1) кандидатов в выдаче">
+            <div class="text-[10px] uppercase tracking-wide text-ink/45">состав</div>
+            <div class="font-mono text-[13px] font-semibold">
+              <span class="text-green-600">${m.perfect}×3</span>
+              <span class="text-ink/30">/</span>
+              <span class="text-red-500">${m.bad}×≤1</span>
+            </div>
+          </div>
+        </div>
+        <div class="text-[11px] text-ink/45 mt-1.5">
+          зелёное/красное — вклад реранкера относительно ретривера · оценено ${m.judged}/${kLabel(m)}
+          (показано карточек: ${m.shown})
+          · судья: ${esc(d.judge.source || "")}
+        </div>
+      </div>`;
+    }
+    function haversine(la1, lo1, la2, lo2) {
+      const R = 6371, d = Math.PI / 180;
+      const dLa = (la2 - la1) * d, dLo = (lo2 - lo1) * d;
+      const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * d) * Math.cos(la2 * d) * Math.sin(dLo / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(a));
+    }
+    const kmText = (km) => (km < 1 ? Math.round(km * 1000) + " м" : km.toFixed(1) + " км");
+    function distLabel(item) {
+      // место задано в запросе («шаурма у покровки») — расстояние до него важнее расстояния до юзера
+      if (item.dist_geo_km != null && LAST_D && LAST_D.geo) {
+        const where = LAST_D.geo.where || "место из запроса";
+        return ` · <span title="до «${esc(where)}»">📍 ${kmText(item.dist_geo_km)}</span>`;
+      }
+      if (!USER || item.lat == null || item.lng == null) return "";
+      return ` · 🧭 ${kmText(haversine(USER.lat, USER.lng, item.lat, item.lng))}`;
+    }
+
+    // ---- место из запроса («что + где», бэкенд: блок geo) ----
+    // ✕ на плашке = искать по всему городу для ЭТОГО текста (geo:false); новый текст — снова с разбором.
+    let GEO_OFF_FOR = null;   // нормализованный запрос, для которого пользователь отменил место
+    function geoChip(d) {
+      const g = d.geo;
+      if (!g) {
+        if (GEO_OFF_FOR && GEO_OFF_FOR === normQ(d.query) && !d.offline)
+          return `<span class="geo-chip is-off">📍 место из запроса не учитываем
+                    <button type="button" class="geo-link" data-geo="on">вернуть</button></span>`;
+        return "";
+      }
+      const what = g.what && normQ(g.what) !== normQ(d.query) ? ` · ищем «${esc(g.what)}»` : "";
+      const radius = g.status === "empty_area"
+        ? " · рядом нет мест из базы — ищем по всему городу"
+        : g.rmax_km != null ? ` · до ${String(+(+g.rmax_km).toFixed(1))} км`
+          + (g.expanded ? " (рядом мало подходящего — радиус шире)" : "") : "";
+      return `<span class="geo-chip" title="Место распознано в запросе: «${esc(g.span || g.where)}»">📍 ${esc(g.where)}${what}${radius}
+                <button type="button" data-geo="off" aria-label="Искать по всему городу" title="Искать по всему городу">✕</button></span>`;
+    }
+    // Пока место задано в запросе, радиус «рядом со мной» не применяется (бэкенд его снимает) — пилюля
+    // это показывает, а не молча «не работает».
+    function syncGeoPills(d) {
+      const geoActive = !!(d && d.geo);
+      $("fdist").disabled = geoActive || !USER;
+      PILLS.fdist && (PILLS.fdist.hint = geoActive
+        ? "Место задано в запросе — радиус считается от него"
+        : "Нужна геолокация: нажмите «📍 рядом со мной»");
+      refreshPill("fdist");
+    }
+
+    // ---- API base ----
+    // Явный URL (?api= / localStorage) → он. Иначе: открыто по http(s) → "" = ТОТ ЖЕ origin
+    // (фронт отдаётся бэкендом = одна ссылка-туннель); file:// → null (нужен явный URL).
+    function apiBase() {
+      const explicit = (new URLSearchParams(location.search).get("api") || lsGet(LS.api, "") || "").replace(/\/+$/, "");
+      if (explicit) return explicit;
+      return location.protocol.startsWith("http") ? "" : null;
+    }
+    function setApi(url) {
+      url = (url || "").trim().replace(/\/+$/, "");
+      lsSet(LS.api, url);
+      $("api").value = url;
+      STREAM_OK = true;              // другой бэкенд — снова пробуем поток (см. search)
+    }
+
+    // Статус оценок судьи рядом со статусом бэкенда — видно ДО поиска, есть ли режим вообще.
+    function judgeStatusHtml(j) {
+      if (!j) return "";
+      return j.available
+        ? ` · <span class="text-teal-600" title="источник: ${esc(j.source || "")}">судья: ${j.n_queries} q</span>`
+        : ` · <span class="text-amber-600" title="${esc(JUDGE_REASON[j.reason] || "")}">судья: нет данных</span>`;
+    }
+
+    // Чекбокс оценок ведём от бэкенда: доступно → включаем по умолчанию (это дебаг-режим,
+    // ради него всё и делалось); недоступно → дизейблим и в подсказке пишем, какого файла не хватает.
+    function applyJudgeAvailability(j) {
+      const box = $("judge");
+      if (!j) return;
+      if (j.available) {
+        box.disabled = false;
+        if (!box.dataset.touched) box.checked = true;
+        box.parentElement.title = `Оценки судьи 0-3 на карточках + метрики. Источник: ${j.source || ""} (${j.n_queries} запросов)`;
+      } else {
+        box.disabled = true;
+        box.checked = false;
+        box.parentElement.title = JUDGE_REASON[j.reason] || "Оценки судьи недоступны";
+      }
+    }
+
+    // В офлайне роль /health играет сама фикстура: оценки судьи в ней уже посчитаны.
+    function fixtureJudgeStatus() {
+      if (!FIXTURES) return null;
+      const hdr = (FIXTURES_META || {}).judge;   // новый контракт кладёт статус в шапку
+      if (hdr && hdr.available != null)
+        return Object.assign({ source: "fixtures.json" }, hdr);
+      const n = Object.values(FIXTURES).filter((v) => v.judge && v.judge.matched).length;
+      return n ? { available: true, source: "fixtures.json", n_queries: n }
+               : { available: false, reason: "no_cache" };
+    }
+
+    async function checkHealth() {
+      const api = apiBase();
+      if (api === null) { $("apiStatus").textContent = "открой по http(s) или укажи URL"; return false; }
+      try {
+        const r = await fetch(api + "/health");
+        const h = await r.json();
+        const where = api === "" ? " (тот же сервер)" : "";
+        $("apiStatus").innerHTML = h.ok
+          ? `<span class="text-emerald-500">● готов${where}</span> · ${h.n_places} мест · ${esc(h.device)}${judgeStatusHtml(h.judge)}`
+          : `<span class="text-amber-500">● грузится…</span>`;
+        applyJudgeAvailability(h.judge);
+        return h.ok;
+      } catch (e) {
+        $("apiStatus").innerHTML = `<span class="text-red-500">● недоступен</span>`
+          + (FIXTURES ? ` · <span class="text-amber-600">офлайн: демо-данные</span>` : "");
+        if (FIXTURES) {                                   // бэкенда нет → рисуем фикстуры
+          OFFLINE = true; $("offline").checked = true;
+          applyJudgeAvailability(fixtureJudgeStatus());   // оценки судьи лежат прямо в фикстурах
+        }
+        return false;
+      }
+    }
+
+    // ШАГ 6a. Офлайн: фикстуры собраны ОДНОЙ аркой (шапка fixtures.json) — показываем её
+    // и блокируем селект, иначе он стоит пустым и выглядит как поломка.
+    function applyRerankerSource() {
+      const rr = $("rr"), note = $("rrNote");
+      const arch = (FIXTURES_META || {}).reranker;
+      if ((OFFLINE || $("offline").checked) && arch) {
+        rr.innerHTML = `<option value="${esc(arch)}">${esc(arch)}</option>`;
+        rr.value = arch;
+        rr.disabled = true;
+        note.textContent = "из фикстур";
+      } else {
+        rr.disabled = false;
+        note.textContent = "";
+      }
+    }
+
+    async function loadRerankers() {
+      const api = apiBase();
+      if (api === null) return;
+      try {
+        const r = await fetch(api + "/rerankers");
+        const d = await r.json();
+        $("rr").innerHTML = d.rerankers.map((x) => `<option>${esc(x)}</option>`).join("");
+        if (d.default) $("rr").value = d.default;
+        applyRerankerSource();
+      } catch (e) { /* тихо: покажется при поиске */ }
+    }
+
+    // Чип оценки судьи (0-3) — только когда режим включён и запрос нашёлся в gold.
+    const G_COLOR = ["bg-red-500/85", "bg-amber-500/85", "bg-teal-600/85", "bg-green-600/85"];
+    const G_LABEL = ["не подходит", "слабо связано", "релевантно", "идеально"];
+    function judgeChip(item) {
+      if (!JUDGED) return "";
+      if (item.judge_g == null)
+        return `<span class="text-[11px] px-1.5 py-0.5 rounded-md text-white bg-ink/50 backdrop-blur"
+                      title="пара вне размеченного пула (пул судился на глубине 100)">судья ?</span>`;
+      return `<span class="text-[11px] font-bold px-1.5 py-0.5 rounded-md text-white backdrop-blur ${G_COLOR[item.judge_g]}"
+                    title="${G_LABEL[item.judge_g]} (оценка судьи 0-3)">судья ${item.judge_g}</span>`;
+    }
+
+    // Диагностическая строка карточки: скор кросс-энкодера + с какой глубины поднят реранкером.
+    // Видно, «за что» модель поставила место сюда — основной материал для дебага плохих кандидатов.
+    // В новой вёрстке это бейдж ПОВЕРХ фото (absolute) — B2C-вёрстку не двигает.
+    function debugRow(item) {
+      const bits = [];
+      if (item.score != null)
+        bits.push(`<span title="скор кросс-энкодера (sigmoid, 0-1): уверенность реранкера в релевантности"
+                     class="font-mono">CE ${item.score.toFixed(2)}</span>`);
+      if (item.retriever_rank != null) {
+        const d = item.delta || 0;
+        const cls = d > 0 ? "text-green-300" : d < 0 ? "text-red-300" : "text-white/60";
+        const txt = d > 0 ? `↑ с #${item.retriever_rank}`
+                  : d < 0 ? `↓ с #${item.retriever_rank}` : `= #${item.retriever_rank}`;
+        bits.push(`<span class="${cls}" title="позиция до реранкинга → насколько реранкер сдвинул место">${txt}</span>`);
+      }
+      if (!bits.length) return "";
+      return `<div class="dev-info ce-badge absolute right-2 top-2 z-10 px-2 py-1 rounded-lg text-[11px] flex items-center gap-1.5">
+                ${bits.join('<span class="text-white/35">·</span>')}
+              </div>`;
+    }
+
+    // ---- драфт-фильтрация (этап 1) ----
+    function activeFilters() {
+      const f = {};
+      if ($("fcat").value) f.category = $("fcat").value;
+      if ($("frating").value) f.min_rating = +$("frating").value;
+      if ($("fdist").value && USER) {
+        f.max_dist_km = +$("fdist").value;
+        f.user_lat = USER.lat; f.user_lng = USER.lng;
+      }
+      return Object.keys(f).length ? f : null;
+    }
+
+    async function loadCategories() {
+      const api = apiBase();
+      if (api === null) return;
+      try {
+        const d = await (await fetch(api + "/categories")).json();
+        $("fcat").innerHTML = '<option value="">все категории</option>' +
+          (d.categories || []).map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.count})</option>`).join("");
+        refreshPill("fcat");
+      } catch (e) { /* тихо: фильтр по категории просто останется пустым */ }
+    }
+
+    // Офлайн: бэкенда нет, но фильтр по категории должен работать — собираем список из фикстур.
+    function categoriesFromFixtures() {
+      if (!FIXTURES || $("fcat").options.length > 1) return;
+      const cnt = {};
+      for (const v of Object.values(FIXTURES))
+        for (const it of v.reranked || [])
+          for (const c of splitCats(it.categories)) cnt[c] = (cnt[c] || 0) + 1;
+      const list = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 60);
+      if (list.length)
+        $("fcat").innerHTML = '<option value="">все категории</option>' +
+          list.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} (${c})</option>`).join("");
+      refreshPill("fcat");
+    }
+
+    // Чипы фильтра на карточке: красные — почему скрыта, серые — «данных нет, не скрываем»
+    function filterChips(item) {
+      const out = [];
+      for (const r of item.filter_reasons || [])
+        out.push(`<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-500/10 text-red-600">${esc(r)}</span>`);
+      for (const u of item.filter_unknown || [])
+        out.push(`<span class="text-[11px] px-2 py-0.5 rounded-full bg-ink/10 text-ink/50"
+                        title="нет данных по полю — место НЕ скрыто (молчит ≠ опровергнуто)">${esc(u)}</span>`);
+      return out.join(" ");
+    }
+
+    // Свёрнутая секция скрытых фильтром мест — прозрачность: фильтр ничего не «испаряет».
+    function filteredSection(d) {
+      const fo = d.filtered_out || [];
+      if (!fo.length) return "";
+      const st = d.filter_stats;
+      // честная арифметика: сколько пула просмотрено, сколько прошло, сколько показано,
+      // сколько оставлено без данных («молчит ≠ опровергнуто»)
+      const note = st
+        ? `просмотрено ${st.scanned} · прошло ${st.passed}, показано ${st.shown}`
+          + (st.kept_unknown ? ` · без данных оставлено ${st.kept_unknown}` : "")
+          + (st.dedup_skipped ? ` · дублей ${st.dedup_skipped}` : "")
+        : "#N = позиция без фильтра";
+      const from = (PAGE_F - 1) * PAGE_SIZE_F;
+      const page = fo.slice(from, from + PAGE_SIZE_F);
+      return `<details class="mt-6 rounded-2xl bg-white overflow-hidden">
+        <summary class="cursor-pointer select-none px-5 py-3.5 text-sm font-semibold text-ink/70">
+          Скрыто фильтром: ${fo.length}
+          <span class="font-normal text-ink/40">— развернуть · ${note}</span>
+        </summary>
+        <div class="px-4 pb-4 grid grid-cols-1 sm:grid-cols-2 gap-5 opacity-70">${page.map(card).join("")}</div>
+        <div class="px-4 pb-4">${pager(fo.length, PAGE_F, PAGE_SIZE_F, "скрыто", "mt-2")}</div>
+      </details>`;
+    }
+
+    // ───────────────── КАРТОЧКА (B2C) ─────────────────
+    // Фолбэк-иконка: по ключевым словам категории. Ключ — первое совпадение, порядок важен.
+    const CAT_ICON = [
+      [/кофейн|кофе с собой|кофе/, "☕"], [/кондитер|пекарн|булочн|десерт/, "🥐"],
+      [/бар|паб|пив|коктейл|винн/, "🍸"], [/кальян/, "💨"], [/ночной клуб|танц/, "🪩"],
+      [/зоокафе|животн|зооцентр|кот/, "🐾"],
+      [/парк|сквер|лесопарк|сад|набережн|пляж|эко/, "🌳"], [/смотров|достопримеч|памятник|храм|усадьб/, "🔭"],
+      [/музе|выстав|галер|театр/, "🖼"], [/кино/, "🎬"],
+      [/антикафе|коворкинг/, "🛋"], [/настольн|игров|компьютерн клуб|квест|киберспорт/, "🎲"],
+      [/аквапарк|бассейн|баня|сауна|спа/, "🌊"],
+      [/быстрое питание|бургер|шаурм|пицц|фастфуд/, "🍔"], [/суши|азиатск|япон/, "🍣"],
+      [/ресторан|кафе|столов|кухн|банкет/, "🍽"],
+    ];
+    function catIcon(cats) {
+      const s = String(cats || "").toLowerCase();
+      for (const [re, ic] of CAT_ICON) if (re.test(s)) return ic;
+      return "📍";
+    }
+    // Разделитель категорий в данных — «;» (а не запятая)
+    const splitCats = (c) => String(c || "").split(";").map((x) => x.trim()).filter(Boolean);
+    // Пустые поля приезжают строковым NaN из pandas (metro у ~21% мест) — на карточке это «Ⓜ nan»
+    const clean = (v) => {
+      const t = String(v ?? "").trim();
+      return /^(nan|none|null|nat|-)$/i.test(t) ? "" : t;
+    };
+
+    // ── ШАГ 2. Текст карточки ──
+    // Служебная «шапка» карточки (~21% мест: у кого нет отзывов, текст начинается с неё) —
+    // название/категории/рейтинг уже есть на карточке, да ещё и сырым float'ом. В B2C-текст не пускаем.
+    const HEAD_RE = /^Название:.*?Рейтинг:\s*[\d.]+\s*\([^)]*\)\s*/;
+
+    // ЛЕГАСИ-ПУТЬ: у старых фикстур нет поля summary, есть сырой snippet
+    // («<описание> Особенности: <фичи> Отзывы: …») — берём только голову до служебных секций.
+    function legacySummary(snippet) {
+      let head = String(snippet || "").trim().replace(HEAD_RE, "");
+      for (const marker of ["Особенности:", "Отзывы:"]) {
+        const i = head.indexOf(marker);
+        if (i >= 0) head = head.slice(0, i).trim();
+      }
+      return head;
+    }
+
+    // summary + summary_kind по контракту; нет summary → легаси-путь и БЕЗ оформления цитаты
+    // (kind неизвестен — выдавать чужой текст за цитату нельзя).
+    function cardSummary(item) {
+      const s = String(item.summary || "").trim();
+      if (s) return { text: s, kind: item.summary_kind === "review" ? "review" : "neuro" };
+      return { text: legacySummary(item.snippet), kind: null };
+    }
+
+    // «Почему подходит» — ТОЛЬКО поле why (0-2 дословных фрагмента из данных места).
+    // Никаких фолбэков на фичи места: нет поля или пусто → блок не рисуется целиком.
+    // Источник — why_meta[i].source (review | aspect | feature); верим ему, только если why_meta[i].text
+    // совпал с why[i], иначе source=null → строка без подписи (старые данные без why_meta).
+    function whyRaw(item) {
+      if (!$("whyOn").checked) return [];           // тумблер в dev-сайдбаре (фича в разработке)
+      if (!Array.isArray(item.why)) return [];
+      const meta = Array.isArray(item.why_meta) ? item.why_meta : [];
+      return item.why.map((x, i) => {
+        const m = meta[i];
+        return { text: String(x || "").trim(), source: (m && m.text === x && m.source) || null };
+      }).filter((f) => f.text);
+    }
+
+    // Сверка «цитата уже видна в саммари»: без регистра, пробелы схлопнуты, «…» обрезки снято
+    const dupNorm = (s) => String(s || "").replace(/…/g, " ").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+    // Саммари-отзыв (у места нет описания) уступает место цитатам «почему подходит»: отзывы — в одном
+    // месте карточки. Прячем и пока блок догружается: цитаты находятся почти всегда (в фикстурах у 73 из 75
+    // таких карточек), а спрятать после догрузки — значит дёрнуть карточку. Блок выключен или вернулся
+    // без цитат → отзыв на месте.
+    function reviewSummaryHidden(item) {
+      if (!WHY_REPLACES_REVIEW_SUMMARY || !$("whyOn").checked) return false;
+      if (cardSummary(item).kind !== "review") return false;
+      return !!item._whyPending || whyRaw(item).some((f) => f.source === "review");
+    }
+
+    // Фрагменты к показу: без цитат, которые уже видны в саммари под блоком (одна фраза — один раз).
+    // Сверяем только с тем, что на экране: спрятанное саммари не в счёт.
+    function whyItems(item) {
+      const sum = cardSummary(item);
+      const shown = sum.text && !reviewSummaryHidden(item) ? dupNorm(sum.text) : "";
+      const isDup = (f) => {
+        const head = dupNorm(f.text).slice(0, WHY_DUP_PREFIX);
+        return !!head && shown.includes(head);
+      };
+      return whyRaw(item).filter((f) => !(shown && f.source === "review" && isDup(f))).slice(0, WHY_MAX);
+    }
+
+    // Аспект/особенность в строке с подписью: «Пицца» → «пицца» (аббревиатуры вроде «Wi-Fi» не трогаем),
+    // «кухня: китайская» → «кухня — китайская» (иначе два двоеточия подряд после подписи)
+    function whyTagText(f) {
+      let t = f.source === "feature" ? f.text.replace(/\s*:\s*/, " — ") : f.text;
+      const w = t.split(/\s/)[0];
+      if (/^[А-ЯЁA-Z]/.test(w) && w.slice(1) === w.slice(1).toLowerCase()) t = t[0].toLowerCase() + t.slice(1);
+      return t;
+    }
+
+    // Градиентная подложка вместо фото: тёплые оттенки, оттенок — по pid (стабильно для места)
+    const PH_BG = [
+      "linear-gradient(135deg,#F3E7DE,#E8D5C6)", "linear-gradient(135deg,#EDE7DC,#DCD2C2)",
+      "linear-gradient(135deg,#F6E3DA,#EBC9B8)", "linear-gradient(135deg,#E7EAE2,#D3DACB)",
+    ];
+
+    function card(item) {
+      const cats = splitCats(item.categories);
+      const tags = cats.slice(0, 2).map((c) => `<span class="tag">${esc(c)}</span>`).join("")
+        + (cats.length > 2 ? `<span class="tag" title="${esc(cats.slice(2).join(", "))}">+${cats.length - 2}</span>` : "");
+
+      const rating = item.rating != null
+        ? `<span class="text-terra">★</span> <span class="font-semibold">${Number(item.rating).toFixed(1)}</span>`
+          + (item.reviews_count != null ? `<span class="text-ink/40"> · ${item.reviews_count} отз.</span>` : "")
+        : `<span class="text-ink/35">без оценок</span>`;
+
+      const photo = item.photo || (item.photos && item.photos[0]) || "";
+      const bg = PH_BG[(item.pid || 0) % PH_BG.length];
+      const img = photo
+        ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
+
+      const whyRow = whyBlock(item);
+      const sum = cardSummary(item);
+      const sumRow = !sum.text ? ""
+        : sum.kind === "review"
+          ? `<div class="card-sum mt-3${reviewSummaryHidden(item) ? " sum-off" : ""}">
+               <p class="sum-quote text-[13px] leading-relaxed clamp-${SUMMARY_MAX_LINES}">«${esc(sum.text)}»</p>
+               <div class="sum-src">из отзыва</div>
+             </div>`
+          : `<p class="card-sum text-[13px] text-ink/60 leading-relaxed mt-3 clamp-${SUMMARY_MAX_LINES}">${esc(sum.text)}</p>`;
+
+      const metro = clean(item.metro), address = clean(item.address);
+      const place = [metro ? "Ⓜ " + esc(metro) : "", address ? esc(address) : ""]
+        .filter(Boolean).join(" · ");
+
+      const titleInner = item.title ? esc(item.title) : `pid ${item.pid} (нет метаданных)`;
+      const title = item.url
+        ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="hover:text-terra transition">${titleInner}</a>`
+        : titleInner;
+
+      const chips = filterChips(item);
+
+      return `<article class="card" data-pid="${item.pid}">
+        <div class="ph m-2">
+          <div class="ph-fallback" style="background:${bg}">${catIcon(item.categories)}</div>
+          ${img}
+          <div class="dev-info absolute left-2 top-2 z-10 flex items-center gap-1.5">
+            <span class="text-[11px] font-mono px-1.5 py-0.5 rounded-md text-white bg-ink/55 backdrop-blur">#${item.rank}</span>
+            ${judgeChip(item)}
+          </div>
+          ${debugRow(item)}
+        </div>
+        <div class="card-body px-4 pb-4 pt-1">
+          <h3 class="card-title font-display font-medium text-[16px] leading-snug clamp-2">${title}</h3>
+          <div class="card-rating text-[13px] mt-1.5">${rating}${distLabel(item)}</div>
+          <div class="card-tags flex flex-wrap gap-1.5 mt-2.5">${tags}</div>
+          ${whyRow}
+          ${sumRow}
+          ${place ? `<div class="card-meta text-[12px] text-ink/40 mt-3 clamp-1">${place}</div>` : ""}
+          ${chips ? `<div class="flex flex-wrap gap-1.5 mt-3">${chips}</div>` : ""}
+        </div>
+      </article>`;
+    }
+
+    // Скелетоны вместо спиннера: тот же ритм сетки, чтобы выдача не «прыгала» при подстановке.
+    function skeletons(n = 6) {
+      const one = `<div class="card">
+          <div class="sk m-2" style="aspect-ratio:4/3;border-radius:16px"></div>
+          <div class="px-4 pb-4 pt-1 space-y-2.5">
+            <div class="sk h-4 w-3/4"></div><div class="sk h-3 w-1/3"></div>
+            <div class="sk h-8 w-full" style="border-radius:12px"></div>
+            <div class="sk h-3 w-full"></div><div class="sk h-3 w-5/6"></div>
+          </div>
+        </div>`;
+      return Array(n).fill(one).join("");
+    }
+
+    // ───────────────── ЛОАДЕР И ПОЭТАПНАЯ ВЫДАЧА ─────────────────
+    // Поиск идёт потоком /search/stream: бэкенд шлёт событие stage в НАЧАЛЕ каждого этапа
+    // (model_load → retrieval → rerank), затем result — ровно то, что вернул бы /search.
+    // «Почему подходит» (на MPS самый медленный: jina по фрагментам) в поток не входит:
+    // карточки рисуются сразу, а блоки догружаются запросами /why по странице (pumpWhy).
+    let SEARCH_TOKEN = 0;      // номер текущего поиска: события и ответы прошлых поисков выбрасываем
+    let SEARCH_CTRL = null;    // AbortController потока текущего поиска
+    let STREAM_OK = true;      // старый бэкенд ответил 404 на поток → до переподключения сразу /search
+    const WHY = { lazy: false, query: "", busy: false, ctrl: null, sim: null, ms: 0, n: 0, err: 0 };
+    const LOADER = { stage: null, info: {}, t0: 0, shownAt: 0, phrase: 0, rotate: null, tick: null, pending: null };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const pageItems = (p) => (LAST ? LAST.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : []);
+
+    function stageLabel(stage, info, i) {
+      // место из запроса распознано — бэкенд ищет в его районе (stage retrieval с info.where)
+      if (stage === "retrieval" && info && info.where) return `Ищем места в районе: ${info.where}…`;
+      const phrases = STAGE_TEXT[stage] || STAGE_TEXT.retrieval;
+      const n = info && info.n;
+      return phrases[i % phrases.length].replace("{n}", n ? `${n} ${plural(n, "место", "места", "мест")}` : "места");
+    }
+    function loaderPaint() {
+      $("progressText").textContent = stageLabel(LOADER.stage, LOADER.info, LOADER.phrase);
+      $("progressSr").textContent = stageLabel(LOADER.stage, LOADER.info, 0);   // читалке — без ротации
+    }
+    function loaderTick() {           // dev: этап и сколько он уже идёт
+      if (LOADER.tick) return;
+      LOADER.tick = setInterval(() => {
+        const L = LOADER;
+        if (L.stage) $("progressDev").textContent = `${L.stage}${L.info.reranker ? " " + L.info.reranker : ""}`
+          + ` · ${((performance.now() - L.t0) / 1000).toFixed(1)} с`;
+      }, 100);
+    }
+    function loaderStart() {
+      loaderStop();
+      Object.assign(LOADER, { stage: "retrieval", info: {}, phrase: 0, shownAt: 0, t0: performance.now() });
+      loaderPaint(); loaderTick();
+      $("progress").hidden = false;
+    }
+    // Этап сменился. Подпись держится не меньше STAGE_MIN_MS (короткий этап не мелькает), долгий этап
+    // листает свои фразы по кругу. Выдачу это НЕ задерживает — откладывается только подпись.
+    function loaderStage(stage, info) {
+      const L = LOADER;
+      clearTimeout(L.pending);
+      const wait = L.shownAt ? Math.max(0, STAGE_MIN_MS - (performance.now() - L.shownAt)) : 0;
+      L.pending = setTimeout(() => {
+        clearInterval(L.rotate);
+        Object.assign(L, { stage, info: info || {}, phrase: 0, shownAt: performance.now(), rotate: null });
+        L.t0 = L.shownAt;
+        if (STAGE_TEXT[stage] && STAGE_TEXT[stage].length > 1)
+          L.rotate = setInterval(() => { L.phrase++; loaderPaint(); }, STAGE_ROTATE_MS);
+        loaderPaint(); loaderTick();
+        $("progress").hidden = false;
+      }, wait);
+    }
+    function loaderStop() {
+      const L = LOADER;
+      clearTimeout(L.pending); clearInterval(L.rotate); clearInterval(L.tick);
+      Object.assign(L, { stage: null, pending: null, rotate: null, tick: null, shownAt: 0 });
+      $("progress").hidden = true;
+    }
+
+    // Кадры SSE из fetch-потока (EventSource не умеет POST). Комментарии («: ping») пропускаем:
+    // это «я жив» на время долгого этапа, чтобы туннель не оборвал запрос; события его не ждут.
+    async function readSSE(resp, onEvent) {
+      const take = (frame) => {
+        let event = "message", data = "";
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).replace(/^ /, "");
+        }
+        if (data) onEvent(event, JSON.parse(data));
+      };
+      if (!resp.body || !resp.body.getReader) {        // браузер без ReadableStream: всё разом в конце
+        (await resp.text()).replace(/\r/g, "").split("\n\n").forEach(take);
+        return;
+      }
+      const reader = resp.body.getReader(), dec = new TextDecoder();
+      let buf = "", i;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true }).replace(/\r/g, "");
+        while ((i = buf.indexOf("\n\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 2); }
+      }
+      if (buf.trim()) take(buf);
+    }
+
+    // Поиск потоком: этапы → onStage, итог — объект как от /search.
+    // null = бэкенд старый (нет /search/stream) — вызывающий откатывается на /search.
+    async function streamSearch(api, body, signal, onStage) {
+      const r = await fetch(api + "/search/stream", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
+      });
+      if (r.status === 404 || r.status === 405) return null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      let result = null;
+      await readSSE(r, (event, data) => {
+        if (event === "stage") onStage(data);
+        else if (event === "result") result = data;
+      });
+      if (!result) throw new Error("соединение оборвалось до выдачи");
+      return result;
+    }
+
+    // Новый поиск или уход на главную: прошлый поток и /why больше не нужны. Бэкенд начатое
+    // досчитает (прервать реранк нельзя), но его события и ответы мы уже не примем.
+    function abortSearch() {
+      SEARCH_TOKEN++;
+      if (SEARCH_CTRL) SEARCH_CTRL.abort();
+      SEARCH_CTRL = null;
+      if (WHY.ctrl) WHY.ctrl.abort();
+      Object.assign(WHY, { lazy: false, query: "", busy: false, ctrl: null, sim: null, ms: 0, n: 0, err: 0 });
+      $("go").disabled = false;      // кнопку держит только текущий поиск
+    }
+
+    // ── «Почему подходит» по частям ──
+    // Карточки выдачи приходят без why и помечаются _whyPending: card() рисует плейсхолдер,
+    // pumpWhy() догружает текущую страницу (затем WHY_PREFETCH_PAGES вперёд) запросами /why
+    // ПО ОДНОМУ (на бэкенде тоже замок: параллельная jina на MPS = OOM) и подменяет плейсхолдеры
+    // у видимых карточек, не перерисовывая страницу — фото не мигают.
+    function markWhyPending(items) {
+      for (const it of items || []) if (!Array.isArray(it.why)) it._whyPending = true;
+    }
+
+    // Блок «почему подходит» карточки: в пути → плейсхолдер со статусом (его заменит applyWhy),
+    // есть фрагменты → блок (fresh — только что догружен, проявляется), нет → ничего (why: [] — норма).
+    // Статус догрузки живёт В БЛОКЕ, а не в строке над выдачей: там он переносил фильтры на вторую
+    // строку, и по окончании догрузки вся выдача прыгала вверх.
+    function whyBlock(item, fresh) {
+      if (!$("whyOn").checked) return "";
+      const label = `<span class="why-label text-[11px] font-semibold text-terra uppercase tracking-wide">Почему подходит</span>`;
+      if (item._whyPending)
+        return `<div class="why card-why why-pending px-3 py-2 mt-3" data-why-pid="${item.pid}" aria-busy="true">
+             ${label}<div class="why-wait text-[13px] text-ink/40 mt-0.5">${esc(STAGE_TEXT.why[0])}</div>
+           </div>`;
+      const why = whyItems(item);
+      if (!why.length) return "";
+      // цитаты отзывов — списком под одной подписью; аспект/особенность — строкой с подписью в начале;
+      // источник неизвестен (данные без why_meta) — отдельной строкой без подписи
+      const quotes = why.filter((f) => f.source === "review");
+      const rows = !quotes.length ? [] : [
+        `<div class="why-sub mt-0.5">${esc(WHY_SRC_LABEL.review)}</div>`,
+        ...quotes.map((f) => `<p class="why-quote text-[13px] leading-snug clamp-2">«${esc(f.text)}»</p>`),
+      ];
+      for (const f of why.filter((x) => x.source !== "review")) {
+        const sub = WHY_SRC_LABEL[f.source];
+        rows.push(`<p class="why-line text-[13px] text-ink/75 mt-0.5 clamp-2">`
+          + (sub ? `<span class="why-sub">${esc(sub)}</span> ${esc(whyTagText(f))}` : esc(f.text)) + `</p>`);
+      }
+      return `<div class="why card-why px-3 py-2 mt-3${fresh ? " why-in" : ""}">${label}${rows.join("")}</div>`;
+    }
+
+    async function pumpWhy() {
+      if (!WHY.lazy || WHY.busy || !LAST || !$("whyOn").checked) return;
+      let pids = null;
+      const last = Math.min(PAGE + WHY_PREFETCH_PAGES, Math.ceil(LAST.length / PAGE_SIZE));
+      for (let p = PAGE; p <= last && !pids; p++) {
+        const need = pageItems(p).filter((it) => it._whyPending).map((it) => it.pid);
+        if (need.length) pids = need;
+      }
+      if (!pids) return;
+      const token = SEARCH_TOKEN;
+      const ctrl = WHY.ctrl = new AbortController();
+      WHY.busy = true;
+      const timer = setTimeout(() => ctrl.abort(), WHY_TIMEOUT_MS);
+      let res = null;
+      try {
+        res = WHY.sim ? await simWhy(pids, ctrl.signal) : await apiWhy(pids, ctrl.signal);
+      } catch (e) { res = null; }             // сеть/таймаут → блоки страницы пустые, но не вечный шиммер
+      clearTimeout(timer);
+      if (token !== SEARCH_TOKEN) return;      // поиск сменился: его состояние уже сброшено
+      WHY.busy = false; WHY.ctrl = null;
+      applyWhy(pids, res);
+      pumpWhy();                               // пока ждали, могли перелистнуть — догрузить ту страницу
+    }
+
+    async function apiWhy(pids, signal) {
+      const r = await fetch(apiBase() + "/why", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: WHY.query, pids }), signal,
+      });
+      return r.json();
+    }
+
+    // Офлайн-имитация /why: фрагменты из самой фикстуры, с задержкой — тот же путь, что с бэкендом
+    function simWhy(pids, signal) {
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => resolve({
+          items: pids.map((pid) => Object.assign({ pid }, WHY.sim.get(pid) || { why: [], why_meta: [] })),
+          timing_ms: { why: SIM_WHY_MS },
+        }), SIM_WHY_MS);
+        signal.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")); });
+      });
+    }
+
+    function applyWhy(pids, res) {
+      const got = new Map(((res && res.items) || []).map((it) => [it.pid, it]));
+      if (!res || res.error) WHY.err++;
+      else { WHY.ms += (res.timing_ms || {}).why || 0; WHY.n++; }
+      const byPid = new Map(LAST.map((it) => [it.pid, it]));
+      for (const pid of pids) {
+        const it = byPid.get(pid), w = got.get(pid);
+        if (!it) continue;
+        it.why = (w && w.why) || [];             // нет ответа → пусто: блок просто не рисуется
+        it.why_meta = (w && w.why_meta) || [];
+        delete it._whyPending;
+        const ph = $("results").querySelector(`.why-pending[data-why-pid="${pid}"]`);
+        if (ph) ph.outerHTML = whyBlock(it, true);
+        // саммари-отзыв прятали на время догрузки: цитат не нашлось → вернуть его на карточку
+        const sumEl = $("results").querySelector(`article.card[data-pid="${pid}"] .card-sum`);
+        if (sumEl) sumEl.classList.toggle("sum-off", reviewSummaryHidden(it));
+      }
+      const el = $("whyMs");
+      if (el) el.textContent = ` · why ${WHY.ms} мс (${WHY.n} запр.)` + (WHY.err ? ` · ошибок why: ${WHY.err}` : "");
+    }
+
+    // Отрисовка ответа /search (из потока или напрямую). lazy — «почему подходит» догружаем по страницам:
+    // крутилка над выдачей гаснет, статус догрузки показывают сами блоки в карточках.
+    function showResult(d, lazy, extraDev) {
+      loaderStop();
+      JUDGED = !!(d.judge && d.judge.matched);
+      setStatus(d, (extraDev || "") + `<span id="whyMs"></span>`);
+      LAST = d.reranked; LAST_D = d; PAGE = 1; PAGE_F = 1;   // новый запрос — обе страницы с начала
+      // «почему подходит» — по тому же тексту, что видел реранкер: при месте в запросе это «что»
+      WHY.lazy = lazy; WHY.query = d.rerank_query || d.query;
+      if (lazy && $("whyOn").checked) markWhyPending(LAST);
+      renderResults(); renderFiltered();         // renderResults → pumpWhy: догрузка блоков текущей страницы
+    }
+
+    function clearPins() {                       // пины прошлой выдачи не висят над скелетонами новой
+      if (MAP_LAYER) MAP_LAYER.clearLayers();
+      if (GEO_LAYER) GEO_LAYER.clearLayers();
+      MARKERS = {}; MAP_PTS = []; GEO_PTS = [];
+      updateOutlierBadge(0);
+    }
+
+    // ───────────────── ШАГ 3. КАРТА (Leaflet + CARTO Voyager) ─────────────────
+    let MAP = null, MAP_LAYER = null, MARKERS = {}, MAP_PTS = [];
+    let GEO_LAYER = null, GEO_PTS = [];   // место из запроса: свой слой (не в кластеры пинов выдачи)
+    const item_title = (it) => it.title || ("pid " + it.pid);
+    // lng — историческое имя поля, lon — алиас из нового контракта
+    const itemLng = (it) => (it.lng != null ? it.lng : it.lon);
+
+    // Карта рисуется только когда контейнер реально видим: иначе Leaflet посчитает размер
+    // по нулевой ширине и тайлы останутся серыми.
+    function mapVisible() {
+      return document.body.classList.contains("map-open")
+        || (document.body.classList.contains("with-map") && window.matchMedia("(min-width: 1024px)").matches);
+    }
+
+    function ensureMap() {
+      if (MAP) return MAP;
+      if (typeof L === "undefined") return null;      // CDN не доехал — работаем без карты
+      MAP = L.map("map", { zoomControl: false }).setView([55.7512, 37.6184], 11);
+      L.tileLayer(TILE_URL, { maxZoom: 19, subdomains: TILE_SUBDOMAINS, attribution: TILE_ATTR }).addTo(MAP);
+      L.control.zoom({ position: "bottomright" }).addTo(MAP);
+      // Кластеризация слипшихся пинов; плагин мог не загрузиться → обычный слой
+      MAP_LAYER = (typeof L.markerClusterGroup === "function")
+        ? L.markerClusterGroup({
+            maxClusterRadius: MAP_CLUSTER_RADIUS, showCoverageOnHover: false,
+            spiderfyOnMaxZoom: true, zoomToBoundsOnClick: true,
+            iconCreateFunction: (c) => L.divIcon({
+              html: `<div class="cl-pin">${c.getChildCount()}</div>`,
+              className: "marker-cluster", iconSize: [38, 38] }),
+          })
+        : L.layerGroup();
+      MAP_LAYER.addTo(MAP);
+      GEO_LAYER = L.layerGroup().addTo(MAP);
+      return MAP;
+    }
+
+    // Место из запроса на карте: якоря — точки; у станции/ориентира (мало точек) ещё круг r0 —
+    // «рядом» в понимании поиска. У улицы якорей десятки — только точки вдоль неё.
+    const GEO_CIRCLES_MAX_POINTS = 8;
+    function drawGeoLayer(g) {
+      GEO_PTS = [];
+      if (!GEO_LAYER) return;
+      GEO_LAYER.clearLayers();
+      if (!g || !Array.isArray(g.points) || !g.points.length) return;
+      const circles = g.points.length <= GEO_CIRCLES_MAX_POINTS && g.status !== "empty_area" && g.r0_km;
+      for (const [la, lo] of g.points) {
+        if (la == null || lo == null) continue;
+        if (circles)
+          L.circle([la, lo], { radius: g.r0_km * 1000, color: "#E4572E", weight: 1, opacity: 0.5,
+                               fillOpacity: 0.06, interactive: false }).addTo(GEO_LAYER);
+        L.circleMarker([la, lo], { radius: 5, color: "#B8431F", weight: 2, fillColor: "#fff", fillOpacity: 1 })
+          .bindTooltip("📍 " + esc(g.where || ""), { direction: "top" }).addTo(GEO_LAYER);
+        GEO_PTS.push([la, lo]);
+      }
+    }
+
+    // Пин может быть спрятан в кластере — тогда подсвечиваем видимого родителя
+    function visibleIcon(pid) {
+      const m = MARKERS[pid];
+      if (!m) return null;
+      if (MAP_LAYER && typeof MAP_LAYER.getVisibleParent === "function") {
+        const vis = MAP_LAYER.getVisibleParent(m);
+        if (vis && vis !== m) return vis._icon || null;
+      }
+      return m._icon || null;
+    }
+    function highlight(pid, on) {
+      const m = MARKERS[pid];
+      const icon = visibleIcon(pid);
+      if (icon) icon.classList.toggle("pin-active", on);
+      if (m && m.setZIndexOffset) m.setZIndexOffset(on ? 1000 : 0);
+      const c = $("results").querySelector(`[data-pid="${pid}"]`);
+      if (c) c.classList.toggle("card-active", on);
+    }
+
+    const median = (a) => {
+      const v = [...a].sort((x, y) => x - y), n = v.length;
+      return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+    };
+    // fitBounds по точкам страницы. Выбросы (дальше MAP_OUTLIER_KM от медианного центра выдачи)
+    // в bounds не входят — иначе один объект из Владимира разваливает масштаб всей карты.
+    // Возвращает, сколько точек осталось за кадром.
+    function fitToPoints(pts, includeAll) {
+      if (!MAP || !pts.length) return 0;
+      let use = pts;
+      if (!includeAll && pts.length > 1) {
+        const cla = median(pts.map((p) => p[0])), clo = median(pts.map((p) => p[1]));
+        const near = pts.filter(([la, lo]) => haversine(cla, clo, la, lo) <= MAP_OUTLIER_KM);
+        if (near.length) use = near;
+      }
+      MAP.fitBounds(use, { padding: [MAP_FIT_PADDING, MAP_FIT_PADDING], maxZoom: MAP_FIT_MAX_ZOOM });
+      return pts.length - use.length;
+    }
+    const plural = (n, one, few, many) => {
+      const a = Math.abs(n) % 100, b = a % 10;
+      return a > 10 && a < 20 ? many : b > 1 && b < 5 ? few : b === 1 ? one : many;
+    };
+    function updateOutlierBadge(hidden) {
+      const el = $("mapOutliers");
+      if (!el) return;
+      if (hidden > 0) {
+        el.hidden = false;
+        el.textContent = `${hidden} ${plural(hidden, "место", "места", "мест")} за пределами карты — показать`;
+      } else el.hidden = true;
+    }
+
+    function syncMap(items) {
+      if (!mapVisible()) return;                      // карта скрыта — ставить пины некуда
+      const map = ensureMap();
+      if (!map) { $("mapCol").style.display = "none"; return; }
+      MAP_LAYER.clearLayers(); MARKERS = {}; MAP_PTS = [];
+      for (const it of items) {
+        const lng = itemLng(it);
+        if (it.lat == null || lng == null) continue;
+        const m = L.marker([it.lat, lng], {
+          icon: L.divIcon({ className: "pin-wrap", html: `<div class="pin">${it.rank}</div>`,
+                            iconSize: [30, 30], iconAnchor: [15, 15] }),
+        });
+        m.bindTooltip(`<b>${esc(item_title(it))}</b>`, { direction: "top", offset: [0, -14] });
+        m.on("mouseover", () => highlight(it.pid, true));
+        m.on("mouseout", () => highlight(it.pid, false));
+        m.on("click", () => {                          // клик по пину — проскроллить к карточке
+          const c = $("results").querySelector(`[data-pid="${it.pid}"]`);
+          if (c) { document.body.classList.remove("map-open"); c.scrollIntoView({ behavior: "smooth", block: "center" }); }
+        });
+        MAP_LAYER.addLayer(m);
+        MARKERS[it.pid] = m; MAP_PTS.push([it.lat, lng]);
+      }
+      drawGeoLayer(LAST_D && LAST_D.geo);             // место из запроса — в кадре вместе с выдачей
+      const fitPts = () => MAP_PTS.concat(GEO_PTS);
+      map.invalidateSize();                           // ДО fitBounds, иначе масштаб считается по 0×0
+      updateOutlierBadge(fitToPoints(fitPts(), false));
+      // повтор после того, как раскладка досчиталась (переход грида / появление колонки)
+      setTimeout(() => {
+        if (!mapVisible()) return;
+        map.invalidateSize();
+        updateOutlierBadge(fitToPoints(fitPts(), false));
+      }, 80);
+    }
+    const currentPageItems = () =>
+      LAST ? LAST.slice((PAGE - 1) * PAGE_SIZE, (PAGE - 1) * PAGE_SIZE + PAGE_SIZE) : [];
+
+    // Пагинация: выдача листается по PAGE_SIZE; rank на карточке — сквозной (из бэкенда), не сбивается.
+    // Пагинаторов ДВА (основная выдача и «Скрыто фильтром»), поэтому page/size передаём параметрами,
+    // а не берём из глобалей — иначе второй блок листался бы состоянием первого.
+    function pager(total, page, size, noteWord = "мест", cls = "mt-8") {
+      const pages = Math.ceil(total / size);
+      if (pages <= 1) return "";
+      const btn = (p, label, on, disabled) =>
+        `<button data-page="${p}" ${disabled ? "disabled" : ""} class="min-w-[38px] h-[38px] px-3 rounded-full text-sm transition ${
+          on ? "bg-terra text-white font-semibold" : "bg-white text-ink/70 hover:text-terra"
+        } disabled:opacity-30">${label}</button>`;
+      let nums = "";
+      for (let p = 1; p <= pages; p++) nums += btn(p, p, p === page, false);
+      return `<div class="flex flex-wrap gap-2 items-center justify-center ${cls}">
+          ${btn(page - 1, "←", false, page === 1)}${nums}${btn(page + 1, "→", false, page === pages)}
+          <span class="text-xs text-ink/40 ml-2">${total} ${noteWord} · стр. ${page} из ${pages}</span>
+        </div>`;
+    }
+
+    // ВАЖНО: renderResults НЕ трогает #filtered. Иначе листание основной выдачи перерисовывало бы
+    // блок скрытых и схлопывало раскрытый <details> на каждом шаге.
+    function renderResults() {
+      if (!LAST) return;
+      const from = (PAGE - 1) * PAGE_SIZE;
+      const page = LAST.slice(from, from + PAGE_SIZE);
+      $("results").innerHTML = page.map(card).join("");
+      $("pager").innerHTML = pager(LAST.length, PAGE, PAGE_SIZE);
+      syncMap(page);
+      pumpWhy();                       // «почему подходит» этой страницы ещё в пути — догрузить
+    }
+
+    // «Скрыто фильтром» — своя пагинация и своё состояние (PAGE_F). Раскрытое состояние <details>
+    // сохраняем вручную: innerHTML пересоздаёт узел, и блок иначе захлопывается при каждом листании.
+    function renderFiltered() {
+      const box = $("filtered");
+      const wasOpen = !!box.querySelector("details[open]");
+      box.innerHTML = filteredSection(LAST_D || {});
+      const det = box.querySelector("details");
+      if (det && wasOpen) det.open = true;
+    }
+
+    // ───────────────── ОФЛАЙН-РЕЖИМ (итерации по UI без бэкенда) ─────────────────
+    // fixtures.json = готовые ответы /search (tools/dump_fixtures.py). Фильтры, сортировку
+    // и метрики считаем на клиенте — ПОВТОРЯЯ порядок бэкенда (фильтр → сортировка → метрики);
+    // метрики — теми же формулами (ranking_metrics.js = двойник src/place_search/ranking_metrics.py) по
+    // judge.pool_grades. Отличие одно: фильтр работает по сохранённым топ-N, без бэкфилла из
+    // глубины пула (в офлайне пула нет) — фикстуры с --topn 100 снимают и его.
+    let FIXTURES = null;      // {нормализованный запрос: ответ /search}
+    let FIXTURES_META = null; // шапка fixtures.json (§7 контракта)
+    let OFFLINE = false;
+
+    const normQ = (q) => String(q || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+    async function loadFixtures() {
+      try {
+        const d = await (await fetch("./fixtures.json", { cache: "no-store" })).json();
+        FIXTURES_META = d;                       // шапка: reranker / metrics_k / judge / generated
+        FIXTURES = {};
+        for (const [q, v] of Object.entries(d.queries || {})) FIXTURES[normQ(q)] = v;
+        $("offlineInfo").textContent = `fixtures.json: ${Object.keys(FIXTURES).length} запросов · ${d.reranker || "?"} · ${d.generated || ""}`;
+      } catch (e) {
+        FIXTURES = null;
+        $("offlineInfo").textContent = "fixtures.json не найден — офлайн-режим недоступен";
+      }
+    }
+
+    function haversineKm(a, b, c, d) {
+      const R = 6371, r = (x) => (x * Math.PI) / 180;
+      const dp = r(c - a), dl = r(d - b);
+      const h = Math.sin(dp / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dl / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    // зеркало src/place_search/service/filters.py::evaluate: явное нарушение → скрыть; нет данных → оставить с пометкой
+    function filterEval(item, f) {
+      const reasons = [], unknown = [];
+      if (f.category) {
+        const cats = String(item.categories || "").toLowerCase();
+        if (!cats) unknown.push("категория неизвестна");
+        else if (!cats.includes(f.category.toLowerCase())) reasons.push(`не «${f.category}»`);
+      }
+      if (f.min_rating) {
+        if (item.rating == null) unknown.push("рейтинг неизвестен");
+        else if (item.rating < f.min_rating) reasons.push(`рейтинг ${item.rating} < ${f.min_rating}`);
+      }
+      if (f.max_dist_km && f.user_lat != null) {
+        if (item.lat == null || item.lng == null) unknown.push("гео неизвестно");
+        else {
+          const km = haversineKm(f.user_lat, f.user_lng, item.lat, item.lng);
+          if (km > f.max_dist_km) reasons.push(`${km.toFixed(1)} км > ${f.max_dist_km} км`);
+        }
+      }
+      return { ok: reasons.length === 0, reasons, unknown };
+    }
+
+    // Собрать ответ «как от бэкенда» из фикстуры + текущих контролов UI
+    function buildOffline(base) {
+      const f = activeFilters();
+      const sortBy = $("sort").value;
+      const topN = +$("topn").value;
+      const judgeOn = $("judge").checked;
+      const bj = base.judge;
+      const k = metricsK(base);
+      // как cascade_data: с оценками судьи шортлист расширяется до metrics_k — метрики всегда @k,
+      // даже если показано меньше (top_n = 5); показ потом режется до top_n
+      const limit = judgeOn && k ? Math.max(topN, k) : topN;
+      const src = (base.reranked || []).map((x) => Object.assign({}, x));
+      let shown = [], hidden = [], stats = null;
+
+      if (!f) {
+        shown = src.slice(0, limit);
+      } else {                                  // фильтр идёт по порядку реранка — как на бэкенде:
+        let passed = 0, keptUnknown = 0;        // досматриваем ВЕСЬ срез, капа на скрытые нет
+        for (const it of src) {
+          const { ok, reasons, unknown } = filterEval(it, f);
+          if (ok) {
+            passed++;
+            if (unknown.length) { keptUnknown++; it.filter_unknown = unknown; }
+            if (shown.length < limit) shown.push(it);
+          } else {
+            it.filter_reasons = reasons;        // rank остаётся исходным: «где стояло бы без фильтра»
+            hidden.push(it);
+          }
+        }
+        stats = { scanned: passed + hidden.length, passed, shown: shown.length,
+                  hidden: hidden.length, kept_unknown: keptUnknown, dedup_skipped: 0 };
+      }
+      if (sortBy === "rating")
+        shown.sort((a, b) => (a.rating == null) - (b.rating == null)
+          || (b.rating || 0) - (a.rating || 0) || (b.reviews_count || 0) - (a.reviews_count || 0));
+      else if (sortBy === "reviews")
+        shown.sort((a, b) => (a.reviews_count == null) - (b.reviews_count == null)
+          || (b.reviews_count || 0) - (a.reviews_count || 0));
+      if (f || sortBy !== "relevance") shown.forEach((it, i) => { it.rank = i + 1; });
+      const metricsItems = k ? shown.slice(0, k) : [];
+      shown = shown.slice(0, topN);
+
+      const d = Object.assign({}, base, { reranked: shown, sort_by: sortBy, offline: true });
+      if (f) { d.filters = f; d.filtered_out = hidden; d.filter_stats = stats; }
+      if (judgeOn && bj && bj.matched) {
+        if (!bj.pool_grades || !k) {            // фикстура до src/place_search/ranking_metrics: пересчитать нечем
+          d.judge = { matched: false, reason: "stale_fixtures", source: bj.source };
+        } else {
+          const m = metricsItems.length     // пустая выдача → null, как src/place_search/service/judge_view.py::_judge_metrics
+            ? RankingMetrics.queryMetrics(metricsItems.map((it) => it.pid), bj.pool_grades, k) : null;
+          if (m) m.shown = shown.length;
+          d.judge = Object.assign({}, bj, {
+            metrics: { reranked: m, retriever: (bj.metrics || {}).retriever },
+          });
+        }
+      } else if (!judgeOn) {
+        delete d.judge;
+      }
+      return d;
+    }
+
+    // Статус: B2C-строка видна всегда, техника — в dev-панели (появляется по Dev Mode)
+    function setStatus(d, extraDev) {
+      const offBadge = d.offline
+        ? `<span class="dev-info dev-inline"><span class="px-2 py-0.5 mr-1 rounded-full bg-amber-500/15`
+          + ` text-amber-700 text-[11px] font-semibold align-middle whitespace-nowrap">демо-данные</span></span>` : "";
+      const n = (d.reranked || []).length;
+      const sortNote = d.sort_by && d.sort_by !== "relevance"
+        ? ` · ${d.sort_by === "rating" ? "по рейтингу" : "по отзывам"}` : "";
+      $("msg").innerHTML = `${offBadge}<span class="text-ink/80 font-semibold">${n} мест</span>`
+        + ` по запросу «${esc(d.query)}»${sortNote}${geoChip(d)}`;
+      syncGeoPills(d);
+      $("msgDev").firstElementChild.innerHTML =
+        `<div class="text-[12px] text-ink/50 px-4 py-2 rounded-2xl bg-white font-mono">`
+        + `пул ${d.pool_size} · реранкер ${esc(d.reranker || "")}${extraDev || ""}</div>`;
+      $("metrics").firstElementChild.innerHTML = judgeLine(d);
+    }
+
+    // «Имитировать задержки»: этапы проигрываются по timing_ms фикстуры через ту же крутилку,
+    // а «почему подходит» прячется и отдаётся страницами через тот же pumpWhy, что с бэкендом.
+    async function searchOffline(query, token) {
+      const base = FIXTURES && FIXTURES[normQ(query)];
+      if (!base) {
+        loaderStop();
+        $("msg").innerHTML = `<span class="text-amber-700">Офлайн-режим: для «${esc(query)}» нет готовых данных.</span>`
+          + ` <span class="text-ink/50">Выбери пример с первого экрана или подключи бэкенд.</span>`;
+        $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
+        $("metrics").firstElementChild.innerHTML = "";
+        LAST = null; LAST_D = null;
+        return;
+      }
+      const sim = $("simDelay").checked;
+      if (sim) {
+        const t = base.timing_ms || {};
+        const info = { model_load: { reranker: base.reranker }, retrieval: {}, rerank: { n: base.pool_size } };
+        for (const [stage, ms] of [["model_load", t.model_load], ["retrieval", t.retrieval], ["rerank", t.rerank]]) {
+          if (!ms) continue;
+          loaderStage(stage, info[stage]);       // те же поля, что шлёт поток (§10 контракта)
+          await sleep(Math.min(ms, SIM_STAGE_MAX_MS));
+          if (token !== SEARCH_TOKEN) return;   // пока «ждали», начался другой поиск
+        }
+      }
+      const d = buildOffline(base);
+      if (sim) {
+        WHY.sim = new Map();
+        for (const it of d.reranked) {          // buildOffline отдаёт копии — фикстура не портится
+          WHY.sim.set(it.pid, { why: it.why || [], why_meta: it.why_meta || [] });
+          delete it.why; delete it.why_meta;
+        }
+      }
+      showResult(d, sim, "");
+    }
+
+    // Строка таймингов для dev-панели (только живой бэкенд: в фикстурах время чужого прогона)
+    function timingLine(d) {
+      const t = d.timing_ms || {};
+      if (t.total == null) return "";
+      const load = t.model_load ? ` · <span class="text-amber-600">+прогрев ${(t.model_load / 1000).toFixed(1)}с</span>` : "";
+      const whyMs = t.why ? ` + why ${t.why}` : "";
+      return ` · <b>⏱ ${t.total} мс</b> (ретрив ${t.retrieval} + реранк ${t.rerank}${whyMs})${load}`;
+    }
+
+    async function search() {
+      const api = apiBase();
+      const query = $("q").value.trim();
+      if (!query) { $("msg").textContent = "Введите запрос."; return; }
+      abortSearch();                                   // прошлый поток и /why больше не нужны
+      const token = SEARCH_TOKEN;
+      document.body.classList.add("searched");        // док уезжает в sticky-хедер
+      LAST = null; LAST_D = null; JUDGED = false;       // старая выдача не листается под скелетонами
+      $("results").innerHTML = skeletons();            // скелетоны + крутилка с текущим этапом
+      $("pager").innerHTML = ""; $("filtered").innerHTML = "";
+      $("msg").innerHTML = "";
+      $("metrics").firstElementChild.innerHTML = "";
+      $("msgDev").firstElementChild.innerHTML = "";
+      clearPins();
+      loaderStart();
+      if (OFFLINE || $("offline").checked || api === null) { await searchOffline(query, token); return; }
+      $("go").disabled = true;
+      const ctrl = SEARCH_CTRL = new AbortController();
+      const body = {
+        query, reranker: $("rr").value,
+        pool_size: +$("pool").value, top_n: +$("topn").value,
+        sort_by: $("sort").value, judge: $("judge").checked,
+        filters: activeFilters(),
+        geo: GEO_OFF_FOR !== normQ(query),            // ✕ на плашке места — только для этого текста
+      };
+      try {
+        // «почему подходит» в поток не просим — догрузим по страницам через /why
+        let lazy = true;
+        let d = !STREAM_OK ? null : await streamSearch(api, Object.assign({}, body, { why: false }), ctrl.signal, (s) => {
+          if (token === SEARCH_TOKEN) loaderStage(s.stage, s);
+        });
+        if (d === null) {                              // старый бэкенд без потока — как раньше, одним ответом
+          STREAM_OK = false;
+          lazy = false;
+          const r = await fetch(api + "/search", {
+            method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+            body: JSON.stringify(Object.assign({}, body, { why: $("whyOn").checked })),
+          });
+          d = await r.json();
+        }
+        if (token !== SEARCH_TOKEN) return;            // пока ждали, начался другой поиск
+        if (d.error) {
+          loaderStop();
+          $("msg").textContent = "Ошибка: " + d.error; $("results").innerHTML = "";
+          return;
+        }
+        showResult(d, lazy, timingLine(d));
+      } catch (e) {
+        if (token !== SEARCH_TOKEN) return;            // оборвали сами: новый поиск или «на главную»
+        loaderStop();
+        $("results").innerHTML = "";
+        $("msg").innerHTML = `<span class="text-red-500">Сеть/бэкенд недоступен: ${esc(e.message)}</span>`;
+      } finally {
+        if (token === SEARCH_TOKEN) $("go").disabled = false;
+      }
+    }
+
+    // ═════════ ШАГ 6e. Пилюли-фильтры с кастомным меню ═════════
+    // Нативные <select> остаются в DOM (sr-only) и остаются источником правды:
+    // на них завязаны activeFilters(), buildOffline() и обработчики change.
+    // Пилюля только отображает выбранное и пишет значение обратно в select + шлёт change.
+    const PILLS = {};        // id селекта → {sel, btn, menu, wrap, hint}
+    let OPEN_PILL = null;    // id открытого меню (открыто максимум одно)
+
+    const CARET = '<svg class="caret w-3 h-3 opacity-40" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+                + ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+
+    function buildPill(selectId, hint) {
+      const sel = $(selectId);
+      const wrap = document.createElement("div");
+      wrap.className = "relative shrink-0";
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "pill"; btn.id = selectId + "Pill";
+      btn.setAttribute("aria-haspopup", "listbox");
+      btn.setAttribute("aria-expanded", "false");
+      btn.innerHTML = `<span class="pill-text"></span>${CARET}`;
+      const menu = document.createElement("div");
+      menu.className = "menu"; menu.hidden = true;
+      menu.setAttribute("role", "listbox"); menu.id = selectId + "Menu";
+      wrap.append(btn, menu);
+      sel.parentNode.insertBefore(wrap, sel.nextSibling);   // пилюля встаёт на место своего select
+      PILLS[selectId] = { sel, btn, menu, wrap, hint: hint || "" };
+
+      btn.addEventListener("click", () => (OPEN_PILL === selectId ? closePill() : openPill(selectId)));
+      btn.addEventListener("keydown", (e) => onPillKey(selectId, e));
+      menu.addEventListener("click", (e) => {
+        const it = e.target.closest("[data-value]");
+        if (it) pickPill(selectId, it.dataset.value);
+      });
+      refreshPill(selectId);
+      return PILLS[selectId];
+    }
+
+    // перерисовать меню и подпись (после смены значения или перезаполнения options)
+    function refreshPill(selectId) {
+      const P = PILLS[selectId];
+      if (!P) return;
+      const { sel, btn, menu } = P;
+      const opt = sel.selectedOptions[0];
+      btn.querySelector(".pill-text").textContent = opt ? opt.textContent.trim() : "";
+      // «активный» фильтр подсвечиваем акцентом: непустое значение (у сортировки — не «по релевантности»)
+      const isSet = selectId === "sort" ? sel.value !== "relevance" : !!sel.value;
+      btn.classList.toggle("is-set", isSet);
+      btn.disabled = sel.disabled;
+      btn.title = sel.disabled ? (P.hint || "") : "";
+      menu.innerHTML = [...sel.options].map((o) => `
+        <div class="menu-item" role="option" data-value="${esc(o.value)}"
+             aria-selected="${o.value === sel.value}">${esc(o.textContent)}</div>`).join("");
+    }
+
+    function openPill(selectId) {
+      const P = PILLS[selectId];
+      if (!P || P.sel.disabled) return;
+      closePill();
+      OPEN_PILL = selectId;
+      P.menu.hidden = false;
+      P.btn.setAttribute("aria-expanded", "true");
+      positionMenu(P);
+      const cur = P.menu.querySelector('[aria-selected="true"]') || P.menu.firstElementChild;
+      setActiveItem(P.menu, cur);
+    }
+    // меню позиционируем вручную: оно fixed, чтобы не обрезаться скроллом тулбара
+    function positionMenu(P) {
+      const r = P.btn.getBoundingClientRect();
+      const m = P.menu;
+      m.style.minWidth = r.width + "px";
+      m.style.left = "0px"; m.style.top = "0px";        // сброс перед замером
+      const w = Math.min(m.offsetWidth || r.width, 280);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+      const below = window.innerHeight - r.bottom;
+      const h = Math.min(m.scrollHeight + 12, 288);
+      const top = below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6;   // не влезает вниз — вверх
+      m.style.left = left + "px";
+      m.style.top = top + "px";
+    }
+    // Меню fixed → при скролле его надо двигать за кнопкой. Закрываем, только если кнопка
+    // ушла за пределы экрана. (Закрывать на любой скролл нельзя: клик по пилюле сам
+    // подкручивает горизонтальную ленту фильтров на мобилке — меню схлопывалось сразу.)
+    function onViewportChange() {
+      if (!OPEN_PILL) return;
+      const P = PILLS[OPEN_PILL], r = P.btn.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) { closePill(); return; }
+      positionMenu(P);
+    }
+    window.addEventListener("scroll", onViewportChange, true);
+    window.addEventListener("resize", onViewportChange);
+
+    function closePill(focusBtn) {
+      if (!OPEN_PILL) return;
+      const P = PILLS[OPEN_PILL];
+      P.menu.hidden = true;
+      P.btn.setAttribute("aria-expanded", "false");
+      P.btn.removeAttribute("aria-activedescendant");
+      if (focusBtn) P.btn.focus();
+      OPEN_PILL = null;
+    }
+    function setActiveItem(menu, el) {
+      if (!el) return;
+      menu.querySelectorAll(".menu-item.active").forEach((x) => x.classList.remove("active"));
+      el.classList.add("active");
+      el.scrollIntoView({ block: "nearest" });
+      const P = PILLS[OPEN_PILL];
+      if (P) { el.id = el.id || (OPEN_PILL + "-opt-" + [...menu.children].indexOf(el)); P.btn.setAttribute("aria-activedescendant", el.id); }
+    }
+    function pickPill(selectId, value) {
+      const P = PILLS[selectId];
+      P.sel.value = value;
+      P.sel.dispatchEvent(new Event("change", { bubbles: true }));   // вся старая логика висит на change
+      refreshPill(selectId);
+      closePill(true);
+    }
+    function onPillKey(selectId, e) {
+      const P = PILLS[selectId];
+      const open = OPEN_PILL === selectId;
+      if (e.key === "Escape") { if (open) { e.preventDefault(); closePill(true); } return; }
+      if (e.key === "Tab") { closePill(); return; }
+      if (!open) {
+        if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); openPill(selectId); }
+        return;
+      }
+      const items = [...P.menu.querySelectorAll(".menu-item")];
+      const cur = P.menu.querySelector(".menu-item.active");
+      const i = items.indexOf(cur);
+      if (e.key === "ArrowDown") { e.preventDefault(); setActiveItem(P.menu, items[Math.min(i + 1, items.length - 1)]); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); setActiveItem(P.menu, items[Math.max(i - 1, 0)]); }
+      else if (e.key === "Home") { e.preventDefault(); setActiveItem(P.menu, items[0]); }
+      else if (e.key === "End") { e.preventDefault(); setActiveItem(P.menu, items[items.length - 1]); }
+      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (cur) pickPill(selectId, cur.dataset.value); }
+    }
+    // клик вне меню — закрыть
+    document.addEventListener("pointerdown", (e) => {
+      if (OPEN_PILL && !PILLS[OPEN_PILL].wrap.contains(e.target)) closePill();
+    });
+
+    // установить значение фильтра программно (сброс на главную) — без событий, но с обновлением пилюли
+    function setFilter(selectId, value) {
+      const sel = $(selectId);
+      if (!sel) return;
+      sel.value = value;
+      refreshPill(selectId);
+    }
+
+    // ═════════ ШАГ 1. Возврат на стартовый экран ═════════
+    // Сбрасываем ТОЛЬКО пользовательское состояние выдачи. Настройки dev-сайдбара,
+    // тумблер карты и офлайн-режим — это режимы работы, их не трогаем.
+    function clearUrlState() {
+      try {
+        const u = new URL(location.href);
+        let touched = false;
+        for (const k of URL_QUERY_KEYS) if (u.searchParams.has(k)) { u.searchParams.delete(k); touched = true; }
+        if (u.hash && new RegExp("(^|[#&?/])(" + URL_QUERY_KEYS.join("|") + ")=").test(u.hash)) { u.hash = ""; touched = true; }
+        // replaceState, а не pushState: «назад» не должен возвращать в уже сброшенную выдачу
+        if (touched) history.replaceState(null, "", u.pathname + u.search + u.hash);
+      } catch (e) { /* экзотический URL — не критично */ }
+    }
+    function goHome() {
+      const q = $("q");
+      if (document.body.classList.contains("searched")) {
+        document.body.classList.remove("searched");
+        document.body.classList.remove("map-open");
+        closePill();
+        abortSearch(); loaderStop();             // идущий поиск и догрузка «почему подходит» не нужны
+        q.value = "";
+        LAST = null; LAST_D = null; PAGE = 1; PAGE_F = 1; JUDGED = false;
+        $("results").innerHTML = ""; $("pager").innerHTML = ""; $("filtered").innerHTML = "";
+        $("msg").innerHTML = "";
+        $("metrics").firstElementChild.innerHTML = "";
+        $("msgDev").firstElementChild.innerHTML = "";
+        setFilter("sort", "relevance"); setFilter("fcat", ""); setFilter("frating", ""); setFilter("fdist", "");
+        clearUrlState();
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      q.focus({ preventScroll: true });
+    }
+
+    // ═════════ ШАГ 4. Тумблер карты ═════════
+    function applyMapMode(on, persist) {
+      document.body.classList.toggle("with-map", on);
+      const btn = $("mapToggle");
+      btn.classList.toggle("is-set", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.title = on ? "Скрыть карту (выдача в 3 колонки)" : "Показать карту";
+      if (persist) lsSet(LS.map, on ? "1" : "0");
+      if (on) {
+        const mp = ensureMap();
+        // ждём CSS-переход дорожки грида: иначе invalidateSize замерит ещё нулевую ширину → серые тайлы
+        if (mp) setTimeout(() => { mp.invalidateSize(); syncMap(currentPageItems()); }, MAP_ANIM_MS);
+      }
+    }
+
+    // ═════════ ШАГ 5. Компактные карточки ═════════
+    // Состояние НЕ запоминается между загрузками: источник правды — константа COMPACT_CARDS,
+    // иначе сохранённое значение перекрыло бы флаг и «откат одной строкой» перестал бы работать.
+    // Тумблер в сайдбаре — для живого сравнения в пределах сессии.
+    function applyCompact(on) {
+      document.body.classList.toggle("layout-compact", on);
+    }
+
+    // ---- инициализация ----
+    // 6 чипов первого экрана
+    $("chips").innerHTML = HERO_CHIPS.map((q) => `
+      <button class="ex px-4 py-2.5 rounded-full bg-white text-[14px] text-ink/70
+                     ring-1 ring-transparent hover:ring-terra hover:text-terra hover:-translate-y-0.5
+                     transition-all shadow-[0_1px_12px_-7px_rgba(26,26,26,.35)]">${esc(q)}</button>`).join("");
+
+    // Полный список примеров — под катом (все 41 сверены с gold_queries.jsonl)
+    $("examples").innerHTML = COLLECTIONS.map((c) => `
+      <div class="mb-4">
+        <div class="text-[11px] font-semibold uppercase tracking-wide mb-2" style="color:${c.c}">${esc(c.t)}</div>
+        <div class="flex flex-wrap gap-2">
+          ${c.q.map((q) => `<button class="ex px-3 py-1.5 rounded-full text-[12px] bg-white text-ink/65
+             ring-1 ring-transparent hover:ring-terra hover:text-terra transition">${esc(q)}</button>`).join("")}
+        </div>
+      </div>`).join("");
+
+    $("moreEx").addEventListener("click", () => {
+      const on = $("more").classList.toggle("hidden");
+      $("moreEx").textContent = on ? "ещё примеры запросов ↓" : "свернуть примеры ↑";
+    });
+
+    // делегирование на всю секцию: чипы и полный список — динамические
+    $("hero").addEventListener("click", (e) => {
+      const b = e.target.closest(".ex");
+      if (b) { $("q").value = b.textContent.trim(); search(); }
+    });
+
+    // клики по пагинатору (делегирование — пагинатор перерисовывается)
+    $("pager").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-page]");
+      if (!b || b.disabled) return;
+      const pages = Math.ceil((LAST ? LAST.length : 0) / PAGE_SIZE);
+      const p = +b.dataset.page;
+      if (p < 1 || p > pages || p === PAGE) return;
+      PAGE = p;
+      renderResults();
+      $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    // клики по пагинатору внутри «Скрыто фильтром» — своё состояние, основную выдачу не трогаем
+    $("filtered").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-page]");
+      if (!b || b.disabled) return;
+      e.preventDefault();                       // клик внутри <summary>/<details> не должен его схлопывать
+      const fo = (LAST_D && LAST_D.filtered_out) || [];
+      const pages = Math.ceil(fo.length / PAGE_SIZE_F);
+      const p = +b.dataset.page;
+      if (p < 1 || p > pages || p === PAGE_F) return;
+      PAGE_F = p;
+      renderFiltered();
+    });
+
+    // Подсветка пина при наведении на карточку (и обратная сторона — в syncMap)
+    $("results").addEventListener("mouseover", (e) => {
+      const c = e.target.closest("[data-pid]");
+      if (c && !c.classList.contains("card-active")) highlight(c.dataset.pid, true);
+    });
+    $("results").addEventListener("mouseout", (e) => {
+      const c = e.target.closest("[data-pid]");
+      if (c && !c.contains(e.relatedTarget)) highlight(c.dataset.pid, false);
+    });
+
+    // ШАГ 1: логотип — возврат на стартовый экран (на нём же просто фокус в поиск)
+    $("brand").addEventListener("click", goHome);
+
+    // язычок dev-сайдбара: наведение выезжает (CSS), клик — закрепляет
+    $("devTab").addEventListener("click", () => {
+      const pinned = $("devbar").classList.toggle("pinned");
+      $("devArrow").textContent = pinned ? "›" : "‹";
+      $("devTab").title = pinned ? "Открепить настройки" : "Настройки разработчика · клик — закрепить";
+    });
+
+    // Dev Mode: класс на body — техэлементы проступают через opacity/transform, вёрстку не двигают
+    function applyDev(on) {
+      document.body.classList.toggle("dev", on);
+      lsSet(LS.dev, on ? "1" : "");
+    }
+    $("devmode").checked = lsGet(LS.dev) === "1";
+    applyDev($("devmode").checked);
+    $("devmode").addEventListener("change", () => applyDev($("devmode").checked));
+
+    // ШАГ 5: состояние на каждой загрузке задаёт константа, тумблер — для живого сравнения
+    $("compact").checked = COMPACT_CARDS;
+    applyCompact(COMPACT_CARDS);
+    $("compact").addEventListener("change", () => applyCompact($("compact").checked));
+
+    // ШАГ 6e: пилюли поверх скрытых select'ов (порядок — как в тулбаре)
+    buildPill("sort");
+    buildPill("fcat");
+    buildPill("frating");
+    buildPill("fdist", "Нужна геолокация: нажмите «📍 рядом со мной»");
+
+    // ШАГ 4: состояние карты помним между сессиями, дефолт — MAP_DEFAULT_ON
+    applyMapMode(lsGet(LS.map, MAP_DEFAULT_ON ? "1" : "0") === "1", false);
+    $("mapToggle").addEventListener("click", () => applyMapMode(!document.body.classList.contains("with-map"), true));
+
+    $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); search(); });
+
+    // смена принципа ранжирования / режима оценок / фильтров — сразу пересчёт (если запрос уже введён)
+    $("offline").addEventListener("change", () => {
+      OFFLINE = $("offline").checked;
+      applyRerankerSource();
+      if (!OFFLINE) loadRerankers();          // вернулись к бэкенду — список арок оттуда
+    });
+    for (const id of ["sort", "judge", "fcat", "frating", "fdist", "offline"])
+      $(id).addEventListener("change", () => { if ($("q").value.trim()) search(); });
+    // «почему подходит» не перезапускает поиск: блоки догружаются по страницам (/why) поверх выдачи
+    $("whyOn").addEventListener("change", () => {
+      if (!LAST) return;
+      if (WHY.lazy) {                          // вкл → дозагрузить недостающие, выкл → спрятать блоки
+        if ($("whyOn").checked) markWhyPending(LAST);
+        renderResults();
+      } else if (LAST_D && LAST_D.offline) renderResults();   // офлайн без имитации: why уже в фикстуре
+      else if ($("q").value.trim()) search();  // старый бэкенд: why приходит только с выдачей
+    });
+    // имитация задержек есть только офлайн — там и перезапускаем выдачу
+    $("simDelay").addEventListener("change", () => {
+      if ((OFFLINE || $("offline").checked) && $("q").value.trim()) search();
+    });
+    // ручной выбор пользователя важнее автовключения по /health
+    $("judge").addEventListener("change", () => { $("judge").dataset.touched = "1"; });
+    $("apiBtn").addEventListener("click", async () => { setApi($("api").value); await checkHealth(); await loadRerankers(); await loadCategories(); });
+
+    $("geo").addEventListener("click", () => {
+      if (!navigator.geolocation) { $("geo").textContent = "📍 гео недоступно"; return; }
+      $("geo").textContent = "📍 определяю…";
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          USER = { lat: p.coords.latitude, lng: p.coords.longitude };
+          $("geo").textContent = "📍 расстояние: вкл";
+          syncGeoPills(LAST_D);          // радиус-фильтр доступен, если место не задано в самом запросе
+          renderResults();                                              // пересчитать с расстоянием
+        },
+        () => { $("geo").textContent = "📍 доступ отклонён"; });
+    });
+
+    // плашка места: ✕ — искать по всему городу (geo:false для этого текста), «вернуть» — снова с местом
+    $("msg").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-geo]");
+      if (!b || !LAST_D) return;
+      GEO_OFF_FOR = b.dataset.geo === "off" ? normQ(LAST_D.query) : null;
+      search();
+    });
+
+    // мобильная карта: полноэкранный оверлей по кнопке
+    $("mapBtn").addEventListener("click", () => {
+      document.body.classList.add("map-open");
+      const m = ensureMap();
+      if (m) setTimeout(() => { m.invalidateSize(); syncMap(currentPageItems()); }, 60);
+    });
+    // плашка выбросов: показать всё, включая дальние точки
+    $("mapOutliers").addEventListener("click", () => {
+      fitToPoints(MAP_PTS.concat(GEO_PTS), true);
+      $("mapOutliers").hidden = true;
+    });
+    $("mapClose").addEventListener("click", () => document.body.classList.remove("map-open"));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.body.classList.remove("map-open"); });
+
+    // Готовые примеры выдачи (showcase.json) — статичны, работают ДО подключения бэкенда.
+    function showcaseCard(s) {
+      const badge = s.label === "good"
+        ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700">✓ хорошо</span>`
+        : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700">⚠ спорно</span>`;
+      const items = (s.results || []).map((r) => `
+        <div class="flex gap-2.5 items-center">
+          ${r.photo ? `<img src="${esc(r.photo)}" alt="" loading="lazy" onerror="this.remove()" class="w-10 h-10 object-cover rounded-lg shrink-0 bg-ink/5">` : ""}
+          <div class="min-w-0">
+            <div class="truncate text-[13px] font-medium">${esc(r.title || "")}</div>
+            <div class="truncate text-[11px] text-ink/45">${r.rating != null ? "★ " + r.rating + " · " : ""}${esc(r.categories || "")}</div>
+          </div>
+        </div>`).join("");
+      return `<div class="rounded-2xl bg-white p-4">
+        <div class="flex items-center gap-2 mb-3 flex-wrap"><span class="text-[13px] font-semibold">«${esc(s.query)}»</span> ${badge}</div>
+        <div class="space-y-2">${items}</div>
+        ${s.note ? `<div class="text-[11px] text-ink/40 mt-3">${esc(s.note)}</div>` : ""}
+      </div>`;
+    }
+    async function loadShowcase() {
+      try {
+        const data = await (await fetch("./showcase.json")).json();
+        if (!data || !data.length) return;
+        $("showcase").innerHTML =
+          `<div class="text-[11px] font-semibold uppercase tracking-wide text-ink/40 mb-3 text-center">Примеры выдачи</div>
+           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${data.map(showcaseCard).join("")}</div>`;
+      } catch (e) { /* нет файла — просто не показываем */ }
+    }
+
+    // показать явный URL в поле (если задан); пусто = тот же origin (фронт с бэкенда)
+    const _exp = (new URLSearchParams(location.search).get("api") || lsGet(LS.api, "") || "");
+    if (_exp) $("api").value = _exp;
+    // index.html?q=<запрос> → сразу искать (кликабельные примеры report.html). Адрес — разовая
+    // команда: чистим его сразу, иначе следующий поиск жил бы под чужим ?q=, а обновление
+    // страницы повторяло бы старый запрос. Зовём после checkHealth — к этому моменту известно,
+    // бэкенд это или офлайн.
+    function runUrlQuery() {
+      const p = new URLSearchParams(location.search);
+      const q = URL_QUERY_KEYS.map((k) => p.get(k)).find((v) => v && v.trim());
+      if (!q) return;
+      clearUrlState();
+      $("q").value = q.trim();
+      search();
+    }
+
+    loadFixtures()
+      .then(() => checkHealth())
+      .then((ok) => {
+        if (ok) { loadRerankers(); loadCategories(); }
+        else { categoriesFromFixtures(); }
+        applyRerankerSource();
+        runUrlQuery();
+      });
+    loadShowcase();
+  </script>
+</body>
+</html>

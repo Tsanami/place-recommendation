@@ -1,0 +1,143 @@
+schema: '2.0'
+stages:
+  clean_places:
+    cmd: PYTHONPATH=src:. python pipelines/data/cleaning/optimize_dataset.py 
+      --input "data/raw/apify/*.csv" data/raw/apify/items.json --output 
+      data/processed/places_clean.csv
+    deps:
+    - path: data/raw/apify
+      hash: md5
+      md5: a8c39dd651bde97b6b9e9da3366bbe98.dir
+      size: 72064596
+      nfiles: 9
+    - path: pipelines/data/cleaning/optimize_dataset.py
+      hash: md5
+      md5: cca0b6cbd5c925f9aba6fa85d252db61
+      size: 10445
+    outs:
+    - path: data/processed/places_clean.csv
+      hash: md5
+      md5: b992d0db77369807b6f40b01a6cc0950
+      size: 12740454
+  dedup_places:
+    cmd: PYTHONPATH=src:. python pipelines/data/cleaning/merge_dedup_datasets.py
+      --input data/processed/places_clean.csv --output data/processed/places.csv
+    deps:
+    - path: data/processed/places_clean.csv
+      hash: md5
+      md5: b992d0db77369807b6f40b01a6cc0950
+      size: 12740454
+    - path: pipelines/data/cleaning/merge_dedup_datasets.py
+      hash: md5
+      md5: a009a9b0c5bcb245c4eb0f3e8021dfea
+      size: 5573
+    outs:
+    - path: data/processed/places.csv
+      hash: md5
+      md5: 78936fe416bbfa212bc0a3c405681cd0
+      size: 13011489
+  merge_reviews:
+    cmd: PYTHONPATH=src:. python pipelines/data/indexing/merge_reviews.py 
+      --output data/processed/places_merged.csv
+    deps:
+    - path: data/processed/places.csv
+      hash: md5
+      md5: 78936fe416bbfa212bc0a3c405681cd0
+      size: 13011489
+    - path: data/raw/reviews_scraper/extra_photos_reviews.csv
+      hash: md5
+      md5: 5189382c79fe92122062382f6ab8bc3f
+      size: 114182909
+    - path: pipelines/data/indexing/merge_reviews.py
+      hash: md5
+      md5: e473e3f4608eef2e790c8b5b4caa2973
+      size: 2678
+    outs:
+    - path: data/processed/places_merged.csv
+      hash: md5
+      md5: 3ef81102a508be44324092fd199ead16
+      size: 75134337
+  build_index:
+    cmd: jupyter nbconvert --to notebook --execute 
+      pipelines/data/indexing/baseline.ipynb
+    deps:
+    - path: data/processed/places_merged.csv
+      hash: md5
+      md5: 3ef81102a508be44324092fd199ead16
+      size: 75134337
+    - path: pipelines/data/indexing/baseline.ipynb
+      hash: md5
+      md5: 01479d865b82945025aae7600eb517b9
+      size: 43316
+    outs:
+    - path: artifacts/indexes/jina-clip-v2
+      hash: md5
+      md5: 7ec069f5bd8e30cff4924ead612f5e98.dir
+      size: 461050558
+      nfiles: 11
+  place_maps:
+    cmd: PYTHONPATH=src:. python pipelines/data/enrichment/build_place_maps.py
+    deps:
+    - path: data/processed/places_merged.csv
+      hash: md5
+      md5: 3ef81102a508be44324092fd199ead16
+      size: 75134337
+    - path: pipelines/data/enrichment/build_place_maps.py
+      hash: md5
+      md5: 1d41de029d5e2e847b82aaef18337f85
+      size: 2141
+    outs:
+    - path: data/reference/geo_map.csv
+      hash: md5
+      md5: 928a391a399a4cbc4b8890384c261a27
+      size: 177067
+    - path: data/reference/photo_map.csv
+      hash: md5
+      md5: 0598a489d3bdd7c895afda1a52fb542f
+      size: 2961769
+  aspects_hours_map:
+    cmd: PYTHONPATH=src:. python 
+      pipelines/data/enrichment/build_aspects_hours_map.py
+    deps:
+    - path: artifacts/indexes/jina-clip-v2/places_metadata.csv
+      hash: md5
+      md5: a0688149725d7b1c4d9a82728fce3de3
+      size: 62132900
+    - path: data/raw/apify
+      hash: md5
+      md5: a8c39dd651bde97b6b9e9da3366bbe98.dir
+      size: 72064596
+      nfiles: 9
+    - path: pipelines/data/enrichment/build_aspects_hours_map.py
+      hash: md5
+      md5: a1e36a267dca6c5061685a309ecd357d
+      size: 5731
+    outs:
+    - path: data/reference/aspects_hours_map.csv
+      hash: md5
+      md5: 9874ffa0e8f0d43b6662a3ac30d56feb
+      size: 1365351
+  gazetteer:
+    cmd: PYTHONPATH=src:. python pipelines/data/enrichment/build_gazetteer.py
+    deps:
+    - path: artifacts/indexes/jina-clip-v2/places_metadata.csv
+      hash: md5
+      md5: a0688149725d7b1c4d9a82728fce3de3
+      size: 62132900
+    - path: data/raw/external/metro_hh.json
+      hash: md5
+      md5: b42e6ac74f52ab8d73eafc652909ec3c
+      size: 75837
+    - path: data/reference/geo_map.csv
+      hash: md5
+      md5: 928a391a399a4cbc4b8890384c261a27
+      size: 177067
+    - path: pipelines/data/enrichment/build_gazetteer.py
+      hash: md5
+      md5: ba5c1f0a69ff24af0f5f2bdbaf22e4b4
+      size: 28469
+    outs:
+    - path: data/reference/gazetteer.json
+      hash: md5
+      md5: 98d2fa9b18ee8bc7f6ddc185cdf77a8d
+      size: 289511

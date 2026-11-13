@@ -1,0 +1,7 @@
+# Оценка: gold, калибровка, стресс, судьи через API (Groq, Z.ai). Ставится ПОВЕРХ runtime.txt (07 и стресс грузят поиск).
+# vLLM-судья (pipelines/evaluation/judge/judge_local_kaggle.py) — ОТДЕЛЬНОЕ окружение на кластере: свой transformers.
+# Окружение стресс-прогона на кластере — pipelines/evaluation/stress/stress_requirements.txt (sbatch создаёт его сам).
+groq==1.5.0
+openai==2.44.0
+scipy==1.17.1
+scikit-learn==1.9.0

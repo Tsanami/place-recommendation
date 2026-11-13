@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "text": {
+   "ndcg@10": 0.203
+  },
+  "bm25": {
+   "ndcg@10": 0.314
+  },
+  "all_rrf": {
+   "ndcg@10": 0.264,
+   "recall@100": 0.8
+  }
+ },
+ "review_as_query": {
+  "bm25_recall@1": 0.973
+ },
+ "source": {
+  "variants": "вывод research/notebooks/vlms_comparison.ipynb (ячейки 16–19)"
+ },
+ "legacy": true
+}

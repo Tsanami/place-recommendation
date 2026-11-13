@@ -1,0 +1,26 @@
+{
+ "variants": {
+  "v3-glm": {
+   "map@10": 0.8915
+  },
+  "v2-glm": {
+   "map@10": 0.8873
+  },
+  "v2-qwen": {
+   "map@10": 0.8755
+  },
+  "v3-qwen": {
+   "map@10": 0.875
+  },
+  "frozen": {
+   "map@10": 0.8714
+  },
+  "v1": {
+   "map@10": 0.7058
+  }
+ },
+ "source": {
+  "variants": "docs/history/CLAUDE_2026-10-22.md («СТАРАЯ таблица на Qwen72B-CoT»)"
+ },
+ "legacy": true
+}

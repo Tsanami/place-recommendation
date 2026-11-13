@@ -1,0 +1,6 @@
+outs:
+- md5: 653e3c42c8179f66bacd2caa17b1edf5.dir
+  size: 1237570
+  nfiles: 6
+  hash: md5
+  path: calibration

@@ -1,0 +1,146 @@
+old_path,new_path,method,bytes,md5,note
+data/aspects_hours_map.csv,data/reference/aspects_hours_map.csv,git_mv,1365351,9874ffa0e8f0d43b6662a3ac30d56feb,
+data/photo_map.csv,data/reference/photo_map.csv,git_mv,2961769,0598a489d3bdd7c895afda1a52fb542f,
+data/geo_map.csv,data/reference/geo_map.csv,git_mv,177067,928a391a399a4cbc4b8890384c261a27,
+data/gazetteer.json,data/reference/gazetteer.json,git_mv,289467,e8655b952bb200bf94c0b9b2cc16da91,
+data/metro_hh.json,data/raw/external/metro_hh.json,git_mv,75837,b42e6ac74f52ab8d73eafc652909ec3c,снимок api.hh.ru/metro/1
+data/gold_queries.txt,data/gold/gold_set/gold_queries.txt,git_mv,4504,ecbd7233456f79a4809948e3a3ae7d76,
+data/stress_queries.jsonl,data/gold/stress/stress_queries.jsonl,git_mv,51571,07f7fa9a146e5236842802b80124888e,
+data/calib_200.jsonl,data/gold/calibration/calib_200.jsonl,git_mv,279373,456577e97c314f9e3c71cb443b67ab70,
+data/calib_200_key.jsonl,data/gold/calibration/calib_200_key.jsonl,git_mv,12152,31af74aaa2f7bfe6bbbf4942d89b575c,
+data/calib_200_rich.jsonl,data/gold/calibration/calib_200_rich.jsonl,git_mv,903985,b3ee72e6d285c19711e4a00ebaa0becd,
+data/human_labels.jsonl,data/gold/calibration/human_labels.jsonl,git_mv,13952,24afe2b866af77a07d5509e01883c3c7,
+data/human_labels_rich.jsonl,data/gold/calibration/human_labels_rich.jsonl,git_mv,13952,d9626c35935ad0355bc932ae4957064c,
+results/calib_kappa.json,research/experiments/evaluation/EXP-013-calibration-anchor-v1/results/calib_kappa.json,git_mv,3649,b5175c5a414c8714126610d4e5a1f23e,"пересчёт 2026-09-14 (d3ac325): тонкий якорь vs Groq-70B, κ 0.485"
+results/problem_clusters.json,research/experiments/evaluation/EXP-026-stress-set/results/problem_clusters.json,git_mv,215372,ab4ae47b4a662681f8c695acb036d48c,
+results/problem_clusters.md,research/experiments/evaluation/EXP-026-stress-set/results/problem_clusters.md,git_mv,16579,94594710f6000631f622471838455178,
+results/problem_clusters_numbers.md,research/experiments/evaluation/EXP-026-stress-set/results/problem_clusters_numbers.md,git_mv,11464,f7fcffd290e156c7187b4ae5c1dc80c6,
+data/apify_exports/dataset_yandex-maps-places-scraper.csv,data/raw/apify/dataset_yandex-maps-places-scraper.csv,copy,8975094,a38eb9f85ca4c1476f7d840e66756d70,
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-04-07-239.csv,data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-04-07-239.csv,copy,10342685,45ef2917b9ea48b89061769805b9ad57,
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-13-36-004.csv,data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-13-36-004.csv,copy,8984142,5ce7b163843f96e687230c7fd03f6a81,
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-15-51-167.csv,data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-15-51-167.csv,copy,3599198,479738af11f984e24c967cecf755614b,
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-26-33-848.csv,data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-26-33-848.csv,copy,13453134,64d9936928a31745c380063a71399c51,
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-50-05-190.csv,data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-50-05-190.csv,copy,9724657,a6dae39de758ac355e624a40c0679478,
+data/apify_exports/items.json,data/raw/apify/items.json,copy,10955125,727e302998e8d1540e221e3743b10ae5,
+data/apify_exports/dataset_spb_places_for_birthday.json,data/raw/apify/spb/dataset_spb_places_for_birthday.json,copy,5549890,3fcab3ae55e7cd0d065a7e079b44a0c2,"Петербург, в корпус не вошли"
+data/apify_exports/dataset_spb_tents.json,data/raw/apify/spb/dataset_spb_tents.json,copy,480671,851c276eca181dff1a2c396e29ca2297,"Петербург, в корпус не вошли"
+data/extra_photos_reviews.csv,data/raw/reviews_scraper/extra_photos_reviews.csv,copy,114182909,5189382c79fe92122062382f6ab8bc3f,Playwright-скрейпер отзывов/фото
+results.csv,data/raw/reviews_scraper/results_pilot_2026-06-04.csv,copy,15941589,452535523f26ad3377f459fb86c27d72,пилотный прогон скрейпера (1250 мест)
+data/places_clean.csv,data/processed/places_clean.csv,copy,12740454,b992d0db77369807b6f40b01a6cc0950,
+data/places.csv,data/processed/places.csv,copy,13011489,78936fe416bbfa212bc0a3c405681cd0,
+data/places_full_v4.csv,data/processed/places_full_v4.csv,copy,138235593,37d10650697a49d649a533266f5761d9,
+vectorized_output/merged.csv,data/processed/places_merged.csv,copy,75134337,3ef81102a508be44324092fd199ead16,== data/places_merged.csv (md5)
+data/human_labels_rich_audited.jsonl,data/gold/calibration/human_labels_rich_audited.jsonl,copy,14156,c8229ae3e8cd01e7316996b8e05a5f15,НЕЗАМЕНИМО: аудит якоря (κ 0.756)
+data/eval_llm.json,data/gold/legacy/eval_llm.json,copy,33655,c25bd4056de7f5b2dbe38481820c0869,"160 запросов, single-relevant"
+outputs_results/gold_queries.jsonl,data/gold/gold_set/gold_queries.jsonl,copy,7685,012e579a83565e6543daf0eed7bebfb3,qid ↔ текст
+gold_pool_full100.jsonl,data/gold/gold_set/gold_pool_full100.jsonl,copy,22534944,807c5f60d71b61a57535fa360142a424,67×100 = 6700 пар
+outputs_results/gold_pool.jsonl,data/gold/gold_set/legacy_pools/gold_pool.jsonl,copy,9113849,d02f68a09f6bd8b5d3aac9cad24b1d57,
+outputs_results/gold_pool_v2_20cand.jsonl,data/gold/gold_set/legacy_pools/gold_pool_v2_20cand.jsonl,copy,4425880,a39cf6149a7b52c2458f96b2e1f998f0,
+outputs_results/gold_pool_v3_new.jsonl,data/gold/gold_set/legacy_pools/gold_pool_v3_new.jsonl,copy,3896461,09f292f76374f6176ceccee510e5e07d,
+outputs_results/gold_pool_full_goldcrit.jsonl,data/gold/gold_set/legacy_pools/gold_pool_full_goldcrit.jsonl,copy,7285384,332e294fd432781332bb0866a80cad6d,
+outputs_results/gold_pool_qwen.jsonl,data/gold/gold_set/legacy_pools/gold_pool_qwen.jsonl,copy,2338806,a7030f66fcac66a80687d16dab2c1a5f,
+gold_pool_v3_rr.jsonl,data/gold/gold_set/legacy_pools/gold_pool_v3_rr.jsonl,copy,5763033,726e71376106be8c88267d2d4d57e127,
+gold_pool_glm_qwen_v3.jsonl,data/gold/gold_set/legacy_pools/gold_pool_glm_qwen_v3.jsonl,copy,3293642,dcea26ed9d4123a4d41fb51ec52a3023,
+vectorized_output/faiss_text.index,artifacts/indexes/jina-clip-v2/faiss_text.index,copy,29516058,ba456315837dff5d7ba619a42539a889,
+vectorized_output/faiss_photo_mean.index,artifacts/indexes/jina-clip-v2/faiss_photo_mean.index,copy,29171322,8d17cdb3351890e21db71b004d6076af,
+vectorized_output/places_metadata.csv,artifacts/indexes/jina-clip-v2/places_metadata.csv,copy,62132900,a0688149725d7b1c4d9a82728fce3de3,
+vectorized_output/bm25_cache.pkl,artifacts/indexes/jina-clip-v2/bm25_cache.pkl,copy,17543447,3ef1df6cd1aaea2da0ab54220e6ef3c7,
+vectorized_output/manifest.json,artifacts/indexes/jina-clip-v2/manifest.json,copy,192,a14626a2e6bb77ced8a4c4d23073d61b,
+vectorized_output/text_embeddings.npy,artifacts/indexes/jina-clip-v2/text_embeddings.npy,copy,29458560,7cc6d968b5eb470820b922bd44ba691d,
+vectorized_output/photo_mean_embeddings.npy,artifacts/indexes/jina-clip-v2/photo_mean_embeddings.npy,copy,29458560,6dcd0759d720acfb82843bd1d6d732de,
+vectorized_output/has_photo_mask.npy,artifacts/indexes/jina-clip-v2/has_photo_mask.npy,copy,7320,2d52beda49ae08f449ae9685332867b3,
+vectorized_output/per_photo_embeddings.npy,artifacts/indexes/jina-clip-v2/per_photo_embeddings.npy,copy,130216064,692735c27f4bcf77502704aa75dafbac,
+vectorized_output/faiss_per_photo.index,artifacts/indexes/jina-clip-v2/faiss_per_photo.index,copy,130470354,70bb2748793cfa359b3a7068f1622752,
+vectorized_output/photo_index_map.csv,artifacts/indexes/jina-clip-v2/photo_index_map.csv,copy,3075781,eea570c18269830533d1f84314e770a2,
+reranker_training/v1/train_data.jsonl,artifacts/training/reranker/v1/train_data.jsonl,copy,98904797,ec43cfafc76cffc9bf600f1e146dce6c,
+reranker_training/v1/train_data_clean.jsonl,artifacts/training/reranker/v1/train_data_clean.jsonl,copy,95030327,2b58ac1607bfabc95404be9df720b0a3,
+reranker_training/v2/train_bm25gold.jsonl,artifacts/training/reranker/v2/train_bm25gold.jsonl,copy,97646666,05bdf4591bf0f8e8c6911191f05bbb78,
+reranker_training/v2/train_bm25gold_debug.jsonl,artifacts/training/reranker/v2/train_bm25gold_debug.jsonl,copy,541392,b4901f265c6155139a32777dea3d562e,
+reranker_training/v2/train_llm03_glm.jsonl,artifacts/training/reranker/v2/train_llm03_glm.jsonl,copy,93150951,768597dbee2da06582c98964330181a6,
+reranker_training/v2/train_llm03_qwen72b.jsonl,artifacts/training/reranker/v2/train_llm03_qwen72b.jsonl,copy,93634283,e95ed27c85e87c7410484dd0cd02fe5d,
+reranker_training/v2/train_llm03_qwen72b_debug.jsonl,artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl,copy,2780972,982a929d0583c42c27d6247eb73b0e9e,
+reranker_training/v2/train_llm03_debug.jsonl,artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl,copy,2796337,a71cfa091bfd45b48c45fc95353281f8,переименован: это debug-файл GLM (4606 запросов = train_llm03_glm)
+reranker_training/v2/train_llm03.jsonl,artifacts/training/reranker/pilot/train_llm03_llama31-8b_50q.jsonl,copy,965717,3fd48cbe2e7d2caa1ef69fa852a8a32f,переименован: смоук-пилот на 50 запросах (судья llama-3.1-8b)
+reranker_training/v3/train_llm03_glm.jsonl,artifacts/training/reranker/v3/train_llm03_glm.jsonl,copy,93222129,05dc2eabfc0d3e0e3622e91f1dd19f37,
+reranker_training/v3/train_llm03_glm_debug.jsonl,artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl,copy,2702553,1486878cd3f26a35cfcc7fdde6711d57,
+reranker_training/v3/train_llm03_qwen72b.jsonl,artifacts/training/reranker/v3/train_llm03_qwen72b.jsonl,copy,92069374,061b01f98d7faffcaac1682f50925d54,
+reranker_training/v3/train_llm03_qwen72b_debug.jsonl,artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl,copy,2709404,136cfc510963574908b13f3ad83df73a,
+judge_files/judge_tasks.jsonl,artifacts/training/judge/tasks_train_thin.jsonl,copy,195579394,56c085c1f95666247b3afafd8784ee06,"139 290 пар (4643 запроса × 30), документ thin"
+judge_files/judge_cache_glm.jsonl,artifacts/training/judge/labels/glm-4.5-flash.jsonl,copy,29984408,4d51cfe0553b7f6a0b7b6a7bd81d4edd,"→ арки v2-glm, v3-glm"
+judge_files/judge_cache_qwen72b.jsonl,artifacts/training/judge/labels/qwen2.5-72b-awq.jsonl,copy,29984408,f7f24bce5dfe8ac7f376be204b3a3d86,"→ арки v2-qwen, v3-qwen"
+judge_files/judge_cache_train__llama_3_1_8b_instant.jsonl,artifacts/training/judge/labels/pilot/judge_cache_train__llama_3_1_8b_instant.jsonl,copy,314791,a3605ae86102c904d96ffd282af7bf13,пилоты выбора судьи (Groq)
+judge_files/judge_cache_train__llama_3_3_70b_versatile.jsonl,artifacts/training/judge/labels/pilot/judge_cache_train__llama_3_3_70b_versatile.jsonl,copy,101594,2550b66c14ef9ff5e765b91bbba67cd6,пилоты выбора судьи (Groq)
+judge_files/judge_cache_train__qwen_qwen3_6_27b.jsonl,artifacts/training/judge/labels/pilot/judge_cache_train__qwen_qwen3_6_27b.jsonl,copy,118425,4011ac8216f1510401633928bc5c3cc0,пилоты выбора судьи (Groq)
+judge_files/judge_tasks_gold.jsonl,artifacts/evaluation/judge/gold/tasks_full100.jsonl,copy,23412888,35f31e47943a05080ed3c675aa46dc1c,"задачи судьи для пула 67×100, документ judge"
+judge_files/judge_cache_goldcrit_llama_cot.jsonl,artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl,copy,233215,ccbf9823c8cd8a3644ec35c0256f2903,ОСНОВНЫЕ gold-оценки (q=qid)
+judge_files/judge_gold_llama_cot_bytext.jsonl,artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.bytext.jsonl,copy,1474615,0b56d085e129997ad042f0cea4c50e21,"те же оценки, q=текст"
+judge_files/judge_gold_llama_cot_bytext.jsonl.cot.jsonl,artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.reasoning.jsonl,copy,2647092,6ff130c65899744d778bc4aa9b02ed22,рассуждения CoT
+judge_files/judge_gold_qwen72b_cot_bytext.jsonl,artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_cot.bytext.jsonl,copy,1474615,72f96d3c7b10c8d3193b16d51f5af22d,
+judge_files/judge_cache_goldcrit_qwen72b.jsonl,artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_nocot.jsonl,copy,257392,6c8fdf2837f130ddf9df21d2eba87958,"без CoT, 7395 пар (6700 + 695 старых)"
+judge_files/judge_gold_qwen72b_bytext.jsonl,artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_nocot.bytext.subset.jsonl,copy,479381,0b4479bf9c65677ff113432ecae14ee4,"подмножество (2190) строкой выше, q=текст"
+judge_files/judge_cache.jsonl,artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl,copy,70591,5a0c52e10c565276ad2eee51bf9649dc,"Groq, ранняя рубрика, документ thin; база calib_200_key"
+judge_files/judge_tasks_calib200.jsonl,artifacts/evaluation/judge/calibration/tasks_calib200.jsonl,copy,646414,c7b59f17c94651144e427f4ca103a04a,brief побайтно = что видел человек
+judge_files/judge_cache_calib200_cot.jsonl,artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl,copy,6952,2750f78411e29bc3aa993f8681dc3445,
+judge_files/judge_calib200_cot_bytext.jsonl.cot.jsonl,artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.reasoning.jsonl,copy,74311,010dce3b5a599117a4e2ba0e02cfb870,
+judge_files/judge_cache_calib200_llama_cot.jsonl,artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl,copy,6952,eec71385c9b023c197f945cab529385a,
+judge_files/judge_calib200_llama_cot_bytext.jsonl.cot.jsonl,artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.reasoning.jsonl,copy,92015,1c83742fd3ae5bff9e8431240302e677,
+judge_files/judge_stress_llama_cot_bytext.jsonl,artifacts/evaluation/judge/stress/labels/llama-3.3-70b-awq_cot.bytext.jsonl,copy,574632,ed68bebbf20ef4044f1536fa9d59df3d,
+judge_files/judge_stress_llama_cot_bytext.jsonl.cot.jsonl,artifacts/evaluation/judge/stress/labels/llama-3.3-70b-awq_cot.reasoning.jsonl,copy,1217155,ab90f2bfe72fa53c3452d0029bdfb9d8,
+outputs_results/judge_cache_llama70b.jsonl,artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl,copy,51113,da45a08396b4da6b16ad325ddf827bfe,
+outputs_results/judge_cache_full_llama8b.jsonl,artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl,copy,51113,2e62d54535a1a2336ba36be5bd7b6bb5,
+stability_4459/run1.jsonl,artifacts/evaluation/runs/EXP-017/run1.jsonl,copy,38480,c47117e7705b0e9ac3f696ff269d91f4,задача Slurm 4459
+stability_4459/run1.jsonl.cot.jsonl,artifacts/evaluation/runs/EXP-017/run1.reasoning.jsonl,copy,64392,a618e9f089102bc879ff018d68543272,
+stability_4459/run2.jsonl,artifacts/evaluation/runs/EXP-017/run2.jsonl,copy,38480,c47117e7705b0e9ac3f696ff269d91f4,задача Slurm 4459
+stability_4459/run2.jsonl.cot.jsonl,artifacts/evaluation/runs/EXP-017/run2.reasoning.jsonl,copy,64392,a618e9f089102bc879ff018d68543272,
+stability_4459/run3.jsonl,artifacts/evaluation/runs/EXP-017/run3.jsonl,copy,38480,c47117e7705b0e9ac3f696ff269d91f4,задача Slurm 4459
+stability_4459/run3.jsonl.cot.jsonl,artifacts/evaluation/runs/EXP-017/run3.reasoning.jsonl,copy,64392,a618e9f089102bc879ff018d68543272,
+stability_4459/perm.jsonl,artifacts/evaluation/runs/EXP-017/perm.jsonl,copy,38480,a076105758a9585539be5f79cb116125,задача Slurm 4459
+stability_4459/perm.jsonl.cot.jsonl,artifacts/evaluation/runs/EXP-017/perm.reasoning.jsonl,copy,63800,78b5fcdf7611aa951cdded831d568f7a,
+results/stress_runs/run_off.jsonl,artifacts/evaluation/runs/EXP-026/run_off.jsonl,copy,1721571,5dc72dae21ef92e9fc042bdf4a67a76d,
+results/stress_runs/run_on.jsonl,artifacts/evaluation/runs/EXP-026/run_on.jsonl,copy,372858,eff47efea452e9f2098fb8dd69fce05b,
+results/stress_runs/judge_tasks_stress.jsonl,artifacts/evaluation/runs/EXP-026/judge_tasks_stress.jsonl,copy,12249945,c438fdf9ad1ffe74396714631b0d8eae,
+results/stress_runs/judge_tasks_stress.jsonl.meta.json,artifacts/evaluation/runs/EXP-026/judge_tasks_stress.jsonl.meta.json,copy,260,76eed5b927ac6c3e5211bb398772974c,
+results/stress_runs/judge_queries_stress.jsonl,artifacts/evaluation/runs/EXP-026/judge_queries_stress.jsonl,copy,14527,5cea367586c29b57dbab000f7ca3ccd7,
+results/ablation_prod_frozen.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_frozen.json,copy,615,ccb81361185ac9ba4f126ce95eb83df6,
+results/ablation_prod_v1.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v1.json,copy,629,45955458fb9155998c9620b605613d61,
+results/ablation_prod_v2-bm25gold.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v2-bm25gold.json,copy,636,88971c2675e3a380e743c34b88c9eebf,
+results/ablation_prod_v2-glm.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v2-glm.json,copy,631,74caf48e1a7e0763d00ebff0536fcad0,
+results/ablation_prod_v2-qwen.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v2-qwen.json,copy,634,4dc5469ed9b1e4cbb8fbf17fef6aae3c,
+results/ablation_prod_v3-glm.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v3-glm.json,copy,630,768c65b74c44b0f713db79dc91c8a291,
+results/ablation_prod_v3-qwen.json,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v3-qwen.json,copy,633,c428e0db5e2beb5218a66c2fe5ec55f8,
+results/ablation_raw_v1.json,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v1.json,copy,627,c1803317788c004e042dcc88df6a4159,
+results/ablation_raw_v2-bm25gold.json,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v2-bm25gold.json,copy,635,374de4b0121542cb84ec75453f6e1687,
+results/ablation_raw_v2-glm.json,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v2-glm.json,copy,631,0590a35160f95317b3a4b287cf8315fd,
+results/ablation_raw_v2-qwen.json,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v2-qwen.json,copy,633,8c5025014c9daff00233972c97cdf834,
+results/ablation_raw_v3-glm.json,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v3-glm.json,copy,629,487f9bc650de6c0a6327e092cea927e5,
+results/ablation_raw_v3-qwen.json,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v3-qwen.json,copy,630,6790509a5b709d98af8b07c39d57e827,
+results/ablation_prod.md,research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod.md,copy,1503,cbed4b54c8a7778f83f8bbd5c8ed04e7,
+results/ablation_raw.md,research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw.md,copy,1484,bb729ea09e2a7010c399b10b53800a1a,строка frozen — только тут (json на кластере)
+results/calib_kappa_cot_bytext.json,research/experiments/evaluation/EXP-018-calibration-rich-qwen/results/calib_kappa_cot_bytext.json.EMPTY,copy,906,efe961f877f04a8b6643e6a5a20a60d9,"НЕВЕРНЫЙ ПРОГОН: n=0 (кэш q=текст подан в скрипт, ждущий q=qid)"
+results/calib_kappa_rich_cot.json,research/experiments/evaluation/EXP-018-calibration-rich-qwen/results/calib_kappa_rich_cot.json,copy,3648,71960921d397339af0935b09b056dc3f,
+results/calib_kappa_rich_llama_cot.json,research/experiments/evaluation/EXP-019-calibration-rich-llama/results/calib_kappa_rich_llama_cot.json,copy,3650,cd6e610ae0e458d7a743c5372862c312,
+results/calib_kappa_rich_llama_cot_audited.json,research/experiments/evaluation/EXP-021-anchor-audit/results/calib_kappa_rich_llama_cot_audited.json,copy,3648,5d662141c730c0912ce4f160272b108d,
+results/calib_kappa_rich_qwen_cot_audited.json,research/experiments/evaluation/EXP-021-anchor-audit/results/calib_kappa_rich_qwen_cot_audited.json.INVALID,copy,3648,041e2a64d9a59bc423aeeb66da18687c,НЕВЕРНО: посчитан на НЕаудированных метках (mean_human 2.015); на аудированных κ Qwen = 0.477
+rrf_sweep.json,research/experiments/retrieval/EXP-006-rrf-sweep/results/rrf_sweep.json,copy,48459,8ee012bce3bc0a83223409fabb4a92fe,
+outputs_results/result.json,research/experiments/retrieval/EXP-001-encoder-choice/results/result.json,copy,485,3111d0e8e7a15e61bf96a58d6182c034,
+outputs_results/experiments_log.csv,research/experiments/retrieval/EXP-001-encoder-choice/results/experiments_log.csv,copy,258,1ee1df40bb98753086bc630fda2154af,
+outputs_results/judge_results_llama70b.json,research/experiments/evaluation/EXP-007-llm-judge-evalllm/results/judge_results_llama70b.json,copy,7394,e8ba095f0ecea159f165e018daa777eb,
+outputs_results/judge_results_llama8b.json,research/experiments/evaluation/EXP-007-llm-judge-evalllm/results/judge_results_llama8b.json,copy,7617,eca38c6ddc410eb3d6187942cdb24dc5,
+notebookes/baseline.ipynb,research/notebooks/baseline_with_outputs.ipynb,copy,63349072,704ae38966a4d101fc0608ff3f3a627b,оригинал с выходами (в git — без выходов)
+notebookes/danya_pro_analysis.ipynb,research/notebooks/danya_pro_analysis.ipynb,copy,257106,6156c856d26284631a7e07972dbac4e5,был неотслеживаемым
+CLAUDE.md,docs/history/CLAUDE_2026-10-22.md,copy,100099,44d207c91cd19b3d3a169fb13f74c50d,дословно
+README.md,docs/history/README_2026-10-02.md,copy,35671,835820df267ae7667eb8760a3e42b50b,"дословно, устарел"
+docs/architecture_review.md,docs/history/architecture_review_2026-10-21.md,copy,16343,b9101559ef368e07ce889632b5c9f557,
+docs/old/CLAUDE_CODE_TASKS.md,docs/history/CLAUDE_CODE_TASKS.md,copy,9355,010ad32d65dd7ba257405168562062de,
+docs/old/CLAUDE_CODE_TASKS_hard_negatives.md,docs/history/CLAUDE_CODE_TASKS_hard_negatives.md,copy,13731,5d6e8876d120640f400ce5da5888220e,
+docs/old/calibration_plan.md,docs/methodology/calibration_plan.md,copy,6035,7f4541df8fb502bbf20e16801c61cfc1,пред-регистрация калибровки; на него ссылаются скрипты
+docs/why_index_frozen.md,docs/architecture/why_index_frozen.md,copy,12027,bf1626e9a520daca5b0af07f2aeb93df,
+frontend-html/README.md,apps/web/README.md,copy,1289,33e25c6f02d8ba51f5892be10ab2dd46,
+frontend-html/fixtures.json,apps/web/fixtures.json,copy,6828651,7fd1d4ac813a356fe2f09263b7df473e,УСТАРЕЛ: собран до карты Часы/Аспекты в git
+papers/2309.07682v1.pdf,docs/references/papers/2309.07682v1.pdf,copy,1283282,14af9a325ade9ae83f8518d9144ab8f7,
+papers/2401.14194v3.pdf,docs/references/papers/2401.14194v3.pdf,copy,1362871,180eee8570b21af0c0f252e0e653d110,
+papers/2404.00579v2.pdf,docs/references/papers/2404.00579v2.pdf,copy,839316,a2d573c09c28dbe614ef53987914fc2b,
+papers/2603.17540v1.pdf,docs/references/papers/2603.17540v1.pdf,copy,1495797,a5035b1797f8af240a8472c0668fabfd,
+papers/2604.03949v1.pdf,docs/references/papers/2604.03949v1.pdf,copy,555548,8f864fca2ecf0f7be544426646c86a43,
+papers/3539618.3591884.pdf,docs/references/papers/3539618.3591884.pdf,copy,1384734,b868d6a4174e7d7d9d078cc3978b90df,
+.env,.env,copy,887,a35d7294e5096513bc2f1181dfded6d7,"секреты: только локально, вне git и DVC"

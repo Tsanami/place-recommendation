@@ -1,0 +1,25 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-004
+name: reranker-ft-v1
+category: reranking
+research_question: Даёт ли дообучение реранкера (арка v1) прирост поверх готового?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: EXP-003:frozen
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- artifacts/training/reranker/v1/train_data_clean.jsonl
+- data/gold/legacy/eval_llm.json
+models:
+  encoder: jina-clip-v2
+  reranker: v1
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E04
+  date: 2026-06…07

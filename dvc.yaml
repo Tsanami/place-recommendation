@@ -1,0 +1,83 @@
+# Конвейер данных: сырьё Apify → корпус → индекс → справочники сервиса.
+# Граф восстановлен по реальным чтениям/записям кода и подтверждён (docs/architecture/data_and_artifacts.md):
+#   живые стадии перезапускались 2026-11-13 и дали ПОБАЙТНО те же файлы;
+#   frozen — то, что нельзя перезапустить локально побайтно (GPU в Colab, другая версия pandas): dvc repro их
+#   пропускает, а dvc.lock хранит хеши архивных версий, по которым построены индекс и все оценки.
+# Оценка, обучение и эксперименты сюда НЕ входят: у них свой учёт (python -m tools.experiments).
+# Команды — из корня репо; PYTHONPATH задан в самой команде.
+
+stages:
+  clean_places:
+    # 6 выгрузок Apify + items.json → ~19 полей, дедуп по placeId. Питерские выгрузки (spb/) в корпус не входили
+    # (появились после сборки — см. время файлов в docs/architecture/data_and_artifacts.md).
+    cmd: >-
+      PYTHONPATH=src:. python pipelines/data/cleaning/optimize_dataset.py
+      --input "data/raw/apify/*.csv" data/raw/apify/items.json --output data/processed/places_clean.csv
+    deps:
+      - pipelines/data/cleaning/optimize_dataset.py
+      - data/raw/apify
+    outs:
+      - data/processed/places_clean.csv
+
+  dedup_places:
+    # дедуп по placeId + found_by_queries (в places.csv у всех строк _source_file = places_clean.csv)
+    cmd: >-
+      PYTHONPATH=src:. python pipelines/data/cleaning/merge_dedup_datasets.py
+      --input data/processed/places_clean.csv --output data/processed/places.csv
+    deps:
+      - pipelines/data/cleaning/merge_dedup_datasets.py
+      - data/processed/places_clean.csv
+    outs:
+      - data/processed/places.csv
+
+  merge_reviews:
+    # места + отзывы/фото (скрейпер Playwright) → pid = номер строки. Выполнялось в ноутбуке (ячейка 5) в Colab;
+    # скрипт воспроизводит содержимое, но 9 значений totalScore pandas Colab форматировал иначе → frozen.
+    frozen: true
+    cmd: >-
+      PYTHONPATH=src:. python pipelines/data/indexing/merge_reviews.py --output data/processed/places_merged.csv
+    deps:
+      - pipelines/data/indexing/merge_reviews.py
+      - data/processed/places.csv
+      - data/raw/reviews_scraper/extra_photos_reviews.csv
+    outs:
+      - data/processed/places_merged.csv
+
+  build_index:
+    # jina-clip-v2 (GPU, Colab T4) → FAISS текст/фото, эмбеддинги, places_metadata.csv (истина по pid, text_block);
+    # bm25_cache.pkl дописывается place_search.artifacts.load_context при первом запуске. Ноутбук, не скрипт → frozen.
+    frozen: true
+    cmd: jupyter nbconvert --to notebook --execute pipelines/data/indexing/baseline.ipynb   # Colab, GPU
+    deps:
+      - pipelines/data/indexing/baseline.ipynb
+      - data/processed/places_merged.csv
+    outs:
+      - artifacts/indexes/jina-clip-v2
+
+  place_maps:
+    cmd: PYTHONPATH=src:. python pipelines/data/enrichment/build_place_maps.py
+    deps:
+      - pipelines/data/enrichment/build_place_maps.py
+      - data/processed/places_merged.csv
+    outs:
+      - data/reference/photo_map.csv
+      - data/reference/geo_map.csv
+
+  aspects_hours_map:
+    cmd: PYTHONPATH=src:. python pipelines/data/enrichment/build_aspects_hours_map.py
+    deps:
+      - pipelines/data/enrichment/build_aspects_hours_map.py
+      - data/raw/apify
+      - artifacts/indexes/jina-clip-v2/places_metadata.csv
+    outs:
+      - data/reference/aspects_hours_map.csv
+
+  gazetteer:
+    cmd: PYTHONPATH=src:. python pipelines/data/enrichment/build_gazetteer.py
+    deps:
+      - pipelines/data/enrichment/build_gazetteer.py
+      - data/raw/external/metro_hh.json
+      - artifacts/indexes/jina-clip-v2/places_metadata.csv
+      - data/reference/geo_map.csv
+    outs:
+      - data/reference/gazetteer.json

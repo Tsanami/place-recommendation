@@ -1,0 +1,266 @@
+source_path,bytes,md5,status,where
+.DS_Store,14340,,исключён,служебный файл macOS
+.env,887,a35d7294e5096513bc2f1181dfded6d7,есть (md5),.env
+.gitignore,4211,a6256bf3b8477d0b1d29327226bed0bd,в истории git,код перенесён/поправлен; исходная версия — в истории
+CLAUDE.md,100099,44d207c91cd19b3d3a169fb13f74c50d,есть (md5),docs/history/CLAUDE_2026-10-22.md
+CONTEXT.md,6795,75d7b921ef6768f4632a661289da253a,в истории git,код перенесён/поправлен; исходная версия — в истории
+README.md,35671,835820df267ae7667eb8760a3e42b50b,есть (md5),docs/history/README_2026-10-02.md
+backend/__init__.py,0,d41d8cd98f00b204e9800998ecf8427e,есть (md5),apps/api/__init__.py; pipelines/data/scraping/__init__.py; src/place_search/__init__.py
+backend/api.py,11925,5e2e0f10a666993d38b9014af8c2f28e,в истории git,код перенесён/поправлен; исходная версия — в истории
+build_llm_evalset.py,14942,7091605e3db2d4eb371505a32da83200,есть (md5),research/legacy_code/build_llm_evalset.py
+build_llm_evalset_locally.py,10079,553b8f97d6e7253c3d3f579c5a3c3826,есть (md5),research/legacy_code/build_llm_evalset_locally.py
+configs/pipeline.yaml,1357,4e2bf7ea4a64335281a0362c42e7d440,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/.DS_Store,6148,,исключён,служебный файл macOS
+data/apify_exports/dataset_spb_places_for_birthday.json,5549890,3fcab3ae55e7cd0d065a7e079b44a0c2,есть (md5),data/raw/apify/spb/dataset_spb_places_for_birthday.json
+data/apify_exports/dataset_spb_tents.json,480671,851c276eca181dff1a2c396e29ca2297,есть (md5),data/raw/apify/spb/dataset_spb_tents.json
+data/apify_exports/dataset_yandex-maps-places-scraper.csv,8975094,a38eb9f85ca4c1476f7d840e66756d70,есть (md5),data/raw/apify/dataset_yandex-maps-places-scraper.csv
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-04-07-239.csv,10342685,45ef2917b9ea48b89061769805b9ad57,есть (md5),data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-04-07-239.csv
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-13-36-004.csv,8984142,5ce7b163843f96e687230c7fd03f6a81,есть (md5),data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-13-36-004.csv
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-15-51-167.csv,3599198,479738af11f984e24c967cecf755614b,есть (md5),data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-15-51-167.csv
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-26-33-848.csv,13453134,64d9936928a31745c380063a71399c51,есть (md5),data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-26-33-848.csv
+data/apify_exports/dataset_yandex-maps-places-scraper_2026-06-05_11-50-05-190.csv,9724657,a6dae39de758ac355e624a40c0679478,есть (md5),data/raw/apify/dataset_yandex-maps-places-scraper_2026-06-05_11-50-05-190.csv
+data/apify_exports/items.json,10955125,727e302998e8d1540e221e3743b10ae5,есть (md5),data/raw/apify/items.json
+data/aspects_hours_map.csv,1365351,9874ffa0e8f0d43b6662a3ac30d56feb,есть (md5),data/reference/aspects_hours_map.csv
+data/build_aspects_hours_map.py,5415,36e6b857806d31b4622649a34f7d96b6,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/build_gazetteer.py,28097,0373603323320c46fa2d5bd12dd04d70,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/calib_200.jsonl,279373,456577e97c314f9e3c71cb443b67ab70,есть (md5),data/gold/calibration/calib_200.jsonl
+data/calib_200_key.jsonl,12152,31af74aaa2f7bfe6bbbf4942d89b575c,есть (md5),data/gold/calibration/calib_200_key.jsonl
+data/calib_200_rich.jsonl,903985,b3ee72e6d285c19711e4a00ebaa0becd,есть (md5),data/gold/calibration/calib_200_rich.jsonl
+data/eval_llm.json,33655,c25bd4056de7f5b2dbe38481820c0869,есть (md5),data/gold/legacy/eval_llm.json
+data/extra_photos_reviews.csv,114182909,5189382c79fe92122062382f6ab8bc3f,есть (md5),data/raw/reviews_scraper/extra_photos_reviews.csv
+data/gazetteer.json,289467,e8655b952bb200bf94c0b9b2cc16da91,есть (md5),tests/fixtures/gazetteer.json
+data/geo_map.csv,177067,928a391a399a4cbc4b8890384c261a27,есть (md5),data/reference/geo_map.csv
+data/gold_queries.txt,4504,ecbd7233456f79a4809948e3a3ae7d76,есть (md5),data/gold/gold_set/gold_queries.txt; tests/fixtures/gold_queries.txt
+data/human_labels.jsonl,13952,24afe2b866af77a07d5509e01883c3c7,есть (md5),data/gold/calibration/human_labels.jsonl
+data/human_labels_rich.jsonl,13952,d9626c35935ad0355bc932ae4957064c,есть (md5),data/gold/calibration/human_labels_rich.jsonl
+data/human_labels_rich_audited.jsonl,14156,c8229ae3e8cd01e7316996b8e05a5f15,есть (md5),data/gold/calibration/human_labels_rich_audited.jsonl
+data/make_full_dataset.py,6180,6cb100328089fff7f31dab76ac66c3ea,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/merge_dedup_datasets.py,5317,1d013607420d08d33d9f6136e735ca86,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/metro_hh.json,75837,b42e6ac74f52ab8d73eafc652909ec3c,есть (md5),data/raw/external/metro_hh.json
+data/optimize_dataset.py,10065,6a2282b51b2102e058b81e13f0fc4d14,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/photo_map.csv,2961769,0598a489d3bdd7c895afda1a52fb542f,есть (md5),data/reference/photo_map.csv
+data/places.csv,13011489,78936fe416bbfa212bc0a3c405681cd0,есть (md5),data/processed/places.csv
+data/places_clean.csv,12740454,b992d0db77369807b6f40b01a6cc0950,есть (md5),data/processed/places_clean.csv
+data/places_full_v4.csv,138235593,37d10650697a49d649a533266f5761d9,есть (md5),data/processed/places_full_v4.csv
+data/places_merged.csv,75134337,3ef81102a508be44324092fd199ead16,есть (md5),data/processed/places_merged.csv
+data/sanitize_train_data.py,4436,14acd3853f18efa3b139ddcf4d723682,в истории git,код перенесён/поправлен; исходная версия — в истории
+data/stress_queries.jsonl,51571,07f7fa9a146e5236842802b80124888e,есть (md5),data/gold/stress/stress_queries.jsonl
+data/upload_to_hf.py,6331,f14ce3f6a343b4057c43cbff6aae765a,есть (md5),tools/upload_public_corpus.py
+docs/adr/0001-text-block-source-of-truth.md,1733,114bda82e6815ec5331379417160b363,есть (md5),docs/adr/0001-text-block-source-of-truth.md
+docs/architecture_review.md,16343,b9101559ef368e07ce889632b5c9f557,есть (md5),docs/history/architecture_review_2026-10-21.md
+docs/old/CLAUDE_CODE_TASKS.md,9355,010ad32d65dd7ba257405168562062de,есть (md5),docs/history/CLAUDE_CODE_TASKS.md
+docs/old/CLAUDE_CODE_TASKS_hard_negatives.md,13731,5d6e8876d120640f400ce5da5888220e,есть (md5),docs/history/CLAUDE_CODE_TASKS_hard_negatives.md
+docs/old/calibration_plan.md,6035,7f4541df8fb502bbf20e16801c61cfc1,есть (md5),docs/history/calibration_plan_2026-08-01.md
+docs/search_contract.md,34669,b74d881510866fb42ae313f42b69b1dc,в истории git,код перенесён/поправлен; исходная версия — в истории
+docs/why_index_frozen.md,12027,bf1626e9a520daca5b0af07f2aeb93df,есть (md5),docs/history/why_index_frozen_2026-09-23.md
+frontend-html/README.md,1289,33e25c6f02d8ba51f5892be10ab2dd46,есть (md5),docs/history/frontend-html_README.md
+frontend-html/fixtures.json,6828651,7fd1d4ac813a356fe2f09263b7df473e,есть (md5),apps/web/fixtures.json
+frontend-html/index.html,141664,fed523e43e9919421854764f983f38cc,в истории git,код перенесён/поправлен; исходная версия — в истории
+frontend-html/ranking_metrics.js,3522,8e415f52640c67d8d9e7fd0d255ff771,в истории git,код перенесён/поправлен; исходная версия — в истории
+frontend-html/report.html,9334,9145ce03d68a5063f1ffef3e302e2b80,в истории git,код перенесён/поправлен; исходная версия — в истории
+frontend-html/showcase.json,5812,8e0421e9f1ce5f85c35f41049a115ac9,есть (md5),apps/web/showcase.json
+frontend-html/stress_report.json,12813,6b3c1c475877f084a27134765e23770e,есть (md5),apps/web/stress_report.json
+gold_criteria.md,18534,6cc9623271532c2a3648ae08fe6a2943,есть (md5),configs/evaluation/gold_criteria.md
+gold_pool_full100.jsonl,22534944,807c5f60d71b61a57535fa360142a424,есть (md5),data/gold/gold_set/gold_pool_full100.jsonl
+gold_pool_glm_qwen_v3.jsonl,3293642,dcea26ed9d4123a4d41fb51ec52a3023,есть (md5),data/gold/gold_set/legacy_pools/gold_pool_glm_qwen_v3.jsonl
+gold_pool_v3_rr.jsonl,5763033,726e71376106be8c88267d2d4d57e127,есть (md5),data/gold/gold_set/legacy_pools/gold_pool_v3_rr.jsonl
+judge_files/judge_cache.jsonl,70591,5a0c52e10c565276ad2eee51bf9649dc,есть (md5),artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl
+judge_files/judge_cache_calib200_cot.jsonl,6952,2750f78411e29bc3aa993f8681dc3445,есть (md5),artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.jsonl
+judge_files/judge_cache_calib200_llama_cot.jsonl,6952,eec71385c9b023c197f945cab529385a,есть (md5),artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
+judge_files/judge_cache_glm.jsonl,29984408,4d51cfe0553b7f6a0b7b6a7bd81d4edd,есть (md5),artifacts/training/judge/labels/glm-4.5-flash.jsonl
+judge_files/judge_cache_goldcrit_llama_cot.jsonl,233215,ccbf9823c8cd8a3644ec35c0256f2903,есть (md5),artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl
+judge_files/judge_cache_goldcrit_qwen72b.jsonl,257392,6c8fdf2837f130ddf9df21d2eba87958,есть (md5),artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_nocot.jsonl
+judge_files/judge_cache_qwen72b.jsonl,29984408,f7f24bce5dfe8ac7f376be204b3a3d86,есть (md5),artifacts/training/judge/labels/qwen2.5-72b-awq.jsonl
+judge_files/judge_cache_train__llama_3_1_8b_instant.jsonl,314791,a3605ae86102c904d96ffd282af7bf13,есть (md5),artifacts/training/judge/labels/pilot/judge_cache_train__llama_3_1_8b_instant.jsonl
+judge_files/judge_cache_train__llama_3_3_70b_versatile.jsonl,101594,2550b66c14ef9ff5e765b91bbba67cd6,есть (md5),artifacts/training/judge/labels/pilot/judge_cache_train__llama_3_3_70b_versatile.jsonl
+judge_files/judge_cache_train__qwen_qwen3_6_27b.jsonl,118425,4011ac8216f1510401633928bc5c3cc0,есть (md5),artifacts/training/judge/labels/pilot/judge_cache_train__qwen_qwen3_6_27b.jsonl
+judge_files/judge_calib200_cot_bytext.jsonl.cot.jsonl,74311,010dce3b5a599117a4e2ba0e02cfb870,есть (md5),artifacts/evaluation/judge/calibration/labels/qwen2.5-72b-awq_cot.reasoning.jsonl
+judge_files/judge_calib200_llama_cot_bytext.jsonl.cot.jsonl,92015,1c83742fd3ae5bff9e8431240302e677,есть (md5),artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.reasoning.jsonl
+judge_files/judge_gold_llama_cot_bytext.jsonl,1474615,0b56d085e129997ad042f0cea4c50e21,есть (md5),artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.bytext.jsonl
+judge_files/judge_gold_llama_cot_bytext.jsonl.cot.jsonl,2647092,6ff130c65899744d778bc4aa9b02ed22,есть (md5),artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.reasoning.jsonl
+judge_files/judge_gold_qwen72b_bytext.jsonl,479381,0b4479bf9c65677ff113432ecae14ee4,есть (md5),artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_nocot.bytext.subset.jsonl
+judge_files/judge_gold_qwen72b_cot_bytext.jsonl,1474615,72f96d3c7b10c8d3193b16d51f5af22d,есть (md5),artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_cot.bytext.jsonl
+judge_files/judge_stress_llama_cot_bytext.jsonl,574632,ed68bebbf20ef4044f1536fa9d59df3d,есть (md5),artifacts/evaluation/judge/stress/labels/llama-3.3-70b-awq_cot.bytext.jsonl
+judge_files/judge_stress_llama_cot_bytext.jsonl.cot.jsonl,1217155,ab90f2bfe72fa53c3452d0029bdfb9d8,есть (md5),artifacts/evaluation/judge/stress/labels/llama-3.3-70b-awq_cot.reasoning.jsonl
+judge_files/judge_tasks.jsonl,195579394,56c085c1f95666247b3afafd8784ee06,есть (md5),artifacts/training/judge/tasks_train_thin.jsonl
+judge_files/judge_tasks_calib200.jsonl,646414,c7b59f17c94651144e427f4ca103a04a,есть (md5),artifacts/evaluation/judge/calibration/tasks_calib200.jsonl
+judge_files/judge_tasks_gold.jsonl,23412888,35f31e47943a05080ed3c675aa46dc1c,есть (md5),artifacts/evaluation/judge/gold/tasks_full100.jsonl
+notebookes/EDA.ipynb,1777944,3b910dd534a0682bf6a49a8663434f05,есть (md5),research/notebooks/EDA.ipynb
+notebookes/EDA_only_coffee.ipynb,329941,a0219b97f9bcd65547ba467385779a9a,есть (md5),research/notebooks/EDA_only_coffee.ipynb
+notebookes/EDA_traindata.ipynb,326044,db57f5cea550f230219bc49eaf13ee2a,есть (md5),research/notebooks/EDA_traindata.ipynb
+notebookes/baseline.ipynb,63349072,704ae38966a4d101fc0608ff3f3a627b,есть (md5),research/notebooks/baseline_with_outputs.ipynb
+notebookes/danya_pro_analysis.ipynb,257106,6156c856d26284631a7e07972dbac4e5,есть (md5),research/notebooks/danya_pro_analysis.ipynb
+notebookes/vlms_comparison.ipynb,416435,08e7fc59f445f088272f094022f0dd56,есть (md5),research/notebooks/vlms_comparison.ipynb
+outputs_results/experiments_log.csv,258,1ee1df40bb98753086bc630fda2154af,есть (md5),research/experiments/retrieval/EXP-001-encoder-choice/results/experiments_log.csv
+outputs_results/gold_pool.jsonl,9113849,d02f68a09f6bd8b5d3aac9cad24b1d57,есть (md5),data/gold/gold_set/legacy_pools/gold_pool.jsonl
+outputs_results/gold_pool_full_goldcrit.jsonl,7285384,332e294fd432781332bb0866a80cad6d,есть (md5),data/gold/gold_set/legacy_pools/gold_pool_full_goldcrit.jsonl
+outputs_results/gold_pool_qwen.jsonl,2338806,a7030f66fcac66a80687d16dab2c1a5f,есть (md5),data/gold/gold_set/legacy_pools/gold_pool_qwen.jsonl
+outputs_results/gold_pool_v2_20cand.jsonl,4425880,a39cf6149a7b52c2458f96b2e1f998f0,есть (md5),data/gold/gold_set/legacy_pools/gold_pool_v2_20cand.jsonl
+outputs_results/gold_pool_v3_new.jsonl,3896461,09f292f76374f6176ceccee510e5e07d,есть (md5),data/gold/gold_set/legacy_pools/gold_pool_v3_new.jsonl
+outputs_results/gold_queries.jsonl,7685,012e579a83565e6543daf0eed7bebfb3,есть (md5),data/gold/gold_set/gold_queries.jsonl
+outputs_results/judge_cache_full_llama8b.jsonl,51113,2e62d54535a1a2336ba36be5bd7b6bb5,есть (md5),artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl
+outputs_results/judge_cache_llama70b.jsonl,51113,da45a08396b4da6b16ad325ddf827bfe,есть (md5),artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl
+outputs_results/judge_results_llama70b.json,7394,e8ba095f0ecea159f165e018daa777eb,есть (md5),research/experiments/evaluation/EXP-007-llm-judge-evalllm/results/judge_results_llama70b.json
+outputs_results/judge_results_llama8b.json,7617,eca38c6ddc410eb3d6187942cdb24dc5,есть (md5),research/experiments/evaluation/EXP-007-llm-judge-evalllm/results/judge_results_llama8b.json
+outputs_results/result.json,485,3111d0e8e7a15e61bf96a58d6182c034,есть (md5),research/experiments/retrieval/EXP-001-encoder-choice/results/result.json
+papers/2309.07682v1.pdf,1283282,14af9a325ade9ae83f8518d9144ab8f7,есть (md5),docs/references/papers/2309.07682v1.pdf
+papers/2401.14194v3.pdf,1362871,180eee8570b21af0c0f252e0e653d110,есть (md5),docs/references/papers/2401.14194v3.pdf
+papers/2404.00579v2.pdf,839316,a2d573c09c28dbe614ef53987914fc2b,есть (md5),docs/references/papers/2404.00579v2.pdf
+papers/2603.17540v1.pdf,1495797,a5035b1797f8af240a8472c0668fabfd,есть (md5),docs/references/papers/2603.17540v1.pdf
+papers/2604.03949v1.pdf,555548,8f864fca2ecf0f7be544426646c86a43,есть (md5),docs/references/papers/2604.03949v1.pdf
+papers/3539618.3591884.pdf,1384734,b868d6a4174e7d7d9d078cc3978b90df,есть (md5),docs/references/papers/3539618.3591884.pdf
+pytest.ini,42,d3f26f4e5545b4e7c280f6e6a37393a8,в истории git,код перенесён/поправлен; исходная версия — в истории
+requirements.txt,460,07265578de5c65052ed6e18113ca8166,в истории git,код перенесён/поправлен; исходная версия — в истории
+rerank_stage3.py,6547,b8e0b52426a94c4a6a350148034cfbf7,в истории git,код перенесён/поправлен; исходная версия — в истории
+reranker_training/v1/train_data.jsonl,98904797,ec43cfafc76cffc9bf600f1e146dce6c,есть (md5),artifacts/training/reranker/v1/train_data.jsonl
+reranker_training/v1/train_data_clean.jsonl,95030327,2b58ac1607bfabc95404be9df720b0a3,есть (md5),artifacts/training/reranker/v1/train_data_clean.jsonl
+reranker_training/v2/train_bm25gold.jsonl,97646666,05bdf4591bf0f8e8c6911191f05bbb78,есть (md5),artifacts/training/reranker/v2/train_bm25gold.jsonl
+reranker_training/v2/train_bm25gold_debug.jsonl,541392,b4901f265c6155139a32777dea3d562e,есть (md5),artifacts/training/reranker/v2/train_bm25gold_debug.jsonl
+reranker_training/v2/train_llm03.jsonl,965717,3fd48cbe2e7d2caa1ef69fa852a8a32f,есть (md5),artifacts/training/reranker/pilot/train_llm03_llama31-8b_50q.jsonl
+reranker_training/v2/train_llm03_debug.jsonl,2796337,a71cfa091bfd45b48c45fc95353281f8,есть (md5),artifacts/training/reranker/v2/train_llm03_glm_debug.jsonl
+reranker_training/v2/train_llm03_glm.jsonl,93150951,768597dbee2da06582c98964330181a6,есть (md5),artifacts/training/reranker/v2/train_llm03_glm.jsonl
+reranker_training/v2/train_llm03_qwen72b.jsonl,93634283,e95ed27c85e87c7410484dd0cd02fe5d,есть (md5),artifacts/training/reranker/v2/train_llm03_qwen72b.jsonl
+reranker_training/v2/train_llm03_qwen72b_debug.jsonl,2780972,982a929d0583c42c27d6247eb73b0e9e,есть (md5),artifacts/training/reranker/v2/train_llm03_qwen72b_debug.jsonl
+reranker_training/v3/train_llm03_glm.jsonl,93222129,05dc2eabfc0d3e0e3622e91f1dd19f37,есть (md5),artifacts/training/reranker/v3/train_llm03_glm.jsonl
+reranker_training/v3/train_llm03_glm_debug.jsonl,2702553,1486878cd3f26a35cfcc7fdde6711d57,есть (md5),artifacts/training/reranker/v3/train_llm03_glm_debug.jsonl
+reranker_training/v3/train_llm03_qwen72b.jsonl,92069374,061b01f98d7faffcaac1682f50925d54,есть (md5),artifacts/training/reranker/v3/train_llm03_qwen72b.jsonl
+reranker_training/v3/train_llm03_qwen72b_debug.jsonl,2709404,136cfc510963574908b13f3ad83df73a,есть (md5),artifacts/training/reranker/v3/train_llm03_qwen72b_debug.jsonl
+results/ablation_prod.md,1503,cbed4b54c8a7778f83f8bbd5c8ed04e7,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod.md
+results/ablation_prod_frozen.json,615,ccb81361185ac9ba4f126ce95eb83df6,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_frozen.json
+results/ablation_prod_v1.json,629,45955458fb9155998c9620b605613d61,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v1.json
+results/ablation_prod_v2-bm25gold.json,636,88971c2675e3a380e743c34b88c9eebf,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v2-bm25gold.json
+results/ablation_prod_v2-glm.json,631,74caf48e1a7e0763d00ebff0536fcad0,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v2-glm.json
+results/ablation_prod_v2-qwen.json,634,4dc5469ed9b1e4cbb8fbf17fef6aae3c,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v2-qwen.json
+results/ablation_prod_v3-glm.json,630,768c65b74c44b0f713db79dc91c8a291,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v3-glm.json
+results/ablation_prod_v3-qwen.json,633,c428e0db5e2beb5218a66c2fe5ec55f8,есть (md5),research/experiments/reranking/EXP-024-ablation-prod-doc/results/ablation_prod_v3-qwen.json
+results/ablation_raw.md,1484,bb729ea09e2a7010c399b10b53800a1a,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw.md
+results/ablation_raw_v1.json,627,c1803317788c004e042dcc88df6a4159,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v1.json
+results/ablation_raw_v2-bm25gold.json,635,374de4b0121542cb84ec75453f6e1687,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v2-bm25gold.json
+results/ablation_raw_v2-glm.json,631,0590a35160f95317b3a4b287cf8315fd,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v2-glm.json
+results/ablation_raw_v2-qwen.json,633,8c5025014c9daff00233972c97cdf834,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v2-qwen.json
+results/ablation_raw_v3-glm.json,629,487f9bc650de6c0a6327e092cea927e5,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v3-glm.json
+results/ablation_raw_v3-qwen.json,630,6790509a5b709d98af8b07c39d57e827,есть (md5),research/experiments/reranking/EXP-023-ablation-raw-doc/results/ablation_raw_v3-qwen.json
+results/calib_kappa.json,3649,b5175c5a414c8714126610d4e5a1f23e,есть (md5),research/experiments/evaluation/EXP-013-calibration-anchor-v1/results/calib_kappa.json
+results/calib_kappa_cot_bytext.json,906,efe961f877f04a8b6643e6a5a20a60d9,есть (md5),research/experiments/evaluation/EXP-018-calibration-rich-qwen/results/calib_kappa_cot_bytext.json.EMPTY
+results/calib_kappa_rich_cot.json,3648,71960921d397339af0935b09b056dc3f,есть (md5),research/experiments/evaluation/EXP-018-calibration-rich-qwen/results/calib_kappa_rich_cot.json
+results/calib_kappa_rich_llama_cot.json,3650,cd6e610ae0e458d7a743c5372862c312,есть (md5),research/experiments/evaluation/EXP-019-calibration-rich-llama/results/calib_kappa_rich_llama_cot.json
+results/calib_kappa_rich_llama_cot_audited.json,3648,5d662141c730c0912ce4f160272b108d,есть (md5),research/experiments/evaluation/EXP-021-anchor-audit/results/calib_kappa_rich_llama_cot_audited.json
+results/calib_kappa_rich_qwen_cot_audited.json,3648,041e2a64d9a59bc423aeeb66da18687c,есть (md5),research/experiments/evaluation/EXP-021-anchor-audit/results/calib_kappa_rich_qwen_cot_audited.json.INVALID
+results/problem_clusters.json,215372,ab4ae47b4a662681f8c695acb036d48c,есть (md5),research/experiments/evaluation/EXP-026-stress-set/results/problem_clusters.json
+results/problem_clusters.md,16579,94594710f6000631f622471838455178,есть (md5),research/experiments/evaluation/EXP-026-stress-set/results/problem_clusters.md
+results/problem_clusters_numbers.md,11464,f7fcffd290e156c7187b4ae5c1dc80c6,есть (md5),research/experiments/evaluation/EXP-026-stress-set/results/problem_clusters_numbers.md
+results/stress_runs/judge_queries_stress.jsonl,14527,5cea367586c29b57dbab000f7ca3ccd7,есть (md5),artifacts/evaluation/runs/EXP-026/judge_queries_stress.jsonl
+results/stress_runs/judge_tasks_stress.jsonl,12249945,c438fdf9ad1ffe74396714631b0d8eae,есть (md5),artifacts/evaluation/runs/EXP-026/judge_tasks_stress.jsonl
+results/stress_runs/judge_tasks_stress.jsonl.meta.json,260,76eed5b927ac6c3e5211bb398772974c,есть (md5),artifacts/evaluation/runs/EXP-026/judge_tasks_stress.jsonl.meta.json
+results/stress_runs/run_off.jsonl,1721571,5dc72dae21ef92e9fc042bdf4a67a76d,есть (md5),artifacts/evaluation/runs/EXP-026/run_off.jsonl
+results/stress_runs/run_on.jsonl,372858,eff47efea452e9f2098fb8dd69fce05b,есть (md5),artifacts/evaluation/runs/EXP-026/run_on.jsonl
+results.csv,15941589,452535523f26ad3377f459fb86c27d72,есть (md5),data/raw/reviews_scraper/results_pilot_2026-06-04.csv
+rrf_sweep.json,48459,8ee012bce3bc0a83223409fabb4a92fe,есть (md5),research/experiments/retrieval/EXP-006-rrf-sweep/results/rrf_sweep.json
+scripts/01_build_train_data.py,27384,3a09a2a9de33f8a1d6ee35ed89457815,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/01b_neg_bm25_gold.py,8568,6fd87ee80b384f2867f4933fd90cb63b,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/02_train_reranker.sh,987,5dfc18789b8dc757eb1c91205094ccf9,есть (md5),research/legacy_code/02_train_reranker.sh
+scripts/04_train_encoder.py,4139,dc2e33a2d76665745c1642bd956c3d61,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/04b_train_encoder_bge.sh,1572,e8a4ba12596c2a811025a4c4b7ae93ef,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/05_reindex.py,4880,24c297ea387b504fd684e82844017fd4,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/06_build_gold_pool.py,12870,0c47a7823f66f9943288b52a9117b8a7,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/07_eval_gold.py,16472,04be40fabc14ab08df69b319f31e6629,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/08_llm_judge.py,24172,33260b5d3db5f69b40fee2d08c4a6886,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/10_gold_annotate.py,13998,9ac93a772db39833ebea43242fb93e91,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/annotate_calib.py,8813,d13bf1472d3e55d25976e1761c84656f,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/build_stress_set.py,28864,7c2cdfbeff3c7ddf4898e6a61b6cc466,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/build_triplets.py,10706,a6135b04a717614b7e2ef986d42a6e65,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/calc_calib_kappa.py,18393,a9878aeb512296599c6ecd507d569a9e,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/calibrate_judge.py,4787,6680f5a08cf489f9bd91247b0e4325fc,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/dump_fixtures.py,6302,5e548b3cabec0339c1bcbed03edbd22a,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/dump_showcase.py,2810,8c2b44d704def1e54a6db4a0952f73c1,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/eval_gold_a100.sbatch,12615,545d3c9f8da5e92dc107bfc1eb6f14d8,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/export_stress_report.py,11549,2c80ddca1cfb9ff1857c90581fecf00f,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/gold_pool_to_tasks.py,5205,5d5d84515cec00d4f1bc692603b18e9c,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/inspect_cascade.py,5943,bf2143656040eacc908dfc9177a59aa1,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/judge_agreement.py,9276,5c1e5211905154e9cc56de0b5607873a,есть (md5),pipelines/evaluation/calibration/judge_agreement.py
+scripts/judge_glm_zai.py,12581,63364d2e1f5da54979742301e56333e3,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/judge_gold_qwen72b_a100.sbatch,12678,93d619c292889642de0bc7813e2b04d7,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/judge_local_kaggle.py,14912,c9a2dc3692d7bc8cacef82d0b333d7f9,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/judge_qwen72b_a100.sbatch,10099,df99c0bcd63155c533d22e48f66908b5,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/judge_stability_a100.sbatch,6917,500d63714144e53115446cf551324e8b,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/judge_vs_human.py,6117,147d8ca868f6669ac62d3d8b8ff13fb9,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/make_stability_subset.py,6534,3f2b3f646375daa3fcc750d3195bddd3,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/select_calib_pairs.py,11736,20f9bd0c9a7be19b1cb35f3a00d1b390,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/stress_a100.sbatch,16948,aa025648ae39b1e0663cd2833837049f,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/stress_report.py,37651,64c1ce4b6baa7e470db7bebeed86c6bf,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/stress_requirements.txt,1017,2fb88e058349b0701d593b6c525020bb,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/stress_run.py,7498,6bba6b4b9ca621e311ee2ae6150d1032,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/stress_sync.sh,4476,a5262ce4d150c51cf35e7a871acb1a53,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/stress_tasks.py,10605,4ee91f10ac080f0f31d7662b9cd52911,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/train_reranker_a100.sbatch,14753,5bee31256dc4ab21aefc3d01816deb89,в истории git,код перенесён/поправлен; исходная версия — в истории
+scripts/why_tune.py,10049,8b8b756f254680e77efbc4132f52cae3,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/.DS_Store,6148,,исключён,служебный файл macOS
+src/__init__.py,0,d41d8cd98f00b204e9800998ecf8427e,есть (md5),apps/api/__init__.py; pipelines/data/scraping/__init__.py; src/place_search/__init__.py
+src/artifacts.py,9703,f2abbae2e89dec87a4d484f8bee60ebd,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/geo_intent.py,25024,60867a5b6ac8b77b6ebe580daeb1f6b2,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/place_cards.py,22978,a9dd1418f6bbe709ad839f2b31d2f3be,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/ranking_metrics.py,6779,349ee389beee35262e75e6ceba9ee2f6,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/retrieval.py,5918,c2320202d8a3634896649685727dd98b,есть (md5),src/place_search/retrieval/hybrid.py
+src/scraping/__init__.py,0,d41d8cd98f00b204e9800998ecf8427e,есть (md5),apps/api/__init__.py; pipelines/data/scraping/__init__.py; src/place_search/__init__.py
+src/scraping/debug_selectors.py,6413,1890134689facfcb0afb3df486b5116c,есть (md5),research/legacy_code/debug_selectors.py
+src/scraping/yandex_maps_scraper.py,18577,b94a438dd64060d03e15c125655c8515,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/__init__.py,6341,5ee9633ab71752f68f629c46b4cff65e,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/cascade.py,16489,0002cf55aa923fb2ba3d399bc9e4216c,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/filters.py,6117,437ba1e3ca528941123377170d80368d,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/items.py,3650,f18e1c0681704d0c7ee88d1f05a266a8,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/judge_view.py,8567,fdc7187dd8cf3e1bdf39886de263dffe,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/rerankers.py,3143,cf7c14c2053dc7c60f0f578774aa2317,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/resources.py,9057,6566b2cd179ac42d45d94f8af8f972ad,в истории git,код перенесён/поправлен; исходная версия — в истории
+src/service/summary.py,3220,fb649d5c69f054f951b8e15e6b9a1e38,есть (md5),src/place_search/service/summary.py
+src/service/text.py,3697,35ff87101fcae71b86eda43e984c134f,есть (md5),src/place_search/service/text.py
+src/service/why.py,19143,470b030f7144f6f7ef238ada57f4f104,в истории git,код перенесён/поправлен; исходная версия — в истории
+stability_4459/perm.jsonl,38480,a076105758a9585539be5f79cb116125,есть (md5),artifacts/evaluation/runs/EXP-017/perm.jsonl
+stability_4459/perm.jsonl.cot.jsonl,63800,78b5fcdf7611aa951cdded831d568f7a,есть (md5),artifacts/evaluation/runs/EXP-017/perm.reasoning.jsonl
+stability_4459/run1.jsonl,38480,c47117e7705b0e9ac3f696ff269d91f4,есть (md5),artifacts/evaluation/runs/EXP-017/run1.jsonl; artifacts/evaluation/runs/EXP-017/run2.jsonl; artifacts/evaluation/runs/EXP-017/run3.jsonl
+stability_4459/run1.jsonl.cot.jsonl,64392,a618e9f089102bc879ff018d68543272,есть (md5),artifacts/evaluation/runs/EXP-017/run1.reasoning.jsonl; artifacts/evaluation/runs/EXP-017/run2.reasoning.jsonl; artifacts/evaluation/runs/EXP-017/run3.reasoning.jsonl
+stability_4459/run2.jsonl,38480,c47117e7705b0e9ac3f696ff269d91f4,есть (md5),artifacts/evaluation/runs/EXP-017/run1.jsonl; artifacts/evaluation/runs/EXP-017/run2.jsonl; artifacts/evaluation/runs/EXP-017/run3.jsonl
+stability_4459/run2.jsonl.cot.jsonl,64392,a618e9f089102bc879ff018d68543272,есть (md5),artifacts/evaluation/runs/EXP-017/run1.reasoning.jsonl; artifacts/evaluation/runs/EXP-017/run2.reasoning.jsonl; artifacts/evaluation/runs/EXP-017/run3.reasoning.jsonl
+stability_4459/run3.jsonl,38480,c47117e7705b0e9ac3f696ff269d91f4,есть (md5),artifacts/evaluation/runs/EXP-017/run1.jsonl; artifacts/evaluation/runs/EXP-017/run2.jsonl; artifacts/evaluation/runs/EXP-017/run3.jsonl
+stability_4459/run3.jsonl.cot.jsonl,64392,a618e9f089102bc879ff018d68543272,есть (md5),artifacts/evaluation/runs/EXP-017/run1.reasoning.jsonl; artifacts/evaluation/runs/EXP-017/run2.reasoning.jsonl; artifacts/evaluation/runs/EXP-017/run3.reasoning.jsonl
+tests/check_ranking_metrics.js,1535,aa76ce9ca590fb53a48120d5102e6e8a,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/fake_service.py,30777,8c8508f6cbaafa549bf8e6eb27865774,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/fixtures/place_cards_snapshot.json,546512,2f2e1c47b9f4068995529300d01f519f,есть (md5),tests/fixtures/place_cards_snapshot.json
+tests/fixtures/ranking_metrics_vectors.json,161596,f1379edfef3531ec351b493c4714fb19,есть (md5),tests/fixtures/ranking_metrics_vectors.json
+tests/fixtures/service_snapshot.json,350717,a3d9720b2351f05be0548dd23b58f17a,есть (md5),tests/fixtures/service_snapshot.json
+tests/make_ranking_metrics_vectors.py,4247,0098ef1f7cd3498d1489e3e50bbdbd14,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_geo_cascade.py,7516,9017729fffb521761af3bad5d9a4f4a5,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_geo_intent.py,9527,3097272e4926f6475774230578236f19,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_place_cards.py,7019,64d879fc4a3dee9ffc942b09a4d20c85,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_ranking_metrics.py,6512,528ace133bd1c698ca6c20c0da01f1ca,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_ranking_metrics_js.py,795,868de537e99b3917b94e010abee71474,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_retrieval.py,3768,3179592445154ce72cb4f670125eeb1f,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_search_stream.py,7680,a493703f7beb17cd339e7e0c2ada2b03,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_service_filters.py,2244,1e11abb95bfcd2837271b9f5c35a3a72,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_service_resources.py,3590,f601eb5da1d073c2f6727e10dc267751,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_service_snapshot.py,2459,934467429d99d854b672f7327a9a1e72,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_stress_eval.py,11082,b866600af414a81cf1873359c040bec9,в истории git,код перенесён/поправлен; исходная версия — в истории
+tests/test_stress_report_page.py,4851,668377d5b42e1e90e0be35bf03a29c6a,в истории git,код перенесён/поправлен; исходная версия — в истории
+utils/eval_modalities.py,5756,19b79e700c25be228f850fb58b71c4ef,есть (md5),research/legacy_code/utils/eval_modalities.py
+utils/eval_vlm.py,10891,b415df26a53c32c07bf7d6ca76a17ca0,есть (md5),research/legacy_code/utils/eval_vlm.py
+utils/results_utils.py,4284,78ef2bd0121cd4f82a19a7a542b7ac1d,есть (md5),research/legacy_code/utils/results_utils.py
+vectorized_output/_ckpt_per_photo.npy,130216064,692735c27f4bcf77502704aa75dafbac,есть (md5),artifacts/indexes/jina-clip-v2/per_photo_embeddings.npy
+vectorized_output/_ckpt_pos.txt,5,c035b218ddd4d6de439e5391d49cec73,исключён,служебный чекпоинт ноутбука векторизации (позиция обхода); индекс достроен
+vectorized_output/_ckpt_records.csv,3075781,eea570c18269830533d1f84314e770a2,есть (md5),artifacts/indexes/jina-clip-v2/photo_index_map.csv
+vectorized_output/bm25_cache.pkl,17543447,3ef1df6cd1aaea2da0ab54220e6ef3c7,есть (md5),artifacts/indexes/jina-clip-v2/bm25_cache.pkl
+vectorized_output/faiss_per_photo.index,130470354,70bb2748793cfa359b3a7068f1622752,есть (md5),artifacts/indexes/jina-clip-v2/faiss_per_photo.index
+vectorized_output/faiss_photo_mean.index,29171322,8d17cdb3351890e21db71b004d6076af,есть (md5),artifacts/indexes/jina-clip-v2/faiss_photo_mean.index
+vectorized_output/faiss_text.index,29516058,ba456315837dff5d7ba619a42539a889,есть (md5),artifacts/indexes/jina-clip-v2/faiss_text.index
+vectorized_output/has_photo_mask.npy,7320,2d52beda49ae08f449ae9685332867b3,есть (md5),artifacts/indexes/jina-clip-v2/has_photo_mask.npy
+vectorized_output/manifest.json,192,a14626a2e6bb77ced8a4c4d23073d61b,есть (md5),artifacts/indexes/jina-clip-v2/manifest.json
+vectorized_output/merged.csv,75134337,3ef81102a508be44324092fd199ead16,есть (md5),data/processed/places_merged.csv
+vectorized_output/per_photo_embeddings.npy,130216064,692735c27f4bcf77502704aa75dafbac,есть (md5),artifacts/indexes/jina-clip-v2/per_photo_embeddings.npy
+vectorized_output/photo_index_map.csv,3075781,eea570c18269830533d1f84314e770a2,есть (md5),artifacts/indexes/jina-clip-v2/photo_index_map.csv
+vectorized_output/photo_mean_embeddings.npy,29458560,6dcd0759d720acfb82843bd1d6d732de,есть (md5),artifacts/indexes/jina-clip-v2/photo_mean_embeddings.npy
+vectorized_output/places_metadata.csv,62132900,a0688149725d7b1c4d9a82728fce3de3,есть (md5),artifacts/indexes/jina-clip-v2/places_metadata.csv
+vectorized_output/text_embeddings.npy,29458560,7cc6d968b5eb470820b922bd44ba691d,есть (md5),artifacts/indexes/jina-clip-v2/text_embeddings.npy
+vectorized_output.zip,399486049,b2344e676d15abac25fa0be71bd6336a,содержимое zip есть (md5),все файлы архива лежат в репо (кроме исключённых служебных)
+.claude/ (каталоги),74959718,,исключён,локальные worktree сессий Claude (чистые; их коммиты есть в истории); файлов: 136
+.git/ (каталоги),37519324,,исключён,история git — склонирована целиком; файлов: 889
+.pytest_cache/ (каталоги),15983,,исключён,кэш pytest; файлов: 4
+__pycache__/ (каталоги),1288826,,исключён,кэш байткода; файлов: 65
+venv/ (каталоги),1244332321,,исключён,окружение; восстанавливается из requirements/ (lock — requirements/locks/); файлов: 51788

@@ -1,0 +1,45 @@
+{
+ "variants": {
+  "stratum_A_headline": {
+   "kappa": 0.7523,
+   "binary_kappa": 0.5679,
+   "ci95": [
+    0.575,
+    0.8651
+   ],
+   "mean_judge": 2.275,
+   "mean_human": 2.1333,
+   "n": 120
+  },
+  "stratum_B_boundary": {
+   "kappa": 0.574,
+   "binary_kappa": 0.4328,
+   "ci95": [
+    0.373,
+    0.7273
+   ],
+   "mean_judge": 2.0625,
+   "mean_human": 1.8375,
+   "n": 80
+  },
+  "all_200": {
+   "kappa": 0.6855,
+   "binary_kappa": 0.5114,
+   "ci95": [
+    0.5401,
+    0.8046
+   ],
+   "mean_judge": 2.19,
+   "mean_human": 2.015,
+   "n": 200
+  }
+ },
+ "inter_judge": {
+  "qwen_vs_llama_exact": 0.62
+ },
+ "source": {
+  "variants": "results/calib_kappa_rich_llama_cot.json",
+  "inter_judge": "docs/history/CLAUDE_2026-10-22.md"
+ },
+ "legacy": true
+}

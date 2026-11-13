@@ -1,0 +1,30 @@
+{
+ "experiment_id": "EXP-001",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "f59d7bc29e9a37a667a2d05d4d6be76bf394d97b1f7011472806c32db844ee38",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Colab (GPU)",
+ "command": "legacy",
+ "started_at": "2026-06-10",
+ "completed_at": "2026-06-10",
+ "legacy": true,
+ "legacy_id": "E01",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/processed/places_merged.csv",
+   "md5": "3ef81102a508be44324092fd199ead16",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

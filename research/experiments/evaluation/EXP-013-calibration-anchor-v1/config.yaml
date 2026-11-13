@@ -1,0 +1,26 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-013
+name: calibration-anchor-v1
+category: evaluation
+research_question: Насколько LLM-судья (Groq llama-3.3-70b) согласуется с человеком?
+hypothesis: 'Согласие достаточное для доверия судье: quadratic κ ≥ 0.6 (порог из пред-регистрации
+  docs/methodology/calibration_plan.md).'
+baseline: человек (якорь)
+seed: 42
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/calibration/calib_200_key.jsonl
+- data/gold/calibration/human_labels.jsonl
+- artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E13
+  date: 2026-08-03 (пересчёт 2026-09-14)

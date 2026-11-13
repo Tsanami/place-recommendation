@@ -1,0 +1,6 @@
+outs:
+- md5: b60287ae9609a68226543b6115857670.dir
+  size: 410896
+  nfiles: 8
+  hash: md5
+  path: EXP-017

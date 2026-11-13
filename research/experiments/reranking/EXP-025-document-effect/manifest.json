@@ -1,0 +1,40 @@
+{
+ "experiment_id": "EXP-025",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "035d78b5c4ef3fce1c7ee910914afbf0bbfbd9c1f6f5745858dd02dae383462c",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "мак (CPU)",
+ "command": "legacy",
+ "started_at": "2026-09-23",
+ "completed_at": "2026-09-23",
+ "legacy": true,
+ "legacy_id": "E25",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "data/gold/gold_set/gold_queries.jsonl",
+   "md5": "012e579a83565e6543daf0eed7bebfb3",
+   "exists": true
+  },
+  {
+   "path": "data/gold/gold_set/gold_pool_full100.jsonl",
+   "md5": "807c5f60d71b61a57535fa360142a424",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl",
+   "md5": "ccbf9823c8cd8a3644ec35c0256f2903",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

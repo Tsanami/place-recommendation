@@ -1,0 +1,31 @@
+{
+ "experiment_id": "EXP-006",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "a848417ea5a3eb5b97ff45eecb6821711518643f6a3afdbd0a7a1ee120552d22",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "мак (MPS/CPU)",
+ "command": "legacy",
+ "started_at": "2026-07-05",
+ "completed_at": "2026-07-05",
+ "legacy": true,
+ "legacy_id": "E06",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/legacy/eval_llm.json",
+   "md5": "c25bd4056de7f5b2dbe38481820c0869",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов",
+ "code_in_history": "ed5553a^"
+}

@@ -1,0 +1,31 @@
+# Неизменяемые версии моделей — SHA коммитов HuggingFace (сняты 2026-11-13 через HF API и совпали с локальным
+# кэшем HF, т.е. с тем, что реально загружалось). Имена веток (v3-glm …) двигаются при переобучении — по ним одним
+# версию модели НЕ идентифицируем: загрузчики (place_search.reranking.cross_encoder, place_search.artifacts,
+# 07_eval_gold) подставляют SHA отсюда, manifest эксперимента записывает его же.
+# Аварийно выключить подстановку (если загрузка по SHA где-то сломается): PLACE_SEARCH_PIN_MODELS=0.
+# Новая арка/переобучение → новая запись с новым SHA (старую не переписывать — на неё ссылаются эксперименты).
+# Даты голов веток (HF): v1/main 2026-07-04, v2-bm25gold 07-22, v2-glm 07-23, v2-qwen 07-24, v3-* 08-04;
+# jina-clip-v2 2026-04-08, jina-clip-implementation 2025-07-10, bge-reranker-v2-m3 2024-06-24 — после этих дат
+# ветки не двигались, поэтому SHA подтверждены и для прошлых экспериментов (research/experiment_registry.csv).
+
+encoders:
+  jina-clip-v2:
+    repo: jinaai/jina-clip-v2
+    revision: e10d47f5691d0454a0fb5d13f46f2199b74cb436
+    code_repo: jinaai/jina-clip-implementation          # trust_remote_code тянет код отсюда
+    code_revision: 39e6a55ae971b59bea6e44675d237c99762e7ee2
+    # код jina сам грузит вложенные репо с revision=None — закрепить их нельзя, только записать наблюдаемое
+    nested_observed:
+      jinaai/jina-embeddings-v3: ab036b023d30b4d1138c4c3bfa9f0c445ab455d6
+      jinaai/xlm-roberta-flash-implementation: bd55a5ec8e6c0fb1d6c26efb4b6a4a74ce8a88d3   # в кэше есть и старый 845308d0…
+
+rerankers:
+  frozen:      {repo: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e}
+  # тег v1 — аннотированный (объект 1446d2ea…), указывает на коммит 731797e0… = текущий main
+  v1:          {repo: Tsanami/bge-reranker-msk-ft, ref: v1, revision: 731797e06e5f325c9960a9822dd3e82130107e71}
+  v2-bm25gold: {repo: Tsanami/bge-reranker-msk-ft, ref: v2-bm25gold, revision: 94cf90b6e047b327d999806a9ec9cdb04c2a8362}
+  v2-glm:      {repo: Tsanami/bge-reranker-msk-ft, ref: v2-glm, revision: c8edf4463602c783cd844fb46076da55f8082f8f}
+  v2-qwen:     {repo: Tsanami/bge-reranker-msk-ft, ref: v2-qwen, revision: 90eee764b1e1fd907cf4da3742aaa85d0536cb40}
+  v3-glm:      {repo: Tsanami/bge-reranker-msk-ft, ref: v3-glm, revision: 85b0f62f44325641937522da29726f0651ebdf78}
+  v3-qwen:     {repo: Tsanami/bge-reranker-msk-ft, ref: v3-qwen, revision: e6bb27e3394ee66b1dc9d37cc65fb98ac8530a40}
+  main:        {repo: Tsanami/bge-reranker-msk-ft, ref: main, revision: 731797e06e5f325c9960a9822dd3e82130107e71}   # тот же коммит, что тег v1

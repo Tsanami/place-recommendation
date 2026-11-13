@@ -1,0 +1,25 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-015
+name: gold-full-pool
+category: evaluation
+research_question: Как дать любой арке 100% покрытие оценками, не пересуживая её топ?
+hypothesis: Реранкер переупорядочивает, а не ищет → достаточно разметить полный пул
+  замороженного ретривера.
+baseline: пул 20 на запрос (EXP-011)
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/gold_set/gold_queries.jsonl
+- data/gold/gold_set/gold_pool_full100.jsonl
+models:
+  encoder: jina-clip-v2
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E15
+  date: '2026-09-04'

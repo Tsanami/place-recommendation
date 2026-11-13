@@ -1,0 +1,11 @@
+{
+ "metrics": {
+  "pairs": 6700,
+  "queries": 67,
+  "depth": 100
+ },
+ "source": {
+  "metrics": "подсчёт data/gold/gold_set/gold_pool_full100.jsonl"
+ },
+ "legacy": true
+}

@@ -1,0 +1,24 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-012
+name: gold-ablation-groq
+category: reranking
+research_question: Какие источники негативов лучше (первая абляция на gold с судьёй
+  Groq-70B)?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: frozen
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs: []
+models:
+  encoder: jina-clip-v2
+  reranker: v2-glm
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E12
+  date: 2026-07…08

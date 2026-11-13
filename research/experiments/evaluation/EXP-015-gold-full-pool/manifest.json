@@ -1,0 +1,35 @@
+{
+ "experiment_id": "EXP-015",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "e6057d04d80609ca12b2c2654dbcf09500657bad73311ec8c0b5a3002549103f",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "мак (MPS)",
+ "command": "legacy",
+ "started_at": "2026-09-04",
+ "completed_at": "2026-09-04",
+ "legacy": true,
+ "legacy_id": "E15",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/gold_set/gold_queries.jsonl",
+   "md5": "012e579a83565e6543daf0eed7bebfb3",
+   "exists": true
+  },
+  {
+   "path": "data/gold/gold_set/gold_pool_full100.jsonl",
+   "md5": "807c5f60d71b61a57535fa360142a424",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

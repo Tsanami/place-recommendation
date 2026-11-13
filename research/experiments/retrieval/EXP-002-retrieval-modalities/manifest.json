@@ -1,0 +1,35 @@
+{
+ "experiment_id": "EXP-002",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "8617d987131ea65a4c361c286139909c8baa98cb288d7d5d32d246c91f8916f4",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Colab (GPU)",
+ "command": "legacy",
+ "started_at": "2026-06-17",
+ "completed_at": "2026-06-17",
+ "legacy": true,
+ "legacy_id": "E02",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/legacy/eval_llm.json",
+   "md5": "c25bd4056de7f5b2dbe38481820c0869",
+   "exists": true
+  },
+  {
+   "path": "artifacts/indexes/jina-clip-v2/places_metadata.csv",
+   "md5": "a0688149725d7b1c4d9a82728fce3de3",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

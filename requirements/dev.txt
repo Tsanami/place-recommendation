@@ -1,0 +1,4 @@
+# Тесты (pytest -q из корня). Ставится поверх runtime.txt и evaluation.txt.
+# DVC — отдельной утилитой, не в venv проекта: uv tool install "dvc[ssh]" (проверено с dvc 3.67.1).
+pytest==9.1.1
+httpx==0.28.1       # TestClient FastAPI

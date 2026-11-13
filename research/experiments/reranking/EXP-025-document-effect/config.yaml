@@ -1,0 +1,27 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-025
+name: document-effect
+category: reranking
+research_question: Как документ места (сырой text_block против прод-карточки) меняет
+  вывод о пользе дообучения?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: EXP-023 (raw)
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/gold_set/gold_queries.jsonl
+- data/gold/gold_set/gold_pool_full100.jsonl
+- artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E25
+  date: '2026-09-23'

@@ -1,0 +1,23 @@
+{
+ "variants": {
+  "v2-bm25gold": {
+   "train_triplets": 4643
+  },
+  "v2-glm": {
+   "train_triplets": 4606
+  },
+  "v2-qwen": {
+   "train_triplets": 4585
+  },
+  "v3-glm": {
+   "train_triplets": 4606
+  },
+  "v3-qwen": {
+   "train_triplets": 4585
+  }
+ },
+ "source": {
+  "variants": "подсчёт строк триплетов"
+ },
+ "legacy": true
+}

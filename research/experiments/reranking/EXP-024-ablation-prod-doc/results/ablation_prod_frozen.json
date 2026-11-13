@@ -1,0 +1,26 @@
+{
+  "reranker": "BAAI/bge-reranker-v2-m3",
+  "rel_threshold": 2,
+  "doc": "prod",
+  "pool_source": "/home2/iakhamaganov/vk-job/gold_pool_full100.jsonl",
+  "metrics": {
+    "ndcg_graded@5": 0.7537,
+    "ndcg_graded@10": 0.7479,
+    "mrr@10": 0.9391,
+    "recall@1": 0.0156,
+    "success@1": 0.8955,
+    "recall@5": 0.089,
+    "success@5": 1.0,
+    "recall@10": 0.1619,
+    "success@10": 1.0,
+    "recall@100": 1.0,
+    "precision@5": 0.8657,
+    "ndcg_bin@5": 0.8746,
+    "precision@10": 0.8552,
+    "ndcg_bin@10": 0.8667,
+    "map@10": 0.7962
+  },
+  "coverage_top10": 1.0,
+  "n_queries": 67,
+  "n_queries_rel": 67
+}

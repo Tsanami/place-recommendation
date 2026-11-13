@@ -1,0 +1,6 @@
+outs:
+- md5: a8c39dd651bde97b6b9e9da3366bbe98.dir
+  size: 72064596
+  nfiles: 9
+  hash: md5
+  path: apify

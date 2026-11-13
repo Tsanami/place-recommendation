@@ -1,0 +1,20 @@
+{
+ "variants": {
+  "llama70b_frozen": {
+   "graded_ndcg@5": 0.7867
+  },
+  "llama70b_ft": {
+   "graded_ndcg@5": 0.7516
+  },
+  "llama8b_frozen": {
+   "graded_ndcg@5": 0.8162
+  },
+  "llama8b_ft": {
+   "graded_ndcg@5": 0.7
+  }
+ },
+ "source": {
+  "variants": "results/judge_results_llama{70b,8b}.json"
+ },
+ "legacy": true
+}

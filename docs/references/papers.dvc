@@ -1,0 +1,6 @@
+outs:
+- md5: c32956491af1cd070eb3ecc1a9b9a02e.dir
+  size: 6921548
+  nfiles: 6
+  hash: md5
+  path: papers

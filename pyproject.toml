@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "place-search"
+version = "0.1.0"
+description = "Рекомендация мест Москвы по запросам на естественном языке: retrieve → rerank, конвейеры данных и исследования"
+readme = "README.md"
+requires-python = ">=3.10"
+# Общей базы зависимостей нет намеренно: окружения несовместимы (transformers 4.44 для jina в runtime,
+# 4.46.3 для FlagEmbedding в training, свой у vLLM). Наборы — extras ниже, их не смешивать runtime + training.
+# В уже настроенное окружение пакет ставится без зависимостей:  pip install -e . --no-deps
+dynamic = ["optional-dependencies"]
+
+[tool.setuptools.dynamic.optional-dependencies]
+runtime = { file = ["requirements/runtime.txt"] }
+evaluation = { file = ["requirements/evaluation.txt"] }
+training = { file = ["requirements/training.txt"] }
+data = { file = ["requirements/data.txt"] }
+dev = { file = ["requirements/dev.txt"] }
+
+[tool.setuptools.packages.find]
+where = ["src", "."]
+include = ["place_search*", "pipelines*", "tools*", "apps*"]

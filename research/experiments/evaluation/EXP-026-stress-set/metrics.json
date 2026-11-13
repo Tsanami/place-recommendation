@@ -1,0 +1,19 @@
+{
+ "metrics": {
+  "queries": 222,
+  "scenarios": 18,
+  "judge_drift_exact": 0.58,
+  "judge_drift_binary": 0.87
+ },
+ "top_scenarios": [
+  "negation",
+  "geo",
+  "hours",
+  "superlative",
+  "activity"
+ ],
+ "source": {
+  "metrics": "results/problem_clusters.json"
+ },
+ "legacy": true
+}

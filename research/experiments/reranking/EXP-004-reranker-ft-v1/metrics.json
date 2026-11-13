@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "v1_kaggle_t4": {
+   "recall@1": 0.3,
+   "recall@10": 0.6438,
+   "recall@100": 0.8375,
+   "mrr@10": 0.4106,
+   "ndcg@10": 0.4667
+  },
+  "v1_h100": {
+   "ndcg@10": 0.494
+  },
+  "frozen": {
+   "ndcg@10": 0.4262
+  }
+ },
+ "source": {
+  "variants": "docs/history/CLAUDE_2026-10-22.md (таблица «Статус»)"
+ },
+ "legacy": true
+}

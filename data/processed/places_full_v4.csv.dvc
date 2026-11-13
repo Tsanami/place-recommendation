@@ -1,0 +1,5 @@
+outs:
+- md5: 37d10650697a49d649a533266f5761d9
+  size: 138235593
+  hash: md5
+  path: places_full_v4.csv

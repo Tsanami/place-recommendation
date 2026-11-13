@@ -1,0 +1,35 @@
+{
+ "experiment_id": "EXP-011",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "361bb149112619ba076c080681d5e0ee7b0992a106d5fbc0634ed755b3687beb",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Groq API",
+ "command": "legacy",
+ "started_at": "2026-07-22",
+ "completed_at": "2026-07-22",
+ "legacy": true,
+ "legacy_id": "E11",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/gold_set/legacy_pools/gold_pool_v2_20cand.jsonl",
+   "md5": "a39cf6149a7b52c2458f96b2e1f998f0",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/labels/llama-3.3-70b-versatile-groq.jsonl",
+   "md5": "5a0c52e10c565276ad2eee51bf9649dc",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

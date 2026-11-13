@@ -1,0 +1,6 @@
+outs:
+- md5: d6c350e51457b4004421f8b59b6aecde.dir
+  size: 256083020
+  nfiles: 6
+  hash: md5
+  path: judge

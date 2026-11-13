@@ -1,0 +1,15 @@
+{
+ "metrics": {
+  "triplets_v1_clean": 4652,
+  "triplets_v1_raw": 4739,
+  "triplets_v2_bm25gold": 4643,
+  "triplets_v2_glm": 4606,
+  "triplets_v2_qwen": 4585,
+  "triplets_v3_glm": 4606,
+  "triplets_v3_qwen": 4585
+ },
+ "source": {
+  "metrics": "подсчёт строк файлов artifacts/training/reranker/ (2026-11-13)"
+ },
+ "legacy": true
+}

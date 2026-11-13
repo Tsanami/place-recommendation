@@ -1,0 +1,23 @@
+{
+ "variants": {
+  "v2-glm": {
+   "map@10": 0.81
+  },
+  "v2-qwen": {
+   "map@10": 0.78
+  },
+  "frozen": {
+   "map@10": 0.672
+  },
+  "v2-bm25gold": {
+   "map@10": 0.528
+  },
+  "v1": {
+   "map@10": 0.485
+  }
+ },
+ "source": {
+  "variants": "docs/history/CLAUDE_2026-10-22.md («СТАРАЯ таблица»)"
+ },
+ "legacy": true
+}

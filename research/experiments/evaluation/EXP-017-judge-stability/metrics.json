@@ -1,0 +1,11 @@
+{
+ "metrics": {
+  "fleiss_kappa_repeat": 1.0,
+  "perm_exact": 0.735,
+  "perm_binary_g2": 0.945
+ },
+ "source": {
+  "metrics": "docs/history/CLAUDE_2026-10-22.md"
+ },
+ "legacy": true
+}

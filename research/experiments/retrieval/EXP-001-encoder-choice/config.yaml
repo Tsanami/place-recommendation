@@ -1,0 +1,25 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-001
+name: encoder-choice
+category: retrieval
+research_question: 'Какой текстовый энкодер лучше находит место по запросу: jina-clip-v2,
+  bge-m3 или multilingual-e5-large?'
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: multilingual-e5-large (e5-large)
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/processed/places_merged.csv
+models:
+  encoder: jina-clip-v2
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E01
+  date: '2026-06-10'

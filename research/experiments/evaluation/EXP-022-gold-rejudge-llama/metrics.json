@@ -1,0 +1,13 @@
+{
+ "metrics": {
+  "pairs": 6700,
+  "share_g0": 0.1322,
+  "share_g1": 0.2061,
+  "share_g2": 0.3378,
+  "share_g3": 0.3239
+ },
+ "source": {
+  "metrics": "подсчёт по artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl"
+ },
+ "legacy": true
+}

@@ -1,0 +1,45 @@
+{
+ "experiment_id": "EXP-022",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "n/a",
+ "encoder_revision": "n/a",
+ "reranker_name": "n/a",
+ "reranker_revision": "n/a",
+ "config_hash": "289fe8afa6b3ea713016fa517c390648a21ae8ae4e14f02dbcbd07626a01c5cd",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Slurm A100 80GB",
+ "command": "legacy",
+ "started_at": "2026-09-15",
+ "completed_at": "2026-09-15",
+ "legacy": true,
+ "legacy_id": "E22",
+ "reranker_revisions": null,
+ "model_revision_evidence": null,
+ "inputs": [
+  {
+   "path": "data/gold/gold_set/gold_queries.jsonl",
+   "md5": "012e579a83565e6543daf0eed7bebfb3",
+   "exists": true
+  },
+  {
+   "path": "data/gold/gold_set/gold_pool_full100.jsonl",
+   "md5": "807c5f60d71b61a57535fa360142a424",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/tasks_full100.jsonl",
+   "md5": "35f31e47943a05080ed3c675aa46dc1c",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl",
+   "md5": "ccbf9823c8cd8a3644ec35c0256f2903",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

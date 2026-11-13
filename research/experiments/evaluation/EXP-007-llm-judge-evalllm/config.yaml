@@ -1,0 +1,27 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-007
+name: llm-judge-evalllm
+category: evaluation
+research_question: 'Кто лучше по оценкам LLM-судьи (graded nDCG@5) на eval_llm: готовый
+  или дообученный реранкер? Пригоден ли судья 8b?'
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: frozen bge-reranker-v2-m3
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/legacy/eval_llm.json
+- artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl
+- artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl
+models:
+  encoder: jina-clip-v2
+  reranker: frozen
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E07
+  date: 2026-07-06…07

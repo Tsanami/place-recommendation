@@ -1,0 +1,45 @@
+{
+ "experiment_id": "EXP-026",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "Tsanami/bge-reranker-msk-ft@v3-glm",
+ "reranker_revision": "85b0f62f44325641937522da29726f0651ebdf78",
+ "config_hash": "4af915f1b12bd2f6c380d22d48e853bc6c9acb5933f28df83ec7ad7542bcd56c",
+ "random_seed": 42,
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Slurm A100 80GB",
+ "command": "legacy",
+ "started_at": "2026-10-13…14",
+ "completed_at": "2026-10-13…14",
+ "legacy": true,
+ "legacy_id": "E26",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/stress/stress_queries.jsonl",
+   "md5": "07f7fa9a146e5236842802b80124888e",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/runs/EXP-026",
+   "md5": "12b672fd7f98208fe9511f57b1eae0fd",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/stress/labels/llama-3.3-70b-awq_cot.bytext.jsonl",
+   "md5": "ed68bebbf20ef4044f1536fa9d59df3d",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl",
+   "md5": "ccbf9823c8cd8a3644ec35c0256f2903",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

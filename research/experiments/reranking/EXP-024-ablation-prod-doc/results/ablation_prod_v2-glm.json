@@ -1,0 +1,26 @@
+{
+  "reranker": "Tsanami/bge-reranker-msk-ft@v2-glm",
+  "rel_threshold": 2,
+  "doc": "prod",
+  "pool_source": "/home2/iakhamaganov/vk-job/gold_pool_full100.jsonl",
+  "metrics": {
+    "ndcg_graded@5": 0.761,
+    "ndcg_graded@10": 0.7566,
+    "recall@1": 0.017,
+    "success@1": 0.9403,
+    "recall@5": 0.0732,
+    "success@5": 0.9851,
+    "recall@10": 0.1419,
+    "success@10": 0.9851,
+    "recall@100": 1.0,
+    "precision@5": 0.8567,
+    "ndcg_bin@5": 0.8751,
+    "precision@10": 0.8507,
+    "ndcg_bin@10": 0.8649,
+    "map@10": 0.7995,
+    "mrr@10": 0.9565
+  },
+  "coverage_top10": 1.0,
+  "n_queries": 67,
+  "n_queries_rel": 67
+}

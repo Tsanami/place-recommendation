@@ -1,0 +1,40 @@
+{
+ "experiment_id": "EXP-007",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "BAAI/bge-reranker-v2-m3",
+ "reranker_revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+ "config_hash": "8540b9fa0f611f7b00f84422b92d2772f2bf8b2b18778259ebf288c6110390f0",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "Groq API",
+ "command": "legacy",
+ "started_at": "2026-07-06…07",
+ "completed_at": "2026-07-06…07",
+ "legacy": true,
+ "legacy_id": "E07",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "data/gold/legacy/eval_llm.json",
+   "md5": "c25bd4056de7f5b2dbe38481820c0869",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.3-70b-versatile-groq.jsonl",
+   "md5": "da45a08396b4da6b16ad325ddf827bfe",
+   "exists": true
+  },
+  {
+   "path": "artifacts/evaluation/judge/legacy_evalllm/labels/llama-3.1-8b-instant-groq.jsonl",
+   "md5": "2e62d54535a1a2336ba36be5bd7b6bb5",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

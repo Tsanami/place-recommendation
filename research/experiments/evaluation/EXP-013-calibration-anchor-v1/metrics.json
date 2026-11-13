@@ -1,0 +1,41 @@
+{
+ "variants": {
+  "stratum_A_headline": {
+   "kappa": 0.5284,
+   "binary_kappa": 0.3933,
+   "ci95": [
+    0.309,
+    0.7018
+   ],
+   "mean_judge": 2.075,
+   "mean_human": 2.1167,
+   "n": 120
+  },
+  "stratum_B_boundary": {
+   "kappa": 0.2989,
+   "binary_kappa": 0.3182,
+   "ci95": [
+    0.1257,
+    0.4549
+   ],
+   "mean_judge": 1.65,
+   "mean_human": 1.8625,
+   "n": 80
+  },
+  "all_200": {
+   "kappa": 0.4852,
+   "binary_kappa": 0.3642,
+   "ci95": [
+    0.3343,
+    0.6132
+   ],
+   "mean_judge": 1.905,
+   "mean_human": 2.015,
+   "n": 200
+  }
+ },
+ "source": {
+  "variants": "results/calib_kappa.json (оригинал 2026-08-03 — results/calib_kappa_2026-08-03.json)"
+ },
+ "legacy": true
+}

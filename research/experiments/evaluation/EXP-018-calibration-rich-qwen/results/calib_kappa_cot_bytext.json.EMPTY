@@ -1,0 +1,63 @@
+{
+  "date": "2026-09-14",
+  "git_commit": "d3ac325",
+  "pool": "outputs_results/gold_pool_v3_new.jsonl",
+  "seeds": {
+    "boot": 42
+  },
+  "n_boot": 2000,
+  "kappa_threshold": 0.6,
+  "kappa": {
+    "stratum_A_headline": {
+      "n": 0,
+      "kappa": null,
+      "ci95": null,
+      "n_queries": 0
+    },
+    "stratum_B_boundary": {
+      "n": 0,
+      "kappa": null,
+      "ci95": null,
+      "n_queries": 0
+    },
+    "all_200": {
+      "n": 0,
+      "kappa": null,
+      "ci95": null,
+      "n_queries": 0
+    }
+  },
+  "by_query_strata": {},
+  "confusion_human_x_llama": [
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "false_negatives_stratumA": {
+    "human_rel_ge2": 0,
+    "llama0_of_them": 0,
+    "frac": 0.0,
+    "strong_human3_llama0": 0
+  }
+}

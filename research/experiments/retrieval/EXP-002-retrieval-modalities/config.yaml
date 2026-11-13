@@ -1,0 +1,26 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-002
+name: retrieval-modalities
+category: retrieval
+research_question: Что даёт каждая ветка ретрива (текст, фото, BM25) и их слияние
+  RRF?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: текстовая ветка (jina)
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/legacy/eval_llm.json
+- artifacts/indexes/jina-clip-v2/places_metadata.csv
+models:
+  encoder: jina-clip-v2
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E02
+  date: '2026-06-17'

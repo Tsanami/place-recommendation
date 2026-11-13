@@ -1,0 +1,27 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-019
+name: calibration-rich-llama
+category: evaluation
+research_question: Ближе ли к человеку Llama-3.3-70B, чем Qwen2.5-72B, при том же
+  протоколе?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: EXP-018 (Qwen CoT)
+seed: 42
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/calibration/calib_200_key.jsonl
+- data/gold/calibration/human_labels_rich.jsonl
+- artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E19
+  date: '2026-09-15'

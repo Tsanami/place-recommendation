@@ -1,0 +1,26 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-016
+name: ablation-qwen-judge
+category: reranking
+research_question: Абляция арок на полном пуле с судьёй Qwen2.5-72B (CoT).
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: frozen
+seed: unknown
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/gold_set/gold_queries.jsonl
+- data/gold/gold_set/gold_pool_full100.jsonl
+- artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_cot.bytext.jsonl
+models:
+  encoder: jina-clip-v2
+  reranker: v3-glm
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E16
+  date: 2026-09-04…14

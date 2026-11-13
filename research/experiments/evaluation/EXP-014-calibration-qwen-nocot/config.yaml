@@ -1,0 +1,26 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-014
+name: calibration-qwen-nocot
+category: evaluation
+research_question: Ближе ли к человеку локальный Qwen2.5-72B (без CoT), чем Groq-70B?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: EXP-013
+seed: 42
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/calibration/calib_200_key.jsonl
+- data/gold/calibration/human_labels.jsonl
+- artifacts/evaluation/judge/gold/labels/qwen2.5-72b-awq_nocot.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E14
+  date: '2026-09-04'

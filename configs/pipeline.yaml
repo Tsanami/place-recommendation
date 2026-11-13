@@ -1,12 +1,10 @@
-# Конфиг пайплайна — все пути и гиперпараметры в одном месте
+# Конфиг системы поиска — пути и гиперпараметры ретрива/реранка в одном месте.
+# Пути — от корня репо (place_search.core.paths); данные и артефакты под DVC.
+# Версии моделей (неизменяемые SHA) — configs/models.yaml.
 
-# ── Артефакты Этапа 1 (выход векторизации) ──
-artifacts_dir: vectorized_output       # тут faiss_*.index, places_metadata.csv
-model_name: jinaai/jina-clip-v2 #./jina-clip-ft
-
-# ── Реранкеры ──
-reranker_baseline:  BAAI/bge-reranker-v2-m3
-reranker_finetuned: ./bge-reranker-ft
+# ── Индекс корпуса (выход векторизации: pipelines/data/indexing) ──
+artifacts_dir: artifacts/indexes/jina-clip-v2   # faiss_*.index, places_metadata.csv (истина по pid), bm25_cache.pkl
+model_name: jinaai/jina-clip-v2
 
 # ── Кодирование ──
 max_text_len: 2048
@@ -18,17 +16,8 @@ rrf_weights:
   fulltext: 1.0
   photo: 0.4
 pool_size: 100                         # размер пула кандидатов в реранкер
-# Документы места (для реранкера/судьи/индекса) и их бюджеты — в src/place_cards.py, не здесь.
-place_extra_map: data/aspects_hours_map.csv   # Часы/Аспекты для документов reranker/judge
+# Документы места (для реранкера/судьи/индекса) и их бюджеты — в src/place_search/documents/place_cards.py, не здесь.
+place_extra_map: data/reference/aspects_hours_map.csv   # Часы/Аспекты для документов reranker/judge
 
-# ── Генерация обучающих данных (Этап дообучения) ──
-qwen_model: Qwen/Qwen2.5-72B-Instruct-AWQ
-n_train_places: 5000
-per_place: 1
-n_neg: 7
-neg_pool: 80
-neg_skip_top: 5
-neg_band_end: 60
-
-# ── Eval ──
-eval_path: data/eval_llm.json
+# ── Антиутечка train-запросов (01_build_train_data / 01b): старый eval-набор ──
+eval_path: data/gold/legacy/eval_llm.json

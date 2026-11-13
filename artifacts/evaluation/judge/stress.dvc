@@ -1,0 +1,6 @@
+outs:
+- md5: e592166ae787e09ef8b6df4226d7b169.dir
+  size: 1791787
+  nfiles: 2
+  hash: md5
+  path: stress

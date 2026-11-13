@@ -1,0 +1,35 @@
+{
+ "experiment_id": "EXP-004",
+ "git_commit": "unknown",
+ "git_dirty": "unknown",
+ "dataset_version": "legacy",
+ "encoder_name": "jinaai/jina-clip-v2",
+ "encoder_revision": "e10d47f5691d0454a0fb5d13f46f2199b74cb436",
+ "reranker_name": "Tsanami/bge-reranker-msk-ft@v1",
+ "reranker_revision": "731797e06e5f325c9960a9822dd3e82130107e71",
+ "config_hash": "896d83aca09c02f5c124f2e6c54087fe1f2f34a77463b39b232d799ddb0684ae",
+ "random_seed": "unknown",
+ "python_version": "unknown",
+ "dependencies_hash": "unknown",
+ "hardware": "8×H100 (потерян) и Kaggle T4",
+ "command": "legacy",
+ "started_at": "2026-06…07",
+ "completed_at": "2026-06…07",
+ "legacy": true,
+ "legacy_id": "E04",
+ "reranker_revisions": null,
+ "model_revision_evidence": "SHA подтверждены: головы веток HF не двигались после 2026-08-04 (даты — configs/models.yaml)",
+ "inputs": [
+  {
+   "path": "artifacts/training/reranker/v1/train_data_clean.jsonl",
+   "md5": "2b58ac1607bfabc95404be9df720b0a3",
+   "exists": true
+  },
+  {
+   "path": "data/gold/legacy/eval_llm.json",
+   "md5": "c25bd4056de7f5b2dbe38481820c0869",
+   "exists": true
+  }
+ ],
+ "dataset_version_note": "md5 — архивных копий входов (data/, artifacts/); что именно эти версии использовались в прогоне, подтверждено только датами файлов"
+}

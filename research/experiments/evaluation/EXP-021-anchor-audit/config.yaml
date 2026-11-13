@@ -1,0 +1,27 @@
+# Легаси-конфиг: только то, что известно (параметры старых прогонов не восстанавливались).
+experiment_id: EXP-021
+name: anchor-audit
+category: evaluation
+research_question: Сколько расхождений Llama с человеком — ошибки разметки якоря,
+  а не судьи?
+hypothesis: 'не фиксировалась (legacy: эксперимент проведён до введения протокола;
+  формулировка не восстанавливается)'
+baseline: EXP-019
+seed: 42
+command: 'legacy: см. README → «Как воспроизвести»'
+inputs:
+- data/gold/calibration/calib_200_key.jsonl
+- data/gold/calibration/human_labels_rich_audited.jsonl
+- artifacts/evaluation/judge/calibration/labels/llama-3.3-70b-awq_cot.jsonl
+models:
+  encoder: null
+  reranker: null
+params: {}
+outputs:
+  metrics: null
+  variants: {}
+  per_query: null
+  artifacts: []
+legacy:
+  id: E21
+  date: '2026-09-15'

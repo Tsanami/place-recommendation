@@ -1,0 +1,20 @@
+{
+ "variants": {
+  "gate_naive": {
+   "quadratic_kappa": 0.26
+  },
+  "no_gate": {
+   "quadratic_kappa": 0.47
+  },
+  "gate_guarded_llama": {
+   "binary_kappa": 0.56
+  },
+  "no_gate_llama": {
+   "binary_kappa": 0.51
+  }
+ },
+ "source": {
+  "variants": "docs/history/CLAUDE_2026-10-22.md"
+ },
+ "legacy": true
+}
