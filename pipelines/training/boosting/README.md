@@ -22,6 +22,7 @@ export BOOST_CE=BAAI/bge-reranker-v2-m3
 python -m pipelines.training.boosting prepare \
   --queries data/gold/gold_set/gold_queries.jsonl \
   --grades artifacts/evaluation/judge/gold/labels/llama-3.3-70b-awq_cot.jsonl \
+  --fixed-gold-pool \
   --cross-encoder "$BOOST_CE" --out "$BOOST_OUT/gold.json"
 
 python -m pipelines.training.boosting prepare \
@@ -84,7 +85,9 @@ cp "$BOOST_OUT"/{gold.json,train.json,metrics.json,a.cbm,b.cbm} \
 
 GPU нужен двум командам `prepare`. Команды `train` и `evaluate` работают на CPU. Выполните обе команды `prepare` и оценку в одной среде для сравнения задержки. При повторном запуске пропустите шаги с уже созданными выходами или используйте новую папку.
 
-По завершении сохраните `metrics.json`, `a.cbm` и `b.cbm`. Отчёт содержит `variants` с метриками и задержками и `paired_vs_cross_encoder` с парным сравнением. Если шаг подготовки gold сообщает, что пул отличается от эталона, сохраните лог с `qid` и остановите прогон. Такой набор требует сверки индексов, версий и покрытия оценками.
+По завершении сохраните `metrics.json`, `a.cbm` и `b.cbm`. Отчёт содержит `variants` с метриками и задержками и `paired_vs_cross_encoder` с парным сравнением.
+
+`--fixed-gold-pool` сохраняет кандидатов и порядок RRF из эталонного файла. Признаки веток и время ретрива вычисляются в текущей среде. В отчёте `pool_source=fixed_gold` и `live_pool_overlap` с размером пересечения по каждому запросу. Это сравнение ранжирования на одном размеченном пуле. Без флага действует строгая проверка совпадения текущего пула с эталоном.
 
 ## Подключение моделей к поиску
 

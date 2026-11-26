@@ -107,17 +107,18 @@ def _holdouts(args):
 
 
 def _reference_pools(path):
-    pools = defaultdict(set)
+    pools = defaultdict(dict)
     for row in _jsonl(path):
         qid, pid = str(row["qid"]), int(row["pid"])
         if pid in pools[qid]:
             raise ValueError(f"Повтор места в эталонном пуле qid={qid}, pid={pid}")
-        pools[qid].add(pid)
+        pools[qid][pid] = None
     return pools
 
 
 def _check_pool(qid, pool, expected, grade_map):
     pids = set(pool)
+    expected = set(expected)
     if len(pids) != len(pool) or pids != expected:
         raise ValueError(f"Пул gold qid={qid} отличается от эталона: "
                          f"эталон={len(expected)}, кандидаты={len(pool)}, общих={len(pids & expected)}")
@@ -132,6 +133,9 @@ def prepare(args):
 
     out = _prepare_output(args.out)
     is_gold = args.tasks is None
+    fixed_gold_pool = args.fixed_gold_pool
+    if fixed_gold_pool and not is_gold:
+        raise ValueError("--fixed-gold-pool применяется только с --queries")
     query_path = args.queries if is_gold else args.tasks
     queries = _query_map(query_path, "qid" if is_gold else "query")
     grades = _grade_maps(args.grades)
@@ -174,6 +178,8 @@ def prepare(args):
         raise ValueError("Для --cross-encoder укажите закреплённую в configs/models.yaml арку или HF ID с SHA")
     ctx = load_context(args.config)
     pool_size = args.pool_size if args.pool_size is not None else ctx.cfg["pool_size"]
+    if fixed_gold_pool and any(len(pool) != pool_size for pool in refs.values()):
+        raise ValueError(f"Глубина эталонного пула не совпадает с --pool-size={pool_size}")
     scorer = (make_rerank_scorer(*load_reranker(cross_encoder_id),
                                 max_length=boosting.CROSS_ENCODER_MAX_LENGTH)
               if cross_encoder_id else None)
@@ -182,7 +188,11 @@ def prepare(args):
         started = time.perf_counter()
         pool, branches = rank_with_branches(ctx, query, k=pool_size)
         retrieval_ms = (time.perf_counter() - started) * 1000
+        live_pool_overlap = None
         if refs is not None:
+            live_pool_overlap = len(refs[qid].keys() & set(pool))
+            if fixed_gold_pool:
+                pool = list(refs[qid])
             _check_pool(qid, pool, refs[qid], grades[qid])
         if not pool:
             if is_gold:
@@ -204,6 +214,7 @@ def prepare(args):
             "features": [[x if math.isfinite(x) else None for x in row] for row in features],
             "cross_encoder_scores": scores, "retrieval_ms": retrieval_ms,
             "features_ms": features_ms, "cross_encoder_ms": cross_encoder_ms,
+            "live_pool_overlap": live_pool_overlap,
         })
         if len(groups) % 100 == 0:
             LOG.info("Подготовлено запросов: %d / %d", len(groups), len(queries))
@@ -214,6 +225,7 @@ def prepare(args):
         "schema_version": boosting.SCHEMA_VERSION,
         "base_features": boosting.BASE_FEATURES,
         "cross_encoder_id": cross_encoder_id, "pool_size": pool_size,
+        "pool_source": "fixed_gold" if fixed_gold_pool else "live_retriever",
         "sampling": None if is_gold else {"excluded_holdouts": excluded, "seed": args.seed,
                                              "max_queries": args.max_queries},
         "inputs": contexts, "groups": groups,
@@ -405,6 +417,9 @@ def evaluate(args):
         "variants": variants, "per_query": results, "n_queries": len(dataset["groups"]),
         "pool_size": dataset["pool_size"], "cross_encoder_id": a.cross_encoder_id,
         "doc": boosting.DOCUMENT, "paired_vs_cross_encoder": paired_vs_ce,
+        "pool_source": dataset.get("pool_source", "live_retriever"),
+        "live_pool_overlap": {group["qid"]: group["live_pool_overlap"] for group in dataset["groups"]
+                              if group.get("live_pool_overlap") is not None},
         "inputs": {"dataset": _input_info(args.dataset), "model_a": _input_info(args.model_a),
                    "model_b": _input_info(args.model_b), "gold_pool": _input_info(args.gold_pool)},
     })
@@ -436,6 +451,8 @@ def main():
     prep.add_argument("--grades", required=True, help="Кэш оценок JSONL {q,pid,g}")
     prep.add_argument("--config", default=str(repo_path("configs/pipeline.yaml")))
     prep.add_argument("--pool-size", type=_positive)
+    prep.add_argument("--fixed-gold-pool", action="store_true",
+                      help="Оценивать на сохранённых gold-кандидатах в их исходном порядке")
     prep.add_argument("--max-queries", type=_positive, help="Размер случайной подвыборки train")
     prep.add_argument("--seed", type=int, default=DEFAULT_SEED)
     prep.add_argument("--cross-encoder", help="HF ID из configs/models.yaml или HF ID с SHA")
