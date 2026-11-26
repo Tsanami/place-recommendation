@@ -77,6 +77,19 @@ def rank_for_query(ctx, query, mode="all", weights=None, k=100):
     return [pid for pid, _, _ in weighted_rrf(rankings, weights)][:k]
 
 
+def rank_with_branches(ctx, query, k=100):
+    """Пул RRF и ранги веток на глубине k с одним кодированием запроса."""
+    qv = encode_query(ctx, query)
+    _, text_ids = ctx.text_index.search(qv, k)
+    photo_ids = []
+    if ctx.photo_mean_index is not None:
+        _, ids = ctx.photo_mean_index.search(qv, k)
+        photo_ids = [int(p) for p in ids[0] if p != -1]
+    branches = {"semantic": [int(p) for p in text_ids[0] if p != -1],
+                "photo": photo_ids, "fulltext": fulltext_search(ctx, query, k)}
+    return fuse(branches, ctx.cfg["rrf_weights"], k=k)
+
+
 def _full_ranking(index, qv):
     """Весь FAISS-индекс по убыванию косинуса (Flat на 7k векторов — миллисекунды).
     ids — place_id (IndexIDMap); -1 (пустые слоты) отбрасываем."""

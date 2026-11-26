@@ -17,6 +17,7 @@ dynamic = ["optional-dependencies"]
 runtime = { file = ["requirements/runtime.txt"] }
 evaluation = { file = ["requirements/evaluation.txt"] }
 training = { file = ["requirements/training.txt"] }
+boosting = { file = ["requirements/boosting.txt"] }
 data = { file = ["requirements/data.txt"] }
 dev = { file = ["requirements/dev.txt"] }
 

@@ -56,7 +56,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     if not query:
         return {"error": "empty_query"}
     pool_size, top_n = int(pool_size), int(top_n)
-    if reranker_label not in rerankers.RERANKERS_UI:
+    boost_path = rerankers.boost_path(reranker_label)
+    if boost_path is None and reranker_label not in rerankers.RERANKERS_UI:
         return {"error": f"unknown_reranker: {reranker_label}"}
 
     def stage(name, **info):
@@ -65,11 +66,19 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
 
     # прогрев реранкера ВНЕ таймингов каскада: первый раз это скачивание ~2ГБ с HF (десятки секунд).
     # Иначе загрузка попадала в «rerank» и давала спайки до 50с.
-    hf_id = rerankers.RERANKERS_UI[reranker_label]
-    if not rerankers.is_loaded(hf_id):
-        stage("model_load", reranker=reranker_label)
     tL = time.perf_counter()
-    _, _, scorer = rerankers.get_reranker(hf_id)
+    booster = None
+    hf_id = rerankers.RERANKERS_UI.get(reranker_label)
+    if boost_path is not None:
+        if reranker_label not in rerankers.loaded():
+            stage("model_load", reranker=reranker_label)
+        booster = rerankers.get_boost_model(reranker_label, boost_path)
+        hf_id = rerankers.encoder_for_boost(booster)
+    scorer = None
+    if hf_id:
+        if booster is None and not rerankers.is_loaded(hf_id):
+            stage("model_load", reranker=reranker_label)
+        _, _, scorer = rerankers.get_reranker(hf_id)
     load_ms = round((time.perf_counter() - tL) * 1000)
 
     # ── «что + где»: место из запроса (без моделей, миллисекунды) ──
@@ -93,10 +102,15 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
     sem = bm = ph = frozenset()
     if gi is None:
         with resources.ENC_LOCK:           # jina кодирует запрос — один проход за раз (см. ENC_LOCK)
-            pool = R.rank_for_query(ctx, query, mode="all", k=pool_size)
+            if booster is None:
+                pool = R.rank_for_query(ctx, query, mode="all", k=pool_size)
+            else:
+                pool, branches = R.rank_with_branches(ctx, query, k=pool_size)
         if not pool:
             return {"error": "empty_pool"}
-        if with_sources:                   # 3 доп. поиска (для тегов источников) — вариант B их не показывает
+        if with_sources and booster is not None:
+            sem, bm, ph = (set(branches.get(n, ())) for n in ("semantic", "fulltext", "photo"))
+        elif with_sources:
             with resources.ENC_LOCK:
                 sem = set(R.semantic_search(ctx, query, pool_size))
                 bm  = set(R.fulltext_search(ctx, query, pool_size))
@@ -130,15 +144,20 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
 
     # ── реранк (замеряем латентность; модель уже прогрета выше) ──
     stage("rerank", n=len(pool))
-    scores = scorer(rq, [ctx.cards.document(pid, "reranker") for pid in pool])
+    scores = None
+    if scorer is not None:
+        scores = scorer(rq, [ctx.cards.document(pid, "reranker") for pid in pool])
+    if booster is not None:
+        from place_search.reranking.boosting import feature_rows
+        scores = booster.predict(feature_rows(ctx, rq, pool, branches, scores))
     geo_mult = None
     if area_r0 is not None:                # гео: скор × близость, при равенстве ближе выше
         from place_search.retrieval.geo_intent import geo_order
         dists = [dist_by_pid.get(p) if dist_by_pid.get(p) is not None else 1e9 for p in pool]
-        order, mult = geo_order(scores, dists, area_r0)
+        order, mult = geo_order(scores, dists, area_r0, raw_scores=booster is not None)
         geo_mult = {pid: float(mult[i]) for i, pid in enumerate(pool)}
     else:
-        order = list(np.argsort(-scores))
+        order = list(np.argsort(-scores, kind="stable")) if booster is not None else list(np.argsort(-scores))
     t2 = time.perf_counter()
 
     rr_pos = {pool[idx]: p for p, idx in enumerate(order)}   # pid → позиция в ПОЛНОМ реранке (0-based)
@@ -168,6 +187,8 @@ def cascade_data(query, reranker_label, pool_size, top_n, dedup=True, with_sourc
         x = {"retriever_rank": retr_rank[pid] + 1,
              "delta": retr_rank[pid] - rr_pos[pid],      # по ПОЛНЫМ позициям
              "score": _safe(score_by_pid[pid])}          # скор реранкера (без множителя близости)
+        if booster is not None:
+            x["score_kind"] = "catboost"
         if dist_by_pid is not None and dist_by_pid.get(pid) is not None:
             x["dist_geo_km"] = round(dist_by_pid[pid], 2)  # до ближайшего якоря места из запроса
         if geo_mult is not None:

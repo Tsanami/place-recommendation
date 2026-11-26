@@ -33,6 +33,7 @@ CORS открыт (allow_origins=*) — фронт на другом origin (Ver
 """
 import sys
 import json
+import os
 import queue
 import threading
 from pathlib import Path
@@ -56,6 +57,8 @@ STREAM_PING_S = 10      # /search/stream: пинг-комментарий, ТО�
 def _preload_and_warm():
     """Дефолтный реранкер синхронно (быстрый первый /search), остальные — в фоне."""
     svc.boot()
+    if os.environ.get("PLACE_SEARCH_PRELOAD_CE") == "0":
+        return
     labels = list(svc.RERANKERS_UI)
     svc.get_reranker(svc.RERANKERS_UI[labels[0]])
 

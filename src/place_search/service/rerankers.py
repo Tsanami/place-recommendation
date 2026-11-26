@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Арки реранкера: список для выбора, ленивая потокобезопасная загрузка и кэш."""
 import logging
+import os
 import threading
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +20,42 @@ RERANKERS_UI = {
 RERANKER_INFO = "v3-glm — лучший на gold (MAP@10 0.89) · v3-qwen — на qwen-негативах · frozen — база"
 _CACHE = {}          # кэш загруженных реранкеров: hf_id -> (tok, model, scorer)
 _LOCK = threading.Lock()   # чтобы фон-догрев и запрос не грузили один реранкер дважды
+BOOST_MODES = {"catboost-ce": "a", "catboost-fast": "b"}
+_BOOST_CACHE = {}
+_BOOST_LOCK = threading.Lock()
+
+
+def boost_path(label):
+    variant = BOOST_MODES.get(label)
+    if variant:
+        path = os.environ.get(f"PLACE_SEARCH_CATBOOST_{variant.upper()}")
+        if path:
+            return Path(path).expanduser()
+    return None
+
+
+def get_boost_model(label, path):
+    """Файл задаёт оператор сервиса. В /search клиент выбирает только метку."""
+    from place_search.reranking.boosting import load_model
+
+    key = (label, path)
+    if key in _BOOST_CACHE:
+        return _BOOST_CACHE[key]
+    with _BOOST_LOCK:
+        if key not in _BOOST_CACHE:
+            _BOOST_CACHE[key] = load_model(path, BOOST_MODES[label])
+        return _BOOST_CACHE[key]
+
+
+def encoder_for_boost(model):
+    """Используем уже прогретую арку, только если её ревизия совпадает с обучением."""
+    from place_search.core.revisions import pin
+
+    if model.cross_encoder_id:
+        for ref in RERANKERS_UI.values():
+            if pin(ref) == model.cross_encoder_id:
+                return ref
+    return model.cross_encoder_id
 
 
 def get_reranker(hf_id):
@@ -45,11 +83,17 @@ def is_loaded(hf_id):
 
 
 def loaded():
-    """HF-id прогретых арок — в /health и /rerankers."""
-    return list(_CACHE)
+    """HF-id прогретых арок и метки подключённых моделей CatBoost."""
+    return list(_CACHE) + [label for label in BOOST_MODES if (label, boost_path(label)) in _BOOST_CACHE]
 
 
 def listing():
     """Для /rerankers: метки арок (первая — дефолт), подсказка и какие уже загружены."""
     labels = list(RERANKERS_UI)
-    return {"rerankers": labels, "default": labels[0], "info": RERANKER_INFO, "loaded": loaded()}
+    labels.extend(label for label in BOOST_MODES if boost_path(label))
+    info = RERANKER_INFO
+    if "catboost-ce" in labels:
+        info += " · catboost-ce — бустинг поверх кросс-энкодера"
+    if "catboost-fast" in labels:
+        info += " · catboost-fast — бустинг без кросс-энкодера"
+    return {"rerankers": labels, "default": labels[0], "info": info, "loaded": loaded()}

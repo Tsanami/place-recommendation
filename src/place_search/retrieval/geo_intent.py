@@ -237,12 +237,14 @@ def choose_area(dist_by_pid, r0, plausible=None,
     return r, rm, max_doublings, inside
 
 
-def geo_order(scores, dists, r0):
+def geo_order(scores, dists, r0, *, raw_scores=False):
     """Порядок выдачи по месту: лог(скор реранкера) + лог(множитель близости), стабильно;
     при равенстве — ближе выше. → (порядок индексов, множители)."""
     s = np.asarray(scores, dtype=np.float64)
     mult = proximity(dists, r0)
-    final = np.log(np.clip(s, MULT_FLOOR, None)) + np.log(np.clip(mult, MULT_FLOOR, None))
+    # CatBoost выдаёт знаковый скор. Добавляем поправку близости на исходной шкале.
+    relevance = s if raw_scores else np.log(np.clip(s, MULT_FLOOR, None))
+    final = relevance + np.log(np.clip(mult, MULT_FLOOR, None))
     order = sorted(range(len(s)), key=lambda i: (-final[i], float(dists[i])))
     return order, mult
 

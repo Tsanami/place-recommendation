@@ -823,9 +823,11 @@
     // В новой вёрстке это бейдж ПОВЕРХ фото (absolute) — B2C-вёрстку не двигает.
     function debugRow(item) {
       const bits = [];
-      if (item.score != null)
-        bits.push(`<span title="скор кросс-энкодера (sigmoid, 0-1): уверенность реранкера в релевантности"
-                     class="font-mono">CE ${item.score.toFixed(2)}</span>`);
+      if (item.score != null) {
+        const cb = item.score_kind === "catboost";
+        const hint = cb ? "Скор ранжирования CatBoost" : "Скор кросс-энкодера (sigmoid, 0–1)";
+        bits.push(`<span title="${hint}" class="font-mono">${cb ? "CB" : "CE"} ${item.score.toFixed(2)}</span>`);
+      }
       if (item.retriever_rank != null) {
         const d = item.delta || 0;
         const cls = d > 0 ? "text-green-300" : d < 0 ? "text-red-300" : "text-white/60";
